@@ -299,6 +299,11 @@ namespace CircleRoyale
             // Player Name Label & Rounded Input
             CreateText("NameLbl", card.transform, new Vector2(-115, 146), new Vector2(230, 24), "Dein Spielername:", 15, FontStyle.Bold, new Color(0.82f, 0.86f, 0.92f), TextAnchor.MiddleLeft);
             _nameInput = CreateInputField("NameInput", card.transform, new Vector2(0, 108), new Vector2(460, 44), PlayerPrefs.GetString("CR_PlayerName", "Spieler_1"), "Spielername eingeben...");
+            _nameInput.onEndEdit.AddListener(val =>
+            {
+                string clean = string.IsNullOrWhiteSpace(val) ? "Spieler_1" : val.Trim();
+                NetworkSessionManager.Instance?.NotifyLocalProfileUpdated(clean);
+            });
 
             // Bot Difficulty Selector (2 rows x 3 rounded pill buttons)
             CreateText("DiffLbl", card.transform, new Vector2(-115, 62), new Vector2(230, 24), "Bot-Schwierigkeit:", 15, FontStyle.Bold, new Color(0.82f, 0.86f, 0.92f), TextAnchor.MiddleLeft);
@@ -390,6 +395,8 @@ namespace CircleRoyale
             CreateButton("JoinRelayBtn", _onlineTabContent.transform, new Vector2(0f, 0f), new Vector2(252f, 36f), "Per Code Beitreten", 14, new Color(0.26f, 0.54f, 0.88f), Color.white, async () =>
             {
                 string pname = string.IsNullOrWhiteSpace(_nameInput.text) ? "Spieler_1" : _nameInput.text.Trim();
+                PlayerPrefs.SetString("CR_PlayerName", pname);
+                PlayerPrefs.Save();
                 if (NetworkSessionManager.Instance != null)
                     await NetworkSessionManager.Instance.JoinClientRelayAsync(pname, _joinCodeInput.text);
                 RefreshOnlinePanel();
@@ -517,7 +524,11 @@ namespace CircleRoyale
             CreateButton("ColNext", leftPanel.transform, new Vector2(106f, 16f), new Vector2(36f, 30f), ">", 15, new Color(0.20f, 0.23f, 0.29f), Color.white, () => { _shopBrowseColorIdx = (_shopBrowseColorIdx + 1) % CosmeticShopSystem.Colors.Length; RefreshLeftShopPanel(); });
             var colActBtn = CreateButton("ColAction", leftPanel.transform, new Vector2(0f, -22f), new Vector2(246f, 34f), "Ausgerüstet", 13, new Color(0.20f, 0.52f, 0.36f), Color.white, () =>
             {
-                CosmeticShopSystem.TryBuyOrSelectColor(_shopBrowseColorIdx);
+                if (CosmeticShopSystem.TryBuyOrSelectColor(_shopBrowseColorIdx))
+                {
+                    string pname = _nameInput != null && !string.IsNullOrWhiteSpace(_nameInput.text) ? _nameInput.text.Trim() : PlayerPrefs.GetString("CR_PlayerName", "Spieler_1");
+                    NetworkSessionManager.Instance?.NotifyLocalProfileUpdated(pname);
+                }
                 RefreshLeftShopPanel();
             });
             _shopColorActionImg = colActBtn.GetComponent<Image>();
@@ -530,7 +541,11 @@ namespace CircleRoyale
             CreateButton("AccNext", leftPanel.transform, new Vector2(106f, -94f), new Vector2(36f, 30f), ">", 15, new Color(0.20f, 0.23f, 0.29f), Color.white, () => { _shopBrowseAccIdx = (_shopBrowseAccIdx + 1) % CosmeticShopSystem.Accessories.Length; RefreshLeftShopPanel(); });
             var accActBtn = CreateButton("AccAction", leftPanel.transform, new Vector2(0f, -132f), new Vector2(246f, 34f), "Ausgerüstet", 13, new Color(0.20f, 0.52f, 0.36f), Color.white, () =>
             {
-                CosmeticShopSystem.TryBuyOrSelectAccessory(_shopBrowseAccIdx);
+                if (CosmeticShopSystem.TryBuyOrSelectAccessory(_shopBrowseAccIdx))
+                {
+                    string pname = _nameInput != null && !string.IsNullOrWhiteSpace(_nameInput.text) ? _nameInput.text.Trim() : PlayerPrefs.GetString("CR_PlayerName", "Spieler_1");
+                    NetworkSessionManager.Instance?.NotifyLocalProfileUpdated(pname);
+                }
                 RefreshLeftShopPanel();
             });
             _shopAccActionImg = accActBtn.GetComponent<Image>();
@@ -649,6 +664,8 @@ namespace CircleRoyale
                 if (RankedSystem.IsCosmeticUnlocked(next))
                 {
                     RankedSystem.SelectCosmetic(next);
+                    string pname = _nameInput != null && !string.IsNullOrWhiteSpace(_nameInput.text) ? _nameInput.text.Trim() : PlayerPrefs.GetString("CR_PlayerName", "Spieler_1");
+                    NetworkSessionManager.Instance?.NotifyLocalProfileUpdated(pname);
                     RefreshRankedPanel();
                     return;
                 }
@@ -673,6 +690,8 @@ namespace CircleRoyale
             CreateButton("BrowserJoinCodeBtn", _lobbyBrowserPanel.transform, new Vector2(185f, -128f), new Vector2(160f, 40f), "Per Code Joinen", 14, new Color(0.24f, 0.56f, 0.88f), Color.white, async () =>
             {
                 string pname = string.IsNullOrWhiteSpace(_nameInput.text) ? "Spieler_1" : _nameInput.text.Trim();
+                PlayerPrefs.SetString("CR_PlayerName", pname);
+                PlayerPrefs.Save();
                 if (NetworkSessionManager.Instance != null)
                     await NetworkSessionManager.Instance.JoinClientRelayAsync(pname, _browserCodeInput.text);
                 _lobbyBrowserPanel.SetActive(false);
@@ -715,6 +734,8 @@ namespace CircleRoyale
                 CreateButton("JoinBtn", row.transform, new Vector2(198f, 0f), new Vector2(120f, 30f), "Beitreten", 13, new Color(0.22f, 0.64f, 0.42f), Color.white, async () =>
                 {
                     string pname = string.IsNullOrWhiteSpace(_nameInput.text) ? "Spieler_1" : _nameInput.text.Trim();
+                    PlayerPrefs.SetString("CR_PlayerName", pname);
+                    PlayerPrefs.Save();
                     if (NetworkSessionManager.Instance != null)
                         await NetworkSessionManager.Instance.JoinClientRelayAsync(pname, code);
                     _lobbyBrowserPanel.SetActive(false);
@@ -1600,7 +1621,10 @@ namespace CircleRoyale
             _killBannerBg.color = new Color(0.10f, 0.11f, 0.15f, 0.94f);
             _killBannerTitleText.text = "ELIMINIERT!";
             _killBannerTitleText.color = new Color(1f, 0.82f, 0.24f);
-            _killBannerSubText.text = $"{victimName}  •  {totalKills} Kills";
+            bool isFfa = GameManager.Instance != null && GameManager.Instance.IsFfaMode;
+            _killBannerSubText.text = isFfa
+                ? $"{victimName}  •  {totalKills} Kills  •  +2 Coins"
+                : $"{victimName}  •  {totalKills} Kills";
             if (_killBannerCoroutine != null) StopCoroutine(_killBannerCoroutine);
             _killBannerCoroutine = StartCoroutine(KillBannerPopRoutine());
         }

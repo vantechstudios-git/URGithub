@@ -350,7 +350,7 @@ namespace CircleRoyale
             for (int i = 0; i < cols.Length; i++)
             {
                 var ce = cols[i].GetComponent<CharacterEntity>();
-                if (ce == null || !ce.IsAlive || ce == _owner) continue;
+                if (ce == null || !ce.IsAlive || ce == _owner || (_owner != null && _owner.IsSameTeam(ce))) continue;
                 Vector2 toTarget = ((Vector2)ce.transform.position - (Vector2)transform.position).normalized;
                 float dot = Vector2.Dot(_direction, toTarget);
                 if (dot < 0.35f) continue; // Only steer inside forward cone
@@ -537,7 +537,7 @@ namespace CircleRoyale
             for (int i = 0; i < nearby.Length && jumpsLeft > 0; i++)
             {
                 var sec = nearby[i].GetComponent<CharacterEntity>();
-                if (sec == null || !sec.IsAlive || sec == _owner || sec == primaryTarget) continue;
+                if (sec == null || !sec.IsAlive || sec == _owner || sec == primaryTarget || (_owner != null && _owner.IsSameTeam(sec))) continue;
 
                 sec.TakeDamage(effectiveDmg * 0.55f, _owner, Vector2.zero, isStormDamage: false);
                 SpawnLightningArc(hitPos, sec.transform.position, new Color(0.42f, 0.88f, 1f));

@@ -378,8 +378,7 @@ namespace CircleRoyale
             }
 
             var wDef = WeaponDatabase.Instance.GetWeaponByIndex(weaponIdx);
-            if (wDef != null)
-                c.ApplyNetworkVitals(c.Health, c.Shield, c.Overshield, c.IsDowned, wDef.id, c.Kills);
+            c.SetRemoteWeaponVisual(wDef != null ? wDef.id : null);
 
             if (c.IsAlive)
             {
@@ -422,12 +421,14 @@ namespace CircleRoyale
                     short healIdx = -1;
                     if (c != null)
                     {
+                        bool dmgPulse = (Time.unscaledTime - c.LastDamageEventTime) < 0.14f;
                         flags = (byte)(
                             (c.IsDowned ? 1 : 0) |
                             (c.IsReloading ? 2 : 0) |
                             (c.IsHealing ? 4 : 0) |
                             (c.IsSprinting ? 8 : 0) |
-                            (c.IsDashing ? 16 : 0));
+                            (c.IsDashing ? 16 : 0) |
+                            (dmgPulse ? 32 : 0));
                         if (c.Inventory != null && c.Inventory.ActiveSlot.itemType == SlotItemType.Weapon)
                             wIdx = (short)WeaponDatabase.Instance.GetWeaponIndex(c.Inventory.ActiveSlot.itemId);
                         if (c.IsHealing && !string.IsNullOrEmpty(c.ActiveHealId))
@@ -485,17 +486,18 @@ namespace CircleRoyale
                     bool isHealing = (flags & 4) != 0;
                     bool isSprinting = (flags & 8) != 0;
                     bool isDashing = (flags & 16) != 0;
+                    bool serverDamagePulse = (flags & 32) != 0;
                     var wDef = WeaponDatabase.Instance.GetWeaponByIndex(wIdx);
                     string wId = wDef != null ? wDef.id : null;
                     string healId = isHealing ? WeaponDatabase.Instance.GetHealByIndex(healIdx)?.id : null;
 
                     if (c == gm.LocalPlayer)
                     {
-                        c.ApplyNetworkVitals(hp, sh, ov, isDowned, null, kills);
+                        c.ApplyNetworkVitals(hp, sh, ov, isDowned, null, kills, serverDamagePulse);
                         continue;
                     }
 
-                    c.ApplyNetworkVitals(hp, sh, ov, isDowned, wId, kills);
+                    c.ApplyNetworkVitals(hp, sh, ov, isDowned, wId, kills, serverDamagePulse);
                     if (c.IsAlive)
                     {
                         if (((Vector2)c.transform.position - pos).sqrMagnitude < 14f * 14f)
@@ -908,14 +910,35 @@ namespace CircleRoyale
                 bool nearClient = shooter.IsHumanPlayer || shooter.IsRemoteHuman;
                 if (!nearClient)
                 {
+                    CharacterEntity clientEntity = null;
                     for (int k = 0; k < gm.AllCombatants.Count; k++)
                     {
                         var rc = gm.AllCombatants[k];
-                        if (rc != null && rc.IsRemoteHuman && rc.NetworkOwnerClientId == cid &&
-                            ((Vector2)rc.transform.position - muzzlePos).sqrMagnitude <= 45f * 45f)
+                        if (rc != null && rc.IsRemoteHuman && rc.NetworkOwnerClientId == cid)
                         {
-                            nearClient = true;
+                            clientEntity = rc;
                             break;
+                        }
+                    }
+
+                    if (clientEntity != null)
+                    {
+                        if (clientEntity.IsAlive)
+                        {
+                            nearClient = ((Vector2)clientEntity.transform.position - muzzlePos).sqrMagnitude <= 45f * 45f;
+                        }
+                        else
+                        {
+                            for (int k = 0; k < gm.AllCombatants.Count; k++)
+                            {
+                                var mate = gm.AllCombatants[k];
+                                if (mate != null && mate.IsAlive && clientEntity.IsSameTeam(mate) &&
+                                    ((Vector2)mate.transform.position - muzzlePos).sqrMagnitude <= 48f * 48f)
+                                {
+                                    nearClient = true;
+                                    break;
+                                }
+                            }
                         }
                     }
                 }

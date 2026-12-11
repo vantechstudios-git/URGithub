@@ -116,6 +116,32 @@ namespace CircleRoyale
             return weapons[0];
         }
 
+        public WeaponDefinition GetRandomFfaStarterWeapon()
+        {
+            if (weapons.Count == 0) PopulateDefaults();
+            float total = 0f;
+            foreach (var w in weapons)
+            {
+                if (w == null) continue;
+                if (w.category == WeaponCategory.Melee || w.category == WeaponCategory.Grenade || w.category == WeaponCategory.Placeable)
+                    continue;
+                total += Mathf.Max(0.05f, w.dropWeight);
+            }
+            if (total <= 0f) return weapons.Count > 0 ? weapons[0] : null;
+
+            float roll = Random.Range(0f, total);
+            float acc = 0f;
+            foreach (var w in weapons)
+            {
+                if (w == null) continue;
+                if (w.category == WeaponCategory.Melee || w.category == WeaponCategory.Grenade || w.category == WeaponCategory.Placeable)
+                    continue;
+                acc += Mathf.Max(0.05f, w.dropWeight);
+                if (roll <= acc) return w;
+            }
+            return weapons[0];
+        }
+
         public HealItemDefinition GetRandomHeal()
         {
             if (healItems.Count == 0) PopulateDefaults();

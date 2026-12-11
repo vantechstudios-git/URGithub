@@ -95,8 +95,11 @@ namespace CircleRoyale
         {
             if (GameManager.Instance != null && GameManager.Instance.IsLobbyDemo) return;
             Vector2 listenerPos = Vector2.zero;
-            if (GameManager.Instance != null && GameManager.Instance.LocalPlayer != null)
-                listenerPos = GameManager.Instance.LocalPlayer.transform.position;
+            var gm = GameManager.Instance;
+            if (gm != null && gm.LocalPlayer != null && gm.LocalPlayer.IsAlive)
+                listenerPos = gm.LocalPlayer.transform.position;
+            else if (gm != null && gm.SpectateTarget != null && gm.SpectateTarget.IsAlive)
+                listenerPos = gm.SpectateTarget.transform.position;
             else if (Camera.main != null)
                 listenerPos = Camera.main.transform.position;
 
@@ -262,7 +265,7 @@ namespace CircleRoyale
                 "place_shield" => CreateMetalClank(key, 0.16f, 280f, 180f, 0.50f),
                 "explosion" => CreateExplosion(key, 0.52f, 0.85f),
                 "hit_flesh" or "hitmarker" => CreateHitTick(key, 0.055f, 1380f, 0.38f),
-                "hit_shield" => CreateShieldPing(key, 0.075f, 1780f, 2200f, 0.40f),
+                "hit_shield" or "shield_hit" => CreateShieldPing(key, 0.075f, 1780f, 2200f, 0.40f),
                 "shield_break" => CreateShieldBreak(key, 0.24f, 0.54f),
                 "kill_confirm" => CreateRichChime(key, 0.22f, 880f, 1318.5f, 0.46f),
                 "hurt_player" => CreateRealisticGunshot(key, 0.12f, 145f, 55f, 0.20f, 0.22f, 0.0f, 0.52f),

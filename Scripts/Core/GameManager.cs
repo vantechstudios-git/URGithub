@@ -33,7 +33,7 @@ namespace CircleRoyale
         public MusicManager Music { get; private set; }
 
         public CharacterEntity LocalPlayer { get; private set; }
-        public CharacterEntity SpectateTarget { get; private set; }
+        public CharacterEntity SpectateTarget { get; set; }
         public List<CharacterEntity> AllCombatants { get; } = new List<CharacterEntity>();
         public List<LootChest> ActiveSupplyDrops { get; } = new List<LootChest>();
         public List<SquadPing> ActiveSquadPings { get; } = new List<SquadPing>();
@@ -251,17 +251,30 @@ namespace CircleRoyale
             SelectedDifficulty = difficulty;
             SelectedTeamMode = isFfa ? TeamMode.Solo : teamMode;
             _syncedHumanTeamIndex = -1;
-            _syncedClientIds = (NetSession != null && NetSession.Role == NetSessionRole.Host)
-                ? NetSession.ConnectedClientIds.ToArray()
-                : null;
             if (NetSession != null && NetSession.Role == NetSessionRole.Host)
             {
                 NetSession.RegisterLocalHostProfile(playerName);
                 int freshSeed = ((System.Guid.NewGuid().GetHashCode() & 0x7FFFFFFF) % 989999) + 10000;
                 NetSession.SetSyncedMapSeed(freshSeed);
+                var hostIds = new List<ulong> { 0 };
+#if UNITY_RELAY_ENABLED
+                if (Unity.Netcode.NetworkManager.Singleton != null && Unity.Netcode.NetworkManager.Singleton.IsListening)
+                {
+                    var nmClients = Unity.Netcode.NetworkManager.Singleton.ConnectedClientsIds;
+                    for (int i = 0; i < nmClients.Count; i++)
+                    {
+                        if (!hostIds.Contains(nmClients[i]))
+                            hostIds.Add(nmClients[i]);
+                    }
+                }
+#endif
+                for (int i = 0; i < NetSession.ConnectedClientIds.Count; i++)
+                {
+                    if (!hostIds.Contains(NetSession.ConnectedClientIds[i]))
+                        hostIds.Add(NetSession.ConnectedClientIds[i]);
+                }
+                _syncedClientIds = hostIds.ToArray();
             }
-            if (_syncedClientIds != null && _syncedClientIds.Length == 0)
-                _syncedClientIds = new ulong[] { 0 };
             if (_transitionCoroutine != null)
             {
                 StopCoroutine(_transitionCoroutine);
@@ -291,7 +304,7 @@ namespace CircleRoyale
                 StopCoroutine(_transitionCoroutine);
                 _transitionCoroutine = null;
             }
-            _transitionCoroutine = StartCoroutine(DropInTransitionRoutine(PlayerPrefs.GetString("CR_PlayerName", "Client_1")));
+            _transitionCoroutine = StartCoroutine(DropInTransitionRoutine(NetSession.GetLocalPreferredPlayerName("Client_1")));
         }
 
         public void HandleClientDisconnectedInMatch(string reason)
@@ -547,7 +560,7 @@ namespace CircleRoyale
                     string entityName = isLocalHuman ? playerName : botNames[botNameIdx];
                     int remoteAccIdx = -1;
                     int remoteRankedTier = -1;
-                    Color color = t == humanTeamIndex
+                    Color color = isLocalHuman
                         ? CosmeticShopSystem.GetSelectedPlayerColor()
                         : Color.HSVToRGB(Mathf.Repeat(0.11f + t * 0.61803398875f, 1f), 0.72f + (t % 3) * 0.08f, 0.88f - (t % 2) * 0.12f);
 
@@ -1185,6 +1198,24 @@ namespace CircleRoyale
             SpawnRangeDummy(pos, Random.Range(1, 99));
         }
 
+        private Vector2 FindSafeTeamRespawnPoint(Vector2 anchorPos)
+        {
+            for (int r = 0; r < 2; r++)
+            {
+                float radius = r == 0 ? 2.2f : 3.4f;
+                for (int i = 0; i < 12; i++)
+                {
+                    float ang = (i / 12f) * Mathf.PI * 2f + r * 0.26f;
+                    Vector2 cand = anchorPos + new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * radius;
+                    if (!MapGenerator.IsInsidePlayableMap(cand, 2.5f)) continue;
+                    var hit = Physics2D.OverlapCircle(cand, 0.55f);
+                    if (hit == null || hit.isTrigger)
+                        return cand;
+                }
+            }
+            return anchorPos;
+        }
+
         private System.Collections.IEnumerator TeamRespawnRoutine(CharacterEntity victim, float delay)
         {
             yield return new WaitForSeconds(delay);
@@ -1193,10 +1224,16 @@ namespace CircleRoyale
             var anchor = GetFirstAliveTeammate(victim);
             if (anchor == null) yield break;
 
-            Vector2 spawnPos = (Vector2)anchor.transform.position + Random.insideUnitCircle.normalized * 2.5f;
+            Vector2 spawnPos = FindSafeTeamRespawnPoint(anchor.transform.position);
             victim.RespawnAt(spawnPos);
             if (victim == LocalPlayer)
+            {
+                SpectateTarget = null;
+                LocalRespawnSecondsLeft = 0f;
                 FogOfWar?.Initialize(LocalPlayer.transform);
+                if (Camera.main != null)
+                    Camera.main.transform.position = new Vector3(spawnPos.x, spawnPos.y, -15f);
+            }
             string backMsg = $"{victim.PlayerName} ist zurück im Kampf!";
             UI.PushKillFeed(backMsg);
 #if UNITY_RELAY_ENABLED

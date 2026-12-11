@@ -66,6 +66,7 @@ namespace CircleRoyale
             _losFilter.useTriggers = true; // Needed so SmokeCloud trigger colliders block LOS
             _lastFogOrigin = new Vector2(99999f, 99999f);
             _lastFogRadius = -1f;
+            _enemyVisTimer = 0f;
 
             if (_fogMeshGo == null)
             {
@@ -122,6 +123,7 @@ namespace CircleRoyale
             }
 
             _fogMeshGo.SetActive(true);
+            UpdateEnemyVisibility();
         }
 
         private void LateUpdate()

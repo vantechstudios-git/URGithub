@@ -39,6 +39,15 @@ namespace CircleRoyale
         public string StatusMessage { get; private set; } = "Offline (Einzelspieler)";
         public int ConnectedPlayersCount { get; private set; } = 1;
         public int SyncedMapSeed { get; private set; }
+        public string PendingLocalPlayerName { get; private set; }
+
+        public string GetLocalPreferredPlayerName(string fallback = "Spieler")
+        {
+            if (!string.IsNullOrWhiteSpace(PendingLocalPlayerName))
+                return PendingLocalPlayerName.Trim();
+            string saved = PlayerPrefs.GetString("CR_PlayerName", "");
+            return string.IsNullOrWhiteSpace(saved) ? fallback : saved.Trim();
+        }
 
         public void SetSyncedMapSeed(int seed)
         {
@@ -109,13 +118,48 @@ namespace CircleRoyale
 
         public void RegisterLocalHostProfile(string hostName)
         {
+            string clean = string.IsNullOrWhiteSpace(hostName) ? GetLocalPreferredPlayerName("Host") : hostName.Trim();
+            PendingLocalPlayerName = clean;
             _clientProfiles[0] = new ClientProfile
             {
-                displayName = string.IsNullOrWhiteSpace(hostName) ? "Host" : hostName.Trim(),
+                displayName = clean,
                 colorIndex = CosmeticShopSystem.Data.selectedColorIndex,
                 accessoryIndex = CosmeticShopSystem.GetSelectedAccessoryIndex(),
                 rankedTier = RankedSystem.Data.selectedCosmeticTier
             };
+            _clientDisplayNames[0] = clean;
+            if (LobbyMembers.Count > 0)
+                LobbyMembers[0] = $"{clean} (Host / Leader)";
+        }
+
+        public void NotifyLocalProfileUpdated(string playerName)
+        {
+            string clean = string.IsNullOrWhiteSpace(playerName) ? GetLocalPreferredPlayerName("Spieler_1") : playerName.Trim();
+            PendingLocalPlayerName = clean;
+            PlayerPrefs.SetString("CR_PlayerName", clean);
+            PlayerPrefs.Save();
+
+            if (Role == NetSessionRole.Host)
+            {
+                RegisterLocalHostProfile(clean);
+#if UNITY_RELAY_ENABLED
+                RelayMatchSync.Instance?.BroadcastLobbyInfo(ConnectedPlayersCount);
+#endif
+                OnSessionStateChanged?.Invoke();
+            }
+            else if (Role == NetSessionRole.Client)
+            {
+#if UNITY_RELAY_ENABLED
+                if (RelayMatchSync.Instance != null && NetworkManager.Singleton != null && NetworkManager.Singleton.IsConnectedClient)
+                {
+                    RelayMatchSync.Instance.SendClientHello(
+                        clean,
+                        CosmeticShopSystem.Data.selectedColorIndex,
+                        CosmeticShopSystem.GetSelectedAccessoryIndex(),
+                        RankedSystem.Data.selectedCosmeticTier);
+                }
+#endif
+            }
         }
 
         public bool TryGetClientProfile(ulong clientId, out ClientProfile profile)
@@ -355,8 +399,14 @@ namespace CircleRoyale
                 return false;
             }
 
+            string cleanName = string.IsNullOrWhiteSpace(playerName) ? GetLocalPreferredPlayerName("Spieler_1") : playerName.Trim();
+            PendingLocalPlayerName = cleanName;
+            PlayerPrefs.SetString("CR_PlayerName", cleanName);
+            PlayerPrefs.Save();
+
             joinCode = joinCode.Trim().ToUpperInvariant();
             Disconnect();
+            PendingLocalPlayerName = cleanName;
 
 #if UNITY_RELAY_ENABLED
             try
@@ -569,7 +619,7 @@ namespace CircleRoyale
                 {
                     RelayMatchSync.Instance.RegisterHandlers();
                     RelayMatchSync.Instance.SendClientHello(
-                        PlayerPrefs.GetString("CR_PlayerName", "Spieler"),
+                        GetLocalPreferredPlayerName("Spieler"),
                         CosmeticShopSystem.Data.selectedColorIndex,
                         CosmeticShopSystem.GetSelectedAccessoryIndex(),
                         RankedSystem.Data.selectedCosmeticTier);

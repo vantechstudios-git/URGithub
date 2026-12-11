@@ -90,6 +90,9 @@ namespace CircleRoyale
             if (GameManager.Instance != null && (GameManager.Instance.IsLobbyDemo || GameManager.Instance.IsShootingRange))
                 return;
 
+            if (IsHumanPlayer && GameManager.Instance != null && GameManager.Instance.IsFfaMode)
+                CosmeticShopSystem.AddCoins(2);
+
             if (Kills > 0 && Kills % 4 == 0)
             {
                 if (!IsHumanPlayer && !IsRemoteHuman)
@@ -116,6 +119,8 @@ namespace CircleRoyale
         {
             if (!IsHumanPlayer) return;
             if (newKills > Kills) Kills = newKills;
+            if (GameManager.Instance != null && GameManager.Instance.IsFfaMode)
+                CosmeticShopSystem.AddCoins(2);
             SoundLibrary.Play2D("kill_confirm", 0.72f, 0.02f);
             GetComponent<PlayerController>()?.AddCameraShake(0.18f);
             GameManager.Instance?.UI?.TriggerKillBanner(victimName, Kills);
@@ -160,6 +165,7 @@ namespace CircleRoyale
         private TextMesh _teammateTag;
 
         private Color _baseBodyColor;
+        private Color _baseOutlineColor = new Color(0.08f, 0.08f, 0.10f);
         private Vector3 _weaponBaseLocalPos = new Vector3(0.68f, -0.06f, 0f);
         private Vector3 _weaponBaseLocalScale = new Vector3(0.8f, 0.8f, 1f);
         private Vector3 _handLeftBaseLocalPos = new Vector3(0.56f, 0.16f, 0f);
@@ -172,6 +178,7 @@ namespace CircleRoyale
         private bool _isSprinting;
         public bool IsMoving => _isMoving;
         public bool IsSprinting => _isSprinting;
+        public float LastDamageEventTime { get; private set; } = -99f;
         private float _nextFireTime;
         private float _spinUpProgress;
         private float _stormTickAccum;
@@ -179,6 +186,7 @@ namespace CircleRoyale
         private Vector2 _knockbackVel;
         private Coroutine _activeActionCoroutine;
         private Coroutine _hitFlashCoroutine;
+        private Coroutine _dropInCoroutine;
         private bool _isVisibleToLocalPlayer = true;
         private bool _visibilityInitialized;
         private bool _lastVisDropState;
@@ -187,6 +195,12 @@ namespace CircleRoyale
         private float _equipReadyTime;
         private int _lastEquippedSlotIdx = -1;
         private string _lastEquippedItemId;
+        private float _clientHealGraceUntil;
+        private float _lastRespawnUnscaledTime = -99f;
+        private float _lastServerHp = -1f;
+        private float _lastServerShield;
+        private float _lastServerOv;
+        private bool _hasServerVitals;
         public bool IsEquipping => Time.time < _equipReadyTime;
         public bool IsDropping { get; private set; }
 
@@ -293,7 +307,68 @@ namespace CircleRoyale
                 }
             }
 
-            StartCoroutine(DropInRoutine(dropDuration));
+            if (GameManager.Instance != null && GameManager.Instance.IsFfaMode && !GameManager.Instance.IsLobbyDemo && !GameManager.Instance.IsShootingRange)
+            {
+                Inventory.SetAmmoReserve(AmmoType.Light, 24);
+                Inventory.SetAmmoReserve(AmmoType.Medium, 24);
+                Inventory.SetAmmoReserve(AmmoType.Heavy, 8);
+                Inventory.SetAmmoReserve(AmmoType.Shells, 8);
+                Inventory.SetAmmoReserve(AmmoType.Explosive, 1);
+                EquipFfaStarterWeapon();
+            }
+
+            StartDropIn(dropDuration);
+        }
+
+        private void EquipFfaStarterWeapon()
+        {
+            if (Inventory == null) return;
+            var starter = WeaponDatabase.Instance.GetRandomFfaStarterWeapon();
+            if (starter == null) return;
+
+            if (starter.ammoType != AmmoType.None && starter.ammoType != AmmoType.Consumable)
+            {
+                int minReserve = Mathf.Max(Inventory.GetAmmoReserve(starter.ammoType), Mathf.Max(1, starter.magazineSize) * 2);
+                Inventory.SetAmmoReserve(starter.ammoType, minReserve);
+            }
+
+            Inventory.TryAddWeapon(starter, ItemRarity.Common, starter.magazineSize, false, transform.position);
+            Inventory.SelectSlot(0);
+            RefreshEquippedVisual();
+        }
+
+        private void StartDropIn(float duration)
+        {
+            if (_dropInCoroutine != null)
+            {
+                StopCoroutine(_dropInCoroutine);
+                _dropInCoroutine = null;
+            }
+            _dropInCoroutine = StartCoroutine(DropInRoutine(duration));
+        }
+
+        private void CleanupDropState(bool forceNormalScale)
+        {
+            if (_dropInCoroutine != null)
+            {
+                StopCoroutine(_dropInCoroutine);
+                _dropInCoroutine = null;
+            }
+            if (_dropShadowRing != null)
+            {
+                Destroy(_dropShadowRing);
+                _dropShadowRing = null;
+                _dropShadowRingSr = null;
+            }
+            IsDropping = false;
+            if (forceNormalScale)
+            {
+                transform.localScale = new Vector3(0.92f, 0.92f, 1f);
+                if (_bodySr != null) _bodySr.color = _baseBodyColor;
+                Collider2D col = GetComponent<Collider2D>();
+                if (col != null) col.enabled = true;
+                if (_shadowSr != null) _shadowSr.enabled = _isVisibleToLocalPlayer || IsHumanPlayer;
+            }
         }
 
         private IEnumerator DropInRoutine(float duration)
@@ -306,6 +381,7 @@ namespace CircleRoyale
                 Collider2D colNow = GetComponent<Collider2D>();
                 if (colNow != null) colNow.enabled = true;
                 if (_shadowSr != null) _shadowSr.enabled = _isVisibleToLocalPlayer || IsHumanPlayer;
+                _dropInCoroutine = null;
                 yield break;
             }
 
@@ -374,6 +450,7 @@ namespace CircleRoyale
                 _dropShadowRingSr = null;
             }
             IsDropping = false;
+            _dropInCoroutine = null;
             if (_shadowSr != null) _shadowSr.enabled = _isVisibleToLocalPlayer || IsHumanPlayer;
 
             // Touchdown impact sparks & sound (only if visible or local player)
@@ -387,12 +464,7 @@ namespace CircleRoyale
 
         private void OnDisable()
         {
-            if (_dropShadowRing != null)
-            {
-                Destroy(_dropShadowRing);
-                _dropShadowRing = null;
-                _dropShadowRingSr = null;
-            }
+            CleanupDropState(forceNormalScale: true);
         }
 
         private void OnDestroy()
@@ -425,7 +497,8 @@ namespace CircleRoyale
             outline.transform.localScale = cosTier >= 0 ? new Vector3(1.13f, 1.13f, 1f) : new Vector3(1.06f, 1.06f, 1f);
             _outlineSr = outline.AddComponent<SpriteRenderer>();
             _outlineSr.sprite = ProceduralAssetFactory.CircleSprite;
-            _outlineSr.color = cosTier >= 0 ? RankedSystem.GetCosmeticColor(cosTier) : new Color(0.08f, 0.08f, 0.10f);
+            _baseOutlineColor = cosTier >= 0 ? RankedSystem.GetCosmeticColor(cosTier) : new Color(0.08f, 0.08f, 0.10f);
+            _outlineSr.color = _baseOutlineColor;
             _outlineSr.sortingOrder = 8;
 
             // Temporary Overshield glowing ring
@@ -800,7 +873,7 @@ namespace CircleRoyale
                 if (_frostTimer <= 0f)
                 {
                     _frostSlowRatio = 0f;
-                    if (_outlineSr != null) _outlineSr.color = new Color(0.08f, 0.08f, 0.10f);
+                    if (_outlineSr != null) _outlineSr.color = _baseOutlineColor;
                 }
                 else if (_outlineSr != null)
                 {
@@ -1058,7 +1131,7 @@ namespace CircleRoyale
                 _lastEquippedItemId = slot.itemId;
                 _equipReadyTime = Time.time + 0.16f;
                 var heal = WeaponDatabase.Instance.GetHeal(slot.itemId);
-                _weaponSr.enabled = _isVisibleToLocalPlayer;
+                _weaponSr.enabled = _isVisibleToLocalPlayer && !IsDowned;
                 _weaponSr.sprite = heal != null ? ProceduralAssetFactory.GetHealSprite(heal.healType) : ProceduralAssetFactory.HealCrossSprite;
                 _weaponSr.color = Color.white;
                 _weaponBaseLocalScale = new Vector3(0.50f, 0.50f, 1f);
@@ -1143,11 +1216,12 @@ namespace CircleRoyale
             }
             else if (!reloading && _netReloading)
             {
+                bool finished = ReloadProgress >= 0.85f;
                 _netReloading = false;
                 IsReloading = false;
                 ReloadProgress = 0f;
                 ResetActionVisuals();
-                if (_isVisibleToLocalPlayer && !IsDropping)
+                if (finished && _isVisibleToLocalPlayer && !IsDropping)
                 {
                     var wDef = !string.IsNullOrEmpty(_lastRemoteWeaponId) ? WeaponDatabase.Instance.GetWeapon(_lastRemoteWeaponId) : null;
                     float barrelLen = wDef != null ? wDef.barrelLength : 0.6f;
@@ -1177,6 +1251,7 @@ namespace CircleRoyale
             }
             else if (!healing && _netHealing)
             {
+                bool finished = HealProgress >= 0.85f;
                 _netHealing = false;
                 IsHealing = false;
                 HealProgress = 0f;
@@ -1186,7 +1261,7 @@ namespace CircleRoyale
                 var wDef = !string.IsNullOrEmpty(_lastRemoteWeaponId) ? WeaponDatabase.Instance.GetWeapon(_lastRemoteWeaponId) : null;
                 if (wDef != null) ApplyWeaponSpriteVisual(wDef);
                 else if (_weaponSr != null) _weaponSr.enabled = false;
-                if (_isVisibleToLocalPlayer && !IsDropping)
+                if (finished && _isVisibleToLocalPlayer && !IsDropping)
                 {
                     SpawnHealParticle(burst: true);
                     SoundLibrary.PlaySpatial("heal_finish", transform.position, 14f, 0.38f, 0.04f);
@@ -2013,7 +2088,10 @@ namespace CircleRoyale
             ApplyHealEffect(heal);
 #if UNITY_RELAY_ENABLED
             if (IsClientSession && IsHumanPlayer)
+            {
+                _clientHealGraceUntil = Time.unscaledTime + 0.75f;
                 RelayMatchSync.Instance?.SendClientHealUsed(CombatantIndex, heal.id);
+            }
 #endif
 
             slot.stackCount--;
@@ -2068,8 +2146,39 @@ namespace CircleRoyale
             if (!IsAlive || amount <= 0f) return;
             if (IsClientSession) return; // Host is authoritative for HP/Shield/Death
             if (attacker != null && attacker != this && IsSameTeam(attacker)) return;
+            if (IsDowned && !isStormDamage && Time.time < _knockGraceUntil) return;
 
             _lastHurtHudTime = Time.time;
+            LastDamageEventTime = Time.unscaledTime;
+
+            if (IsDowned)
+            {
+                _knockbackVel += knockback * 0.5f;
+                DownedHealth -= amount;
+                if (!IsDropping && (_isVisibleToLocalPlayer || IsHumanPlayer))
+                {
+                    if (_hitFlashCoroutine != null) StopCoroutine(_hitFlashCoroutine);
+                    _hitFlashCoroutine = StartCoroutine(HitFlashRoutine(false, isStormDamage, false));
+                    if (!isStormDamage)
+                        Projectile.SpawnImpactSparks(transform.position, -knockback, new Color(1f, 0.35f, 0.28f), 4);
+                }
+                if (IsHumanPlayer)
+                    SoundLibrary.Play2D("hurt_player", isStormDamage ? 0.34f : 0.52f, 0.06f);
+                if (!isStormDamage && attacker != null && attacker != this && attacker.IsHumanPlayer)
+                {
+                    bool killDowned = DownedHealth <= 0f;
+                    SoundLibrary.Play2D(killDowned ? "kill_confirm" : "hit_flesh", killDowned ? 0.72f : 0.56f, 0.04f);
+                    GameManager.Instance?.UI?.TriggerHitmarker(false, false, killDowned);
+                    FloatingDamagePopup.Spawn((Vector2)transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(amount), killDowned ? new Color(1f, 0.32f, 0.24f) : Color.white, killDowned);
+                }
+                if (DownedHealth <= 0f)
+                {
+                    DownedHealth = 0f;
+                    Die(attacker, isStormDamage);
+                }
+                return;
+            }
+
             _knockbackVel += knockback;
 
             if (isStormDamage)
@@ -2174,18 +2283,6 @@ namespace CircleRoyale
                 FloatingDamagePopup.Spawn((Vector2)transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(amount), numColor, killed || shieldBroke);
             }
 
-            if (IsDowned)
-            {
-                if (!isStormDamage && Time.time < _knockGraceUntil) return;
-                DownedHealth -= amount;
-                if (DownedHealth <= 0f)
-                {
-                    DownedHealth = 0f;
-                    Die(attacker, isStormDamage);
-                }
-                return;
-            }
-
             if (killed)
             {
                 if (GameManager.Instance != null && !GameManager.Instance.IsFfaMode && GameManager.Instance.SelectedTeamMode != TeamMode.Solo && GameManager.Instance.HasAliveTeammate(this, excludeDowned: true))
@@ -2207,6 +2304,7 @@ namespace CircleRoyale
             DownedHealth = 100f;
             ReviveProgress = 0f;
             _knockGraceUntil = Time.time + 0.85f;
+            LastDamageEventTime = Time.unscaledTime;
             CancelActiveAction();
             if (_weaponSr != null) _weaponSr.enabled = false;
             if (_isVisibleToLocalPlayer || IsHumanPlayer)
@@ -2224,6 +2322,11 @@ namespace CircleRoyale
                 Health = 35f;
                 DownedHealth = 100f;
                 ReviveProgress = 0f;
+                _knockGraceUntil = 0f;
+                _burnTimer = 0f;
+                _frostTimer = 0f;
+                _frostSlowRatio = 0f;
+                if (_outlineSr != null) _outlineSr.color = _baseOutlineColor;
                 if (_bodySr != null) _bodySr.color = _baseBodyColor;
                 RefreshEquippedVisual();
                 Projectile.SpawnImpactSparks(transform.position, Vector2.up, new Color(0.35f, 0.95f, 0.55f), 10);
@@ -2233,19 +2336,31 @@ namespace CircleRoyale
 
         public void RespawnAt(Vector2 pos, float dropDuration = 1.1f)
         {
+            _lastRespawnUnscaledTime = Time.unscaledTime;
+            CleanupDropState(forceNormalScale: true);
             IsAlive = true;
             IsDowned = false;
             Health = 100f;
             Shield = 0f;
             Overshield = 0f;
+            OvershieldTimeLeft = 0f;
             DownedHealth = 100f;
             ReviveProgress = 0f;
             LastKiller = null;
+            LastDamageEventTime = -99f;
+            _knockGraceUntil = 0f;
+            _burnTimer = 0f;
+            _frostTimer = 0f;
+            _frostSlowRatio = 0f;
+            _knockbackVel = Vector2.zero;
+            _currentMoveVel = Vector2.zero;
+            _hasServerVitals = false;
             _recentDamage.Clear();
             _visibilityInitialized = false;
             transform.position = pos;
             gameObject.SetActive(true);
             if (_bodySr != null) _bodySr.color = _baseBodyColor;
+            if (_outlineSr != null) _outlineSr.color = _baseOutlineColor;
             Inventory.ClearAll();
             if (GameManager.Instance != null && GameManager.Instance.IsFfaMode)
             {
@@ -2254,12 +2369,18 @@ namespace CircleRoyale
                 Inventory.SetAmmoReserve(AmmoType.Heavy, 8);
                 Inventory.SetAmmoReserve(AmmoType.Shells, 8);
                 Inventory.SetAmmoReserve(AmmoType.Explosive, 1);
+                EquipFfaStarterWeapon();
             }
             RefreshEquippedVisual();
+            if (!IsHumanPlayer && GameManager.Instance != null && GameManager.Instance.FogOfWar != null &&
+                GameManager.Instance.LocalPlayer != null && !IsSameTeam(GameManager.Instance.LocalPlayer))
+            {
+                SetVisibleInFog(false);
+            }
             if (Bot != null) Bot.ResetAfterRespawn();
             if (IsHumanPlayer && GameManager.Instance != null)
                 GameManager.Instance.LocalRespawnSecondsLeft = 0f;
-            StartCoroutine(DropInRoutine(dropDuration));
+            StartDropIn(dropDuration);
         }
 
         public void ForceFinishFromTeamWipe(CharacterEntity killer, bool stormDeath)
@@ -2395,6 +2516,11 @@ namespace CircleRoyale
             if (_overshieldAuraSr != null) _overshieldAuraSr.enabled = visible && Overshield > 0f && !IsDropping;
             if (_handLeftSr != null) _handLeftSr.enabled = visible;
             if (_handRightSr != null) _handRightSr.enabled = visible;
+            for (int i = 0; i < _accessorySrs.Count; i++)
+            {
+                if (_accessorySrs[i] != null)
+                    _accessorySrs[i].enabled = visible;
+            }
             if (_weaponSr != null)
                 _weaponSr.enabled = visible && !IsDowned && (!Inventory.ActiveSlot.IsEmpty || _netHealing || !string.IsNullOrEmpty(_lastRemoteWeaponId));
 
@@ -2406,12 +2532,26 @@ namespace CircleRoyale
             }
         }
 
-        public void ApplyNetworkVitals(float hp, float shield, float overshield, bool isDowned, string weaponId, int kills)
+        public void SetRemoteWeaponVisual(string weaponId)
+        {
+            if (IsHumanPlayer || string.IsNullOrEmpty(weaponId) || weaponId == _lastRemoteWeaponId) return;
+            _lastRemoteWeaponId = weaponId;
+            if (!_netHealing && !IsDowned)
+            {
+                var wDef = WeaponDatabase.Instance.GetWeapon(weaponId);
+                if (wDef != null) ApplyWeaponSpriteVisual(wDef);
+            }
+        }
+
+        public void ApplyNetworkVitals(float hp, float shield, float overshield, bool isDowned, string weaponId, int kills, bool serverDamagePulse = false)
         {
             if (kills > Kills) Kills = kills;
 
             if (hp < 0f)
             {
+                if (Time.unscaledTime - _lastRespawnUnscaledTime < 0.85f)
+                    return;
+
                 if (IsAlive)
                 {
                     if (_isVisibleToLocalPlayer || IsHumanPlayer)
@@ -2422,7 +2562,9 @@ namespace CircleRoyale
                     IsDowned = false;
                     _netReloading = false;
                     _netHealing = false;
+                    _hasServerVitals = false;
                     CancelActiveAction();
+                    CleanupDropState(forceNormalScale: true);
                     gameObject.SetActive(false);
                 }
                 return;
@@ -2430,13 +2572,17 @@ namespace CircleRoyale
 
             if (!IsAlive)
             {
-                // Combatant respawned in Duo/Squad/FFA
+                // Combatant respawned in Duo/Trio/Squad/FFA
                 IsAlive = true;
-                IsDowned = isDowned;
+                IsDowned = false;
                 ReviveProgress = 0f;
                 DownedHealth = 100f;
+                _hasServerVitals = false;
+                if (_dropInCoroutine == null)
+                    CleanupDropState(forceNormalScale: true);
                 gameObject.SetActive(true);
                 if (_bodySr != null) _bodySr.color = _baseBodyColor;
+                if (_outlineSr != null) _outlineSr.color = _baseOutlineColor;
             }
 
             if (isDowned && !IsDowned)
@@ -2452,13 +2598,29 @@ namespace CircleRoyale
                 RefreshEquippedVisual();
             }
 
+            bool inHealGrace = IsHumanPlayer && Time.unscaledTime < _clientHealGraceUntil && !serverDamagePulse;
+            if (inHealGrace && !isDowned && hp <= Health + 0.05f && shield <= Shield + 0.05f && overshield <= Overshield + 0.05f)
+            {
+                _lastServerHp = hp;
+                _lastServerShield = shield;
+                _lastServerOv = overshield;
+                _hasServerVitals = true;
+                return;
+            }
+
             float prevHp = isDowned ? DownedHealth : Health;
             float prevShield = Shield;
             float prevOv = Overshield;
-            bool shieldDmg = shield < prevShield - 0.5f || overshield < prevOv - 0.5f;
-            bool hpDmg = hp < prevHp - 0.5f;
-            bool tookDamage = shieldDmg || hpDmg;
-            float dmgAmount = Mathf.Max(0f, prevHp - hp) + Mathf.Max(0f, prevShield - shield) + Mathf.Max(0f, prevOv - overshield);
+            float cmpHp = _hasServerVitals ? _lastServerHp : prevHp;
+            float cmpSh = _hasServerVitals ? _lastServerShield : prevShield;
+            float cmpOv = _hasServerVitals ? _lastServerOv : prevOv;
+
+            bool hpDmg = hp < cmpHp - 0.5f;
+            bool shDmg = shield < cmpSh - 0.5f;
+            bool ovDmg = serverDamagePulse && overshield < cmpOv - 0.5f;
+            bool shieldDmg = shDmg || ovDmg;
+            bool tookDamage = hpDmg || shDmg || ovDmg;
+            float dmgAmount = Mathf.Max(0f, cmpHp - hp) + Mathf.Max(0f, cmpSh - shield) + (ovDmg ? Mathf.Max(0f, cmpOv - overshield) : 0f);
 
             if (isDowned)
             {
@@ -2471,12 +2633,21 @@ namespace CircleRoyale
             }
             Shield = Mathf.Clamp(shield, 0f, MaxShield);
             Overshield = Mathf.Clamp(overshield, 0f, MaxOvershield);
+            if (Overshield > 0.1f && OvershieldTimeLeft <= 0.05f)
+                OvershieldTimeLeft = 10f;
+            else if (Overshield <= 0.05f)
+                OvershieldTimeLeft = 0f;
+
+            _lastServerHp = hp;
+            _lastServerShield = shield;
+            _lastServerOv = overshield;
+            _hasServerVitals = true;
 
             if (tookDamage && (_isVisibleToLocalPlayer || IsHumanPlayer) && !IsDropping)
             {
                 _lastHurtHudTime = Time.time;
                 if (_hitFlashCoroutine != null) StopCoroutine(_hitFlashCoroutine);
-                _hitFlashCoroutine = StartCoroutine(HitFlashRoutine(shieldDmg && !hpDmg, false, overshield < prevOv - 0.5f));
+                _hitFlashCoroutine = StartCoroutine(HitFlashRoutine(shieldDmg && !hpDmg, false, ovDmg));
                 if (IsHumanPlayer)
                 {
                     SoundLibrary.Play2D("hurt_player", 0.58f, 0.06f);
@@ -2488,7 +2659,7 @@ namespace CircleRoyale
             if (!IsHumanPlayer && !string.IsNullOrEmpty(weaponId) && weaponId != _lastRemoteWeaponId)
             {
                 _lastRemoteWeaponId = weaponId;
-                if (!_netHealing)
+                if (!_netHealing && !IsDowned)
                 {
                     var wDef = WeaponDatabase.Instance.GetWeapon(weaponId);
                     if (wDef != null) ApplyWeaponSpriteVisual(wDef);

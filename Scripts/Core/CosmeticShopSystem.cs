@@ -152,6 +152,13 @@ namespace CircleRoyale
             return earned;
         }
 
+        public static void AddCoins(int amount)
+        {
+            if (amount <= 0) return;
+            Data.coins += amount;
+            Save();
+        }
+
         public static void Load()
         {
             try
