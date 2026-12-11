@@ -95,7 +95,10 @@ namespace CircleRoyale
                     continue;
                 }
 
-                if (!fromNetwork)
+                bool isAuthority = NetworkSessionManager.Instance == null ||
+                    NetworkSessionManager.Instance.Role != NetSessionRole.Client ||
+                    GameManager.Instance == null || GameManager.Instance.IsLobbyDemo;
+                if (isAuthority)
                 {
                     var ce = h.GetComponent<CharacterEntity>();
                     if (ce != null && ce.IsAlive)

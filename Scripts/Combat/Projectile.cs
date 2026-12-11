@@ -22,6 +22,8 @@ namespace CircleRoyale
         private bool _isFlameStream;
         private bool _isVisualOnly;
         private float _initialSpeed;
+        private float _dropoffStartRatio = 0.72f;
+        private float _minDamageRatio = 0.82f;
         private HashSet<GameObject> _hitTargets;
 
         // Explosive / Grenade properties
@@ -55,7 +57,8 @@ namespace CircleRoyale
         public static void SpawnBullet(
             CharacterEntity owner, Vector2 pos, Vector2 dir, float speed, float damage, float range,
             float knockback, float structureMult, Color color, float lengthScale = 1.0f, float widthScale = 1.0f,
-            WeaponSpecialEffect special = WeaponSpecialEffect.None, float specialPower = 1f, int pierceCount = 0, bool isVisualOnly = false)
+            WeaponSpecialEffect special = WeaponSpecialEffect.None, float specialPower = 1f, int pierceCount = 0, bool isVisualOnly = false,
+            float dropoffStartRatio = 0.72f, float minDamageRatio = 0.82f)
         {
             bool isFlame = special == WeaponSpecialEffect.FlameStream;
 
@@ -115,6 +118,8 @@ namespace CircleRoyale
             p._initialSpeed = speed;
             p._damage = damage;
             p._maxRange = range;
+            p._dropoffStartRatio = Mathf.Clamp(dropoffStartRatio, 0.15f, 1.0f);
+            p._minDamageRatio = Mathf.Clamp(minDamageRatio, 0.25f, 1.0f);
             p._knockback = knockback;
             p._structureMult = structureMult;
             p._specialEffect = special;
@@ -375,6 +380,19 @@ namespace CircleRoyale
             HandleImpact(other, transform.position, approxNormal);
         }
 
+        private float GetEffectiveDamageAtDistance(float travelDistance)
+        {
+            if (_isFlameStream || _maxRange <= 0.1f || _dropoffStartRatio >= 0.999f || _minDamageRatio >= 0.999f)
+                return _damage;
+
+            float distRatio = Mathf.Clamp01(travelDistance / _maxRange);
+            if (distRatio <= _dropoffStartRatio)
+                return _damage;
+
+            float t = Mathf.Clamp01((distRatio - _dropoffStartRatio) / Mathf.Max(0.01f, 1f - _dropoffStartRatio));
+            return _damage * Mathf.Lerp(1f, _minDamageRatio, t);
+        }
+
         private void HandleImpact(Collider2D other, Vector2 hitPos, Vector2 hitNormal)
         {
             if (_isExplosive)
@@ -383,6 +401,9 @@ namespace CircleRoyale
                 Detonate();
                 return;
             }
+
+            float hitDist = _traveled + Vector2.Distance(transform.position, hitPos);
+            float effectiveDmg = GetEffectiveDamageAtDistance(hitDist);
 
             var target = other.GetComponent<CharacterEntity>();
             if (target != null && target.IsAlive)
@@ -402,20 +423,23 @@ namespace CircleRoyale
                     int tIdx = target.CombatantIndex >= 0 ? target.CombatantIndex : GameManager.Instance.AllCombatants.IndexOf(target);
                     if (sIdx >= 0 && tIdx >= 0 && !_owner.IsSameTeam(target))
                     {
-                        RelayMatchSync.Instance.ReportClientHitServerRpc(sIdx, tIdx, _owner.transform.position, _direction, LagCompensationSystem.GetSyncTime(), _damage, _maxRange);
+                        RelayMatchSync.Instance.ReportClientHitServerRpc(sIdx, tIdx, _owner.transform.position, _direction, LagCompensationSystem.GetSyncTime(), effectiveDmg, _maxRange, _knockback, (byte)_specialEffect, _specialPower, isExplosion: false);
+                        _owner.ShotsHit++;
+                        _owner.DamageDealt += effectiveDmg;
                         bool pureShield = target.Shield > 0.5f || target.Overshield > 0.5f;
                         SoundLibrary.Play2D(pureShield ? "hit_shield" : "hit_flesh", 0.56f, 0.05f);
                         GameManager.Instance?.UI?.TriggerHitmarker(pureShield, false, false);
-                        FloatingDamagePopup.Spawn((Vector2)target.transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(_damage), pureShield ? new Color(0.95f, 0.38f, 0.78f) : Color.white, false);
+                        FloatingDamagePopup.Spawn((Vector2)target.transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(effectiveDmg), pureShield ? new Color(0.95f, 0.38f, 0.78f) : Color.white, false);
+                        SpawnImpactSparks(hitPos, -_direction, pureShield ? new Color(0.32f, 0.82f, 1f) : new Color(1f, 0.35f, 0.28f), 5);
                     }
                 }
                 else
 #endif
                 {
-                    target.TakeDamage(_damage, _owner, _direction * _knockback, isStormDamage: false);
+                    target.TakeDamage(effectiveDmg, _owner, _direction * _knockback, isStormDamage: false);
                 }
                 if (!(NetworkSessionManager.Instance != null && NetworkSessionManager.Instance.Role == NetSessionRole.Client))
-                    ApplySpecialOnCharacterHit(target, hitPos);
+                    ApplySpecialOnCharacterHit(target, hitPos, effectiveDmg);
 
                 if (_piercesLeft > 0 && _hitTargets != null)
                 {
@@ -432,7 +456,7 @@ namespace CircleRoyale
             var shield = other.GetComponent<DeployableShield>();
             if (shield != null)
             {
-                if (!_isVisualOnly) shield.TakeDamage(_damage * _structureMult);
+                if (!_isVisualOnly) shield.TakeDamage(effectiveDmg * _structureMult);
                 SpawnImpactSparks(hitPos, -_direction, new Color(0.35f, 0.85f, 1f), 4);
                 if (TryRicochet(hitPos, hitNormal)) return;
                 Destroy(gameObject);
@@ -442,7 +466,7 @@ namespace CircleRoyale
             var prop = other.GetComponent<DestructibleProp>();
             if (prop != null)
             {
-                if (!_isVisualOnly) prop.TakeDamage(_damage * _structureMult);
+                if (!_isVisualOnly) prop.TakeDamage(effectiveDmg * _structureMult);
                 SpawnImpactSparks(hitPos, -_direction, _isFlameStream ? new Color(1f, 0.42f, 0.1f) : new Color(1f, 0.80f, 0.35f), 4);
                 if (TryRicochet(hitPos, hitNormal)) return;
                 Destroy(gameObject);
@@ -477,7 +501,7 @@ namespace CircleRoyale
             return true;
         }
 
-        private void ApplySpecialOnCharacterHit(CharacterEntity target, Vector2 hitPos)
+        private void ApplySpecialOnCharacterHit(CharacterEntity target, Vector2 hitPos, float effectiveDmg)
         {
             switch (_specialEffect)
             {
@@ -495,17 +519,17 @@ namespace CircleRoyale
 
                 case WeaponSpecialEffect.Lifesteal:
                     if (_owner != null && _owner.IsAlive)
-                        _owner.HealFromLifesteal(_damage * Mathf.Clamp(_specialPower, 0.12f, 0.50f));
+                        _owner.HealFromLifesteal(effectiveDmg * Mathf.Clamp(_specialPower, 0.12f, 0.50f));
                     SpawnImpactSparks(hitPos, -_direction, new Color(0.95f, 0.16f, 0.32f), 4);
                     break;
 
                 case WeaponSpecialEffect.ChainLightning:
-                    TriggerChainLightning(target, hitPos);
+                    TriggerChainLightning(target, hitPos, effectiveDmg);
                     break;
             }
         }
 
-        private void TriggerChainLightning(CharacterEntity primaryTarget, Vector2 hitPos)
+        private void TriggerChainLightning(CharacterEntity primaryTarget, Vector2 hitPos, float effectiveDmg)
         {
             float jumpRadius = 6.5f;
             Collider2D[] nearby = Physics2D.OverlapCircleAll(hitPos, jumpRadius);
@@ -515,7 +539,7 @@ namespace CircleRoyale
                 var sec = nearby[i].GetComponent<CharacterEntity>();
                 if (sec == null || !sec.IsAlive || sec == _owner || sec == primaryTarget) continue;
 
-                sec.TakeDamage(_damage * 0.55f, _owner, Vector2.zero, isStormDamage: false);
+                sec.TakeDamage(effectiveDmg * 0.55f, _owner, Vector2.zero, isStormDamage: false);
                 SpawnLightningArc(hitPos, sec.transform.position, new Color(0.42f, 0.88f, 1f));
                 jumpsLeft--;
             }
@@ -648,7 +672,15 @@ namespace CircleRoyale
                             int sIdx = _owner.CombatantIndex;
                             int tIdx = ce.CombatantIndex;
                             if (sIdx >= 0 && tIdx >= 0)
-                                RelayMatchSync.Instance.ReportClientHitServerRpc(sIdx, tIdx, center, pushDir, LagCompensationSystem.GetSyncTime(), dmg, _explosionRadius + 1.5f);
+                            {
+                                RelayMatchSync.Instance.ReportClientHitServerRpc(sIdx, tIdx, center, pushDir, LagCompensationSystem.GetSyncTime(), dmg, _explosionRadius + 1.5f, _knockback * falloff, (byte)_specialEffect, _specialPower, isExplosion: true);
+                                _owner.ShotsHit++;
+                                _owner.DamageDealt += dmg;
+                                bool pureShield = ce.Shield > 0.5f || ce.Overshield > 0.5f;
+                                SoundLibrary.Play2D(pureShield ? "hit_shield" : "hit_flesh", 0.56f, 0.05f);
+                                GameManager.Instance?.UI?.TriggerHitmarker(pureShield, false, false);
+                                FloatingDamagePopup.Spawn((Vector2)ce.transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(dmg), pureShield ? new Color(0.95f, 0.38f, 0.78f) : Color.white, false);
+                            }
                         }
 #endif
                     }

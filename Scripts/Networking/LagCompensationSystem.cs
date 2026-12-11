@@ -100,17 +100,37 @@ namespace CircleRoyale
         /// Validates a client's reported hit using 200ms+ lag-compensated rewind.
         /// Ensures "was Client tut zählt" while preventing shooting through solid walls.
         /// </summary>
-        public bool ValidateClientHit(CharacterEntity shooter, CharacterEntity target, Vector2 clientShotOrigin, Vector2 clientShotDir, float clientShotServerTime, float maxRange)
+        public bool ValidateClientHit(CharacterEntity shooter, CharacterEntity target, Vector2 clientShotOrigin, Vector2 clientShotDir, float clientShotServerTime, float maxRange, bool isExplosion = false)
         {
             if (shooter == null || !shooter.IsAlive || target == null || !target.IsAlive) return false;
             if (shooter.IsSameTeam(target)) return false;
+
+            Vector2 targetRewound = GetRewoundPosition(target, clientShotServerTime);
+
+            if (isExplosion)
+            {
+                Vector2 toTargetExp = targetRewound - clientShotOrigin;
+                float expDist = toTargetExp.magnitude;
+                if (expDist > maxRange + 1.0f) return false;
+                if (expDist > 0.35f)
+                {
+                    int expHits = Physics2D.Raycast(clientShotOrigin, toTargetExp / expDist, _wallFilter, _losBuffer, expDist - 0.25f);
+                    for (int i = 0; i < expHits; i++)
+                    {
+                        var col = _losBuffer[i].collider;
+                        if (col == null || col.isTrigger) continue;
+                        if (col.gameObject == shooter.gameObject || col.gameObject == target.gameObject) continue;
+                        if (col.CompareTag("Wall")) return false;
+                    }
+                }
+                return true;
+            }
 
             // Sanity check shooter origin against their own rewound position (tolerates 200ms movement delta)
             Vector2 shooterRewound = GetRewoundPosition(shooter, clientShotServerTime);
             if ((shooterRewound - clientShotOrigin).sqrMagnitude > 3.2f * 3.2f)
                 clientShotOrigin = shooterRewound;
 
-            Vector2 targetRewound = GetRewoundPosition(target, clientShotServerTime);
             Vector2 dir = clientShotDir.sqrMagnitude > 0.001f ? clientShotDir.normalized : (targetRewound - clientShotOrigin).normalized;
 
             Vector2 toTarget = targetRewound - clientShotOrigin;

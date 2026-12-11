@@ -72,6 +72,8 @@ namespace CircleRoyale
         public void StopZone()
         {
             _active = false;
+            IsZoneRevealed = false;
+            IsShrinking = false;
             SetVisualsVisible(false);
         }
 

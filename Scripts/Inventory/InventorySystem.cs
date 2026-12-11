@@ -317,6 +317,54 @@ namespace CircleRoyale
             Physics2D.SyncTransforms();
         }
 
+        public void DropAmmoOnlyOnDeath(Vector2 worldPos)
+        {
+            AmmoType fallbackAmmo = AmmoType.None;
+            int fallbackAmount = 0;
+
+            for (int i = 0; i < SlotCount; i++)
+            {
+                if (slots[i].itemType == SlotItemType.Weapon && slots[i].itemId != "melee_knife")
+                {
+                    var def = WeaponDatabase.Instance.GetWeapon(slots[i].itemId);
+                    if (def != null && def.ammoType != AmmoType.None && def.ammoType != AmmoType.Consumable)
+                    {
+                        fallbackAmmo = def.ammoType;
+                        fallbackAmount = Mathf.Max(4, def.magazineSize / 2);
+                        break;
+                    }
+                }
+            }
+
+            bool droppedAny = false;
+            foreach (var kvp in ammoReserve)
+            {
+                if (kvp.Value > 0)
+                {
+                    droppedAny = true;
+                    Vector2 ammoPos = worldPos + UnityEngine.Random.insideUnitCircle * 1.1f;
+                    PickupItem.SpawnAmmo(ammoPos, kvp.Key, kvp.Value);
+#if UNITY_RELAY_ENABLED
+                    if (CanBroadcastDrop())
+                        RelayMatchSync.Instance.ReportItemDropped(ammoPos, (int)PickupKind.Ammo, "", 0, kvp.Value, (int)kvp.Key);
+#endif
+                }
+            }
+
+            if (!droppedAny && fallbackAmmo != AmmoType.None && fallbackAmount > 0)
+            {
+                Vector2 ammoPos = worldPos + UnityEngine.Random.insideUnitCircle * 0.9f;
+                PickupItem.SpawnAmmo(ammoPos, fallbackAmmo, fallbackAmount);
+#if UNITY_RELAY_ENABLED
+                if (CanBroadcastDrop())
+                    RelayMatchSync.Instance.ReportItemDropped(ammoPos, (int)PickupKind.Ammo, "", 0, fallbackAmount, (int)fallbackAmmo);
+#endif
+            }
+
+            ClearAll();
+            Physics2D.SyncTransforms();
+        }
+
         public void ClearAll()
         {
             for (int i = 0; i < SlotCount; i++)

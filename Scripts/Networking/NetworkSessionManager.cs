@@ -65,10 +65,24 @@ namespace CircleRoyale
             public float lastSeenTime;
         }
 
+        public struct ClientProfile
+        {
+            public string displayName;
+            public int colorIndex;
+            public int accessoryIndex;
+            public int rankedTier;
+        }
+
+        public TeamMode HostedTeamMode { get; private set; } = TeamMode.Solo;
+        public TeamMode SyncedTeamMode { get; private set; } = TeamMode.Solo;
+        public bool HostedIsFfa { get; private set; }
+        public bool SyncedIsFfa { get; private set; }
+
         public readonly List<string> LobbyMembers = new List<string>();
         public readonly List<ulong> ConnectedClientIds = new List<ulong>();
         public readonly List<DiscoveredLobby> DiscoveredLobbies = new List<DiscoveredLobby>();
         private readonly Dictionary<ulong, string> _clientDisplayNames = new Dictionary<ulong, string>();
+        private readonly Dictionary<ulong, ClientProfile> _clientProfiles = new Dictionary<ulong, ClientProfile>();
         public event Action OnSessionStateChanged;
 
         private const int DiscoveryPort = 47779;
@@ -76,6 +90,46 @@ namespace CircleRoyale
         private UdpClient _udpListener;
         private float _nextBroadcastTime;
         private string _hostedModeName = "Solo";
+
+        public void SetHostedMode(TeamMode mode, bool isFfa)
+        {
+            HostedTeamMode = isFfa ? TeamMode.Solo : mode;
+            HostedIsFfa = isFfa;
+            _hostedModeName = isFfa ? "FFA Endlos" : mode.ToString();
+#if UNITY_RELAY_ENABLED
+            if (Role == NetSessionRole.Host)
+                RelayMatchSync.Instance?.BroadcastLobbyInfo(ConnectedPlayersCount);
+#endif
+        }
+
+        public void SetHostedTeamMode(TeamMode mode)
+        {
+            SetHostedMode(mode, HostedIsFfa);
+        }
+
+        public void RegisterLocalHostProfile(string hostName)
+        {
+            _clientProfiles[0] = new ClientProfile
+            {
+                displayName = string.IsNullOrWhiteSpace(hostName) ? "Host" : hostName.Trim(),
+                colorIndex = CosmeticShopSystem.Data.selectedColorIndex,
+                accessoryIndex = CosmeticShopSystem.GetSelectedAccessoryIndex(),
+                rankedTier = RankedSystem.Data.selectedCosmeticTier
+            };
+        }
+
+        public bool TryGetClientProfile(ulong clientId, out ClientProfile profile)
+        {
+            return _clientProfiles.TryGetValue(clientId, out profile);
+        }
+
+        public void ApplySyncedProfiles(ulong[] clientIds, ClientProfile[] profiles)
+        {
+            if (clientIds == null || profiles == null) return;
+            int len = Mathf.Min(clientIds.Length, profiles.Length);
+            for (int i = 0; i < len; i++)
+                _clientProfiles[clientIds[i]] = profiles[i];
+        }
 
         private void Awake()
         {
@@ -195,13 +249,17 @@ namespace CircleRoyale
             catch { }
         }
 
-        public async Task<bool> StartHostRelayAsync(string hostName, TeamMode mode)
+        public async Task<bool> StartHostRelayAsync(string hostName, TeamMode mode, bool isFfa = false)
         {
-            _hostedModeName = mode.ToString();
-            int maxConnections = mode == TeamMode.Squad ? 3 : (mode == TeamMode.Trio ? 2 : (mode == TeamMode.Duo ? 1 : 7));
+            HostedTeamMode = isFfa ? TeamMode.Solo : mode;
+            HostedIsFfa = isFfa;
+            _hostedModeName = isFfa ? "FFA Endlos" : mode.ToString();
+            const int maxConnections = 7; // Up to 8 human players across Solo, Duo, Trio, Squad, and FFA
             Disconnect();
             LobbyMembers.Clear();
             _clientDisplayNames.Clear();
+            _clientProfiles.Clear();
+            RegisterLocalHostProfile(hostName);
             LobbyMembers.Add($"{hostName} (Host / Leader)");
             ConnectedClientIds.Clear();
             ConnectedPlayersCount = 1;
@@ -395,17 +453,21 @@ namespace CircleRoyale
             Role = NetSessionRole.Offline;
             CurrentJoinCode = "";
             ConnectedPlayersCount = 1;
+            SyncedIsFfa = false;
             ConnectedClientIds.Clear();
             LobbyMembers.Clear();
             _clientDisplayNames.Clear();
+            _clientProfiles.Clear();
             StatusMessage = "Offline (Einzelspieler)";
             OnSessionStateChanged?.Invoke();
         }
 
-        public void ApplyClientLobbyInfo(int playerCount, string[] memberNames = null)
+        public void ApplyClientLobbyInfo(int playerCount, string[] memberNames = null, TeamMode hostTeamMode = TeamMode.Solo, bool hostIsFfa = false)
         {
             if (Role != NetSessionRole.Client) return;
             ConnectedPlayersCount = Mathf.Max(1, playerCount);
+            SyncedTeamMode = hostIsFfa ? TeamMode.Solo : hostTeamMode;
+            SyncedIsFfa = hostIsFfa;
             if (memberNames != null && memberNames.Length > 0)
             {
                 LobbyMembers.Clear();
@@ -416,12 +478,19 @@ namespace CircleRoyale
             OnSessionStateChanged?.Invoke();
         }
 
-        public void RegisterClientDisplayName(ulong clientId, string displayName)
+        public void RegisterClientProfile(ulong clientId, string displayName, int colorIndex, int accessoryIndex, int rankedTier)
         {
             if (Role != NetSessionRole.Host) return;
             string clean = string.IsNullOrWhiteSpace(displayName) ? $"Spieler_{clientId}" : displayName.Trim();
             string oldLabel = _clientDisplayNames.TryGetValue(clientId, out string prev) ? prev : $"Spieler_{clientId}";
             _clientDisplayNames[clientId] = clean;
+            _clientProfiles[clientId] = new ClientProfile
+            {
+                displayName = clean,
+                colorIndex = Mathf.Clamp(colorIndex, 0, CosmeticShopSystem.Colors.Length - 1),
+                accessoryIndex = Mathf.Clamp(accessoryIndex, 0, CosmeticShopSystem.Accessories.Length - 1),
+                rankedTier = Mathf.Clamp(rankedTier, -1, 6)
+            };
 
             int idx = LobbyMembers.IndexOf(oldLabel);
             if (idx >= 0) LobbyMembers[idx] = clean;
@@ -431,6 +500,11 @@ namespace CircleRoyale
             RelayMatchSync.Instance?.BroadcastLobbyInfo(ConnectedPlayersCount);
 #endif
             OnSessionStateChanged?.Invoke();
+        }
+
+        public void RegisterClientDisplayName(ulong clientId, string displayName)
+        {
+            RegisterClientProfile(clientId, displayName, 0, 0, -1);
         }
 
 #if UNITY_RELAY_ENABLED
@@ -494,7 +568,11 @@ namespace CircleRoyale
                 if (RelayMatchSync.Instance != null)
                 {
                     RelayMatchSync.Instance.RegisterHandlers();
-                    RelayMatchSync.Instance.SendClientHello(PlayerPrefs.GetString("CR_PlayerName", "Spieler"));
+                    RelayMatchSync.Instance.SendClientHello(
+                        PlayerPrefs.GetString("CR_PlayerName", "Spieler"),
+                        CosmeticShopSystem.Data.selectedColorIndex,
+                        CosmeticShopSystem.GetSelectedAccessoryIndex(),
+                        RankedSystem.Data.selectedCosmeticTier);
                 }
             }
             OnSessionStateChanged?.Invoke();
@@ -509,6 +587,7 @@ namespace CircleRoyale
                 ConnectedPlayersCount = Mathf.Max(1, ConnectedClientIds.Count);
                 string label = _clientDisplayNames.TryGetValue(clientId, out string dn) ? dn : $"Spieler_{clientId}";
                 _clientDisplayNames.Remove(clientId);
+                _clientProfiles.Remove(clientId);
                 LobbyMembers.Remove(label);
                 StatusMessage = $"Host aktiv • Code: {CurrentJoinCode} ({ConnectedPlayersCount} Spieler)";
                 RelayMatchSync.Instance?.BroadcastLobbyInfo(ConnectedPlayersCount);

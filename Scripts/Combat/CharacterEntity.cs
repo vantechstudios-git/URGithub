@@ -56,11 +56,17 @@ namespace CircleRoyale
         public void ChooseAugmentOption(int index)
         {
             if (index < 0 || index >= CurrentAugmentOffer.Count) return;
-            AddAugment(CurrentAugmentOffer[index]);
+            AugmentId chosen = CurrentAugmentOffer[index];
+            AddAugment(chosen);
             CurrentAugmentOffer.Clear();
             PendingAugmentChoices = Mathf.Max(0, PendingAugmentChoices - 1);
             if (IsHumanPlayer)
                 SoundLibrary.Play2D("pickup", 0.58f, 0.04f);
+
+#if UNITY_RELAY_ENABLED
+            if (IsClientSession && IsHumanPlayer && RelayMatchSync.Instance != null)
+                RelayMatchSync.Instance.SendClientChooseAugment(CombatantIndex, (int)chosen);
+#endif
 
             if (PendingAugmentChoices > 0)
             {
@@ -86,7 +92,7 @@ namespace CircleRoyale
 
             if (Kills > 0 && Kills % 4 == 0)
             {
-                if (!IsHumanPlayer)
+                if (!IsHumanPlayer && !IsRemoteHuman)
                 {
                     if (Bot != null)
                     {
@@ -94,7 +100,7 @@ namespace CircleRoyale
                         AddAugment(AugmentDatabase.PickBestForPersonality(Bot.Personality, opts));
                     }
                 }
-                else
+                else if (IsHumanPlayer)
                 {
                     PendingAugmentChoices++;
                     if (CurrentAugmentOffer.Count == 0)
@@ -106,19 +112,42 @@ namespace CircleRoyale
             }
         }
 
+        public void ApplyClientKillConfirm(string victimName, int newKills, bool isAssist)
+        {
+            if (!IsHumanPlayer) return;
+            if (newKills > Kills) Kills = newKills;
+            SoundLibrary.Play2D("kill_confirm", 0.72f, 0.02f);
+            GetComponent<PlayerController>()?.AddCameraShake(0.18f);
+            GameManager.Instance?.UI?.TriggerKillBanner(victimName, Kills);
+
+            if (Kills > 0 && Kills % 4 == 0)
+            {
+                PendingAugmentChoices++;
+                if (CurrentAugmentOffer.Count == 0)
+                {
+                    CurrentAugmentOffer.AddRange(AugmentDatabase.RollThreeOptions());
+                    GameManager.Instance?.UI?.ShowAugmentPicker(CurrentAugmentOffer, this);
+                }
+            }
+        }
+
         public InventorySystem Inventory { get; private set; }
         public BotController Bot { get; private set; }
         public bool IsReloading { get; private set; }
         public float ReloadProgress { get; private set; }
         public bool IsHealing { get; private set; }
         public float HealProgress { get; private set; }
+        public string ActiveHealId { get; private set; }
         public string ActiveHealName { get; private set; }
+        public Color ActiveHealColor { get; private set; } = new Color(0.35f, 0.92f, 0.55f);
 
         private Rigidbody2D _rb;
         private SpriteRenderer _bodySr;
         private SpriteRenderer _outlineSr;
         private SpriteRenderer _shadowSr;
         private SpriteRenderer _overshieldAuraSr;
+        private GameObject _dropShadowRing;
+        private SpriteRenderer _dropShadowRingSr;
         private SpriteRenderer _handLeftSr;
         private SpriteRenderer _handRightSr;
         private SpriteRenderer _weaponSr;
@@ -132,6 +161,9 @@ namespace CircleRoyale
 
         private Color _baseBodyColor;
         private Vector3 _weaponBaseLocalPos = new Vector3(0.68f, -0.06f, 0f);
+        private Vector3 _weaponBaseLocalScale = new Vector3(0.8f, 0.8f, 1f);
+        private Vector3 _handLeftBaseLocalPos = new Vector3(0.56f, 0.16f, 0f);
+        private Vector3 _handRightBaseLocalPos = new Vector3(0.46f, -0.22f, 0f);
         private float _weaponRecoilOffset;
         private float _lastEmptyClickTime;
 
@@ -203,11 +235,16 @@ namespace CircleRoyale
                 SoundLibrary.Play2D("footstep", 0.36f, 0.16f);
         }
 
-        public void Initialize(string playerName, bool isHuman, Color bodyColor, BotDifficulty difficulty = BotDifficulty.Normal, float dropDuration = 1.05f, int teamId = 0)
+        private int _overrideAccessoryIndex = -1;
+        private int _overrideRankedTier = -1;
+
+        public void Initialize(string playerName, bool isHuman, Color bodyColor, BotDifficulty difficulty = BotDifficulty.Normal, float dropDuration = 1.05f, int teamId = 0, int accessoryIndex = -1, int rankedCosmeticTier = -1)
         {
             PlayerName = playerName;
             IsHumanPlayer = isHuman;
             TeamId = teamId;
+            _overrideAccessoryIndex = accessoryIndex;
+            _overrideRankedTier = rankedCosmeticTier;
             IsAlive = true;
             Health = 100f;
             Shield = 0f;
@@ -261,16 +298,42 @@ namespace CircleRoyale
 
         private IEnumerator DropInRoutine(float duration)
         {
+            if (duration <= 0.01f)
+            {
+                IsDropping = false;
+                transform.localScale = new Vector3(0.92f, 0.92f, 1f);
+                if (_bodySr != null) _bodySr.color = _baseBodyColor;
+                Collider2D colNow = GetComponent<Collider2D>();
+                if (colNow != null) colNow.enabled = true;
+                if (_shadowSr != null) _shadowSr.enabled = _isVisibleToLocalPlayer || IsHumanPlayer;
+                yield break;
+            }
+
             IsDropping = true;
             Collider2D col = GetComponent<Collider2D>();
             if (col != null) col.enabled = false;
 
+            if (_dropShadowRing != null)
+            {
+                Destroy(_dropShadowRing);
+                _dropShadowRing = null;
+                _dropShadowRingSr = null;
+            }
+
             GameObject ring = new GameObject("DropShadowRing");
+            if (transform.parent != null)
+                ring.transform.SetParent(transform.parent, true);
             ring.transform.position = transform.position;
             var rSr = ring.AddComponent<SpriteRenderer>();
             rSr.sprite = ProceduralAssetFactory.CircleOutlineSprite;
-            rSr.color = IsHumanPlayer ? new Color(0.35f, 0.82f, 1f, 0.72f) : new Color(1f, 1f, 1f, 0.45f);
+            bool sameTeamLocal = !IsHumanPlayer && GameManager.Instance != null && GameManager.Instance.LocalPlayer != null && IsSameTeam(GameManager.Instance.LocalPlayer);
+            rSr.color = IsHumanPlayer
+                ? new Color(0.35f, 0.82f, 1f, 0.72f)
+                : (sameTeamLocal ? new Color(0.35f, 0.82f, 1f, 0.42f) : new Color(0.95f, 0.95f, 0.98f, 0.28f));
             rSr.sortingOrder = 6;
+            rSr.enabled = IsHumanPlayer || _isVisibleToLocalPlayer;
+            _dropShadowRing = ring;
+            _dropShadowRingSr = rSr;
 
             float elapsed = 0f;
             Vector3 startScale = new Vector3(3.1f, 3.1f, 1f);
@@ -283,7 +346,12 @@ namespace CircleRoyale
                 float ease = 1f - Mathf.Pow(1f - t, 3f);
                 transform.localScale = Vector3.Lerp(startScale, endScale, ease);
                 float ringS = Mathf.Lerp(3.3f, 0.85f, ease);
-                ring.transform.localScale = new Vector3(ringS, ringS, 1f);
+                if (ring != null)
+                {
+                    ring.transform.position = transform.position;
+                    ring.transform.localScale = new Vector3(ringS, ringS, 1f);
+                    if (rSr != null) rSr.enabled = IsHumanPlayer || _isVisibleToLocalPlayer;
+                }
                 if (_bodySr != null)
                 {
                     Color c = _baseBodyColor;
@@ -299,15 +367,41 @@ namespace CircleRoyale
                 _bodySr.color = _baseBodyColor;
             }
             if (col != null) col.enabled = true;
-            Destroy(ring);
+            if (_dropShadowRing != null)
+            {
+                Destroy(_dropShadowRing);
+                _dropShadowRing = null;
+                _dropShadowRingSr = null;
+            }
             IsDropping = false;
             if (_shadowSr != null) _shadowSr.enabled = _isVisibleToLocalPlayer || IsHumanPlayer;
 
-            // Touchdown impact sparks & sound
-            Projectile.SpawnImpactSparks(transform.position, Vector2.up, IsHumanPlayer ? new Color(0.45f, 0.85f, 1f) : new Color(0.82f, 0.78f, 0.68f), IsHumanPlayer ? 10 : 5);
+            // Touchdown impact sparks & sound (only if visible or local player)
+            if (_isVisibleToLocalPlayer || IsHumanPlayer)
+                Projectile.SpawnImpactSparks(transform.position, Vector2.up, IsHumanPlayer ? new Color(0.45f, 0.85f, 1f) : new Color(0.82f, 0.78f, 0.68f), IsHumanPlayer ? 10 : 5);
             if (IsHumanPlayer)
             {
                 SoundLibrary.Play2D("shield_hit", 0.48f, 0.0f);
+            }
+        }
+
+        private void OnDisable()
+        {
+            if (_dropShadowRing != null)
+            {
+                Destroy(_dropShadowRing);
+                _dropShadowRing = null;
+                _dropShadowRingSr = null;
+            }
+        }
+
+        private void OnDestroy()
+        {
+            if (_dropShadowRing != null)
+            {
+                Destroy(_dropShadowRing);
+                _dropShadowRing = null;
+                _dropShadowRingSr = null;
             }
         }
 
@@ -323,11 +417,11 @@ namespace CircleRoyale
             _shadowSr.color = new Color(0f, 0f, 0f, 0.40f);
             _shadowSr.sortingOrder = 7;
 
-            // Outline ring (uses Ranked Cosmetic Ring when selected by HumanPlayer)
+            // Outline ring (uses Ranked Cosmetic Ring when selected by HumanPlayer or synced remote player)
             GameObject outline = new GameObject("Outline");
             outline.transform.SetParent(transform);
             outline.transform.localPosition = Vector3.zero;
-            int cosTier = IsHumanPlayer ? RankedSystem.Data.selectedCosmeticTier : -1;
+            int cosTier = IsHumanPlayer ? RankedSystem.Data.selectedCosmeticTier : _overrideRankedTier;
             outline.transform.localScale = cosTier >= 0 ? new Vector3(1.13f, 1.13f, 1f) : new Vector3(1.06f, 1.06f, 1f);
             _outlineSr = outline.AddComponent<SpriteRenderer>();
             _outlineSr.sprite = ProceduralAssetFactory.CircleSprite;
@@ -371,7 +465,9 @@ namespace CircleRoyale
 
             if (IsHumanPlayer)
                 BuildAccessoryVisuals(CosmeticShopSystem.GetSelectedAccessoryIndex());
-            else if (Random.value < 0.22f)
+            else if (_overrideAccessoryIndex >= 0)
+                BuildAccessoryVisuals(_overrideAccessoryIndex);
+            else if (!IsRemoteHuman && Random.value < 0.22f)
                 BuildAccessoryVisuals(Random.Range(1, CosmeticShopSystem.Accessories.Length));
 
             // Mini Overhead HP/Shield Bar for bots
@@ -592,11 +688,85 @@ namespace CircleRoyale
                 if (_weaponSr != null) _weaponSr.flipY = AimDirection.x < -0.05f;
             }
 
-            // Spring weapon recoil kickback smoothly back to rest
-            if (_weaponSr != null && _weaponRecoilOffset > 0.001f)
+            // Drive remote reload / heal / sprint progress & particles when observed over network
+            if (!IsHumanPlayer)
             {
-                _weaponRecoilOffset = Mathf.Lerp(_weaponRecoilOffset, 0f, Time.deltaTime * 18f);
-                _weaponSr.transform.localPosition = _weaponBaseLocalPos - new Vector3(_weaponRecoilOffset, 0f, 0f);
+                if (_netReloading && !IsDowned)
+                {
+                    var wDef = !string.IsNullOrEmpty(_lastRemoteWeaponId) ? WeaponDatabase.Instance.GetWeapon(_lastRemoteWeaponId) : null;
+                    float dur = wDef != null ? Mathf.Max(0.4f, wDef.reloadTime) : 1.8f;
+                    _netReloadTimer += Time.deltaTime;
+                    ReloadProgress = Mathf.Clamp01(_netReloadTimer / dur);
+                    if ((_isVisibleToLocalPlayer) && !IsDropping)
+                    {
+                        if (!_netDroppedMag && ReloadProgress >= 0.16f)
+                        {
+                            _netDroppedMag = true;
+                            SpawnReloadMagDropParticle();
+                        }
+                        else if (!_netMagSpark && ReloadProgress >= 0.70f)
+                        {
+                            _netMagSpark = true;
+                            Vector2 rPos = (Vector2)transform.position + AimDirection.normalized * 0.45f;
+                            Projectile.SpawnImpactSparks(rPos, AimDirection.normalized, new Color(0.86f, 0.82f, 0.65f), 3);
+                        }
+                    }
+                }
+
+                if (_netHealing && !IsDowned)
+                {
+                    var hDef = !string.IsNullOrEmpty(_netHealId) ? WeaponDatabase.Instance.GetHeal(_netHealId) : null;
+                    float dur = hDef != null ? Mathf.Max(0.4f, hDef.castTime) : 2.2f;
+                    _netHealTimer += Time.deltaTime;
+                    HealProgress = Mathf.Clamp01(_netHealTimer / dur);
+                    _netHealParticleTimer -= Time.deltaTime;
+                    if (_netHealParticleTimer <= 0f)
+                    {
+                        _netHealParticleTimer = 0.13f;
+                        if (_isVisibleToLocalPlayer && !IsDropping)
+                            SpawnHealParticle(burst: false);
+                    }
+                }
+
+                if (_netSprinting && !IsDowned && !IsDropping && _isVisibleToLocalPlayer)
+                {
+                    Vector2 delta = (Vector2)transform.position - _lastNetPos;
+                    if (delta.sqrMagnitude > 0.0004f)
+                    {
+                        _netSprintDustTimer -= Time.deltaTime;
+                        if (_netSprintDustTimer <= 0f)
+                        {
+                            _netSprintDustTimer = 0.22f;
+                            Vector2 moveDir = delta.normalized;
+                            Projectile.SpawnImpactSparks((Vector2)transform.position - moveDir * 0.28f, -moveDir, new Color(0.76f, 0.72f, 0.62f), 2);
+                            SoundLibrary.PlaySpatial("footstep", transform.position, 18f, 0.24f, 0.10f);
+                        }
+                    }
+                }
+                _lastNetPos = transform.position;
+            }
+
+            // Weapon/hand procedural animations for Recoil, Reload, and Heal
+            if (_isVisibleToLocalPlayer || IsHumanPlayer)
+            {
+                if (IsReloading && !IsDowned)
+                {
+                    UpdateReloadAnimation();
+                }
+                else if (IsHealing && !IsDowned)
+                {
+                    UpdateHealAnimation();
+                }
+                else if (_weaponSr != null && _weaponRecoilOffset > 0.001f)
+                {
+                    _weaponRecoilOffset = Mathf.Lerp(_weaponRecoilOffset, 0f, Time.deltaTime * 18f);
+                    _weaponSr.transform.localPosition = _weaponBaseLocalPos - new Vector3(_weaponRecoilOffset, 0f, 0f);
+                }
+                else if (_weaponSr != null && _weaponRecoilOffset < -0.001f)
+                {
+                    _weaponRecoilOffset = Mathf.Lerp(_weaponRecoilOffset, 0f, Time.deltaTime * 14f);
+                    _weaponSr.transform.localPosition = _weaponBaseLocalPos - new Vector3(_weaponRecoilOffset, 0f, 0f);
+                }
             }
 
             // Decay temporary Overshield
@@ -858,8 +1028,12 @@ namespace CircleRoyale
             if (slot.IsEmpty)
             {
                 _weaponSr.enabled = false;
-                if (_handLeftSr != null) _handLeftSr.transform.localPosition = new Vector3(0.38f, 0.30f, 0f);
-                if (_handRightSr != null) _handRightSr.transform.localPosition = new Vector3(0.38f, -0.30f, 0f);
+                _weaponSr.transform.localRotation = Quaternion.identity;
+                _handLeftBaseLocalPos = new Vector3(0.38f, 0.30f, 0f);
+                _handRightBaseLocalPos = new Vector3(0.38f, -0.30f, 0f);
+                if (_handLeftSr != null) _handLeftSr.transform.localPosition = _handLeftBaseLocalPos;
+                if (_handRightSr != null) _handRightSr.transform.localPosition = _handRightBaseLocalPos;
+                CancelActiveAction();
                 return;
             }
 
@@ -887,17 +1061,33 @@ namespace CircleRoyale
                 _weaponSr.enabled = _isVisibleToLocalPlayer;
                 _weaponSr.sprite = heal != null ? ProceduralAssetFactory.GetHealSprite(heal.healType) : ProceduralAssetFactory.HealCrossSprite;
                 _weaponSr.color = Color.white;
-                _weaponSr.transform.localScale = new Vector3(0.50f, 0.50f, 1f);
+                _weaponBaseLocalScale = new Vector3(0.50f, 0.50f, 1f);
+                _weaponSr.transform.localScale = _weaponBaseLocalScale;
                 _weaponBaseLocalPos = new Vector3(0.50f, -0.05f, 0f);
                 _weaponSr.transform.localPosition = _weaponBaseLocalPos;
-                if (_handRightSr != null) _handRightSr.transform.localPosition = new Vector3(0.44f, -0.18f, 0f);
-                if (_handLeftSr != null) _handLeftSr.transform.localPosition = new Vector3(0.44f, 0.14f, 0f);
+                _weaponSr.transform.localRotation = Quaternion.identity;
+                _handRightBaseLocalPos = new Vector3(0.44f, -0.18f, 0f);
+                _handLeftBaseLocalPos = new Vector3(0.44f, 0.14f, 0f);
+                if (_handRightSr != null) _handRightSr.transform.localPosition = _handRightBaseLocalPos;
+                if (_handLeftSr != null) _handLeftSr.transform.localPosition = _handLeftBaseLocalPos;
             }
 
             CancelActiveAction();
         }
 
         private string _lastRemoteWeaponId;
+        private bool _netReloading;
+        private float _netReloadTimer;
+        private bool _netDroppedMag;
+        private bool _netMagSpark;
+        private bool _netHealing;
+        private float _netHealTimer;
+        private float _netHealParticleTimer;
+        private string _netHealId;
+        private bool _netSprinting;
+        private bool _netDashing;
+        private float _netSprintDustTimer;
+        private Vector2 _lastNetPos;
 
         private void ApplyWeaponSpriteVisual(WeaponDefinition def)
         {
@@ -906,14 +1096,267 @@ namespace CircleRoyale
             _weaponSr.sprite = ProceduralAssetFactory.GetDetailedWeaponSprite(def.category, def);
             _weaponSr.color = Color.white;
             float scale = Mathf.Clamp(0.65f + def.barrelLength * 0.42f, 0.70f, 1.25f);
-            _weaponSr.transform.localScale = new Vector3(scale, scale, 1f);
+            _weaponBaseLocalScale = new Vector3(scale, scale, 1f);
+            _weaponSr.transform.localScale = _weaponBaseLocalScale;
             _weaponBaseLocalPos = new Vector3(0.46f + def.barrelLength * 0.35f, -0.04f, 0f);
             _weaponSr.transform.localPosition = _weaponBaseLocalPos;
+            _weaponSr.transform.localRotation = Quaternion.identity;
 
             bool twoHanded = def.barrelLength >= 0.60f;
-            if (_handRightSr != null) _handRightSr.transform.localPosition = new Vector3(0.42f, -0.15f, 0f);
+            _handRightBaseLocalPos = new Vector3(0.42f, -0.15f, 0f);
+            _handLeftBaseLocalPos = twoHanded ? new Vector3(0.66f, 0.06f, 0f) : new Vector3(0.34f, 0.28f, 0f);
+            if (_handRightSr != null) _handRightSr.transform.localPosition = _handRightBaseLocalPos;
+            if (_handLeftSr != null) _handLeftSr.transform.localPosition = _handLeftBaseLocalPos;
+        }
+
+        private void ApplyHealSpriteVisual(HealItemDefinition heal)
+        {
+            if (_weaponSr == null) return;
+            _weaponSr.enabled = _isVisibleToLocalPlayer && !IsDowned;
+            _weaponSr.sprite = heal != null ? ProceduralAssetFactory.GetHealSprite(heal.healType) : ProceduralAssetFactory.HealCrossSprite;
+            _weaponSr.color = Color.white;
+            _weaponBaseLocalScale = new Vector3(0.50f, 0.50f, 1f);
+            _weaponSr.transform.localScale = _weaponBaseLocalScale;
+            _weaponBaseLocalPos = new Vector3(0.50f, -0.05f, 0f);
+            _weaponSr.transform.localPosition = _weaponBaseLocalPos;
+            _weaponSr.transform.localRotation = Quaternion.identity;
+            _handRightBaseLocalPos = new Vector3(0.44f, -0.18f, 0f);
+            _handLeftBaseLocalPos = new Vector3(0.44f, 0.14f, 0f);
+            if (_handRightSr != null) _handRightSr.transform.localPosition = _handRightBaseLocalPos;
+            if (_handLeftSr != null) _handLeftSr.transform.localPosition = _handLeftBaseLocalPos;
+        }
+
+        public void SetNetworkActionState(bool reloading, bool healing, string healId, bool sprinting, bool dashing)
+        {
+            if (IsHumanPlayer) return;
+
+            if (reloading && !_netReloading)
+            {
+                _netReloading = true;
+                IsReloading = true;
+                ReloadProgress = 0f;
+                _netReloadTimer = 0f;
+                _netDroppedMag = false;
+                _netMagSpark = false;
+                if (_isVisibleToLocalPlayer && !IsDropping)
+                    SoundLibrary.PlaySpatial("reload_start", transform.position, 13f, 0.30f, 0.05f);
+            }
+            else if (!reloading && _netReloading)
+            {
+                _netReloading = false;
+                IsReloading = false;
+                ReloadProgress = 0f;
+                ResetActionVisuals();
+                if (_isVisibleToLocalPlayer && !IsDropping)
+                {
+                    var wDef = !string.IsNullOrEmpty(_lastRemoteWeaponId) ? WeaponDatabase.Instance.GetWeapon(_lastRemoteWeaponId) : null;
+                    float barrelLen = wDef != null ? wDef.barrelLength : 0.6f;
+                    Vector2 readyPos = (Vector2)transform.position + AimDirection.normalized * (0.55f + barrelLen * 0.35f);
+                    Projectile.SpawnImpactSparks(readyPos, AimDirection.normalized, new Color(1f, 0.90f, 0.48f), 6);
+                    SoundLibrary.PlaySpatial("reload_finish", transform.position, 13f, 0.34f, 0.04f);
+                }
+            }
+
+            if (healing && (!_netHealing || healId != _netHealId))
+            {
+                bool wasHealing = _netHealing;
+                _netHealing = true;
+                IsHealing = true;
+                _netHealId = healId;
+                ActiveHealId = healId;
+                if (!wasHealing)
+                {
+                    HealProgress = 0f;
+                    _netHealTimer = 0f;
+                    _netHealParticleTimer = 0f;
+                }
+                var heal = WeaponDatabase.Instance.GetHeal(healId);
+                ActiveHealName = heal != null ? heal.displayName : "Heilung";
+                ActiveHealColor = heal != null ? heal.iconColor : new Color(0.35f, 0.92f, 0.55f);
+                ApplyHealSpriteVisual(heal);
+            }
+            else if (!healing && _netHealing)
+            {
+                _netHealing = false;
+                IsHealing = false;
+                HealProgress = 0f;
+                _netHealId = null;
+                ActiveHealId = null;
+                ResetActionVisuals();
+                var wDef = !string.IsNullOrEmpty(_lastRemoteWeaponId) ? WeaponDatabase.Instance.GetWeapon(_lastRemoteWeaponId) : null;
+                if (wDef != null) ApplyWeaponSpriteVisual(wDef);
+                else if (_weaponSr != null) _weaponSr.enabled = false;
+                if (_isVisibleToLocalPlayer && !IsDropping)
+                {
+                    SpawnHealParticle(burst: true);
+                    SoundLibrary.PlaySpatial("heal_finish", transform.position, 14f, 0.38f, 0.04f);
+                }
+            }
+
+            if (dashing && !_netDashing && _isVisibleToLocalPlayer && !IsDropping)
+            {
+                Vector2 dir = AimDirection.sqrMagnitude > 0.01f ? AimDirection.normalized : Vector2.right;
+                Projectile.SpawnImpactSparks(transform.position, -dir, new Color(0.85f, 0.92f, 1f), 7);
+                SoundLibrary.PlaySpatial("footstep", transform.position, 16f, 0.30f, 0.14f);
+            }
+            _netDashing = dashing;
+            _netSprinting = sprinting;
+        }
+
+        private void UpdateReloadAnimation()
+        {
+            float p = ReloadProgress;
+            float env = Mathf.Sin(p * Mathf.PI); // 0 -> 1 -> 0 smooth dip
+            float flipSign = (_weaponSr != null && _weaponSr.flipY) ? 1f : -1f;
+
+            if (_weaponSr != null)
+            {
+                float magClickKick = (p > 0.66f && p < 0.78f) ? Mathf.Sin(((p - 0.66f) / 0.12f) * Mathf.PI) * 0.055f : 0f;
+                float rackKick = p > 0.80f ? Mathf.Sin(((p - 0.80f) / 0.20f) * Mathf.PI) * -0.09f : 0f;
+                float tiltDeg = flipSign * (24f * env + (p > 0.78f ? -8f * Mathf.Sin(((p - 0.78f) / 0.22f) * Mathf.PI) : 0f));
+                _weaponSr.transform.localRotation = Quaternion.Euler(0f, 0f, tiltDeg);
+                _weaponSr.transform.localPosition = _weaponBaseLocalPos + new Vector3(-0.07f * env + rackKick, -0.06f * env + magClickKick, 0f);
+                _weaponSr.transform.localScale = _weaponBaseLocalScale;
+            }
+
+            if (_handRightSr != null)
+            {
+                _handRightSr.transform.localPosition = _handRightBaseLocalPos + new Vector3(-0.04f * env, -0.05f * env, 0f);
+            }
+
             if (_handLeftSr != null)
-                _handLeftSr.transform.localPosition = twoHanded ? new Vector3(0.66f, 0.06f, 0f) : new Vector3(0.34f, 0.28f, 0f);
+            {
+                Vector3 magPocket = new Vector3(0.20f, 0.24f, 0f);
+                Vector3 magWell = _weaponBaseLocalPos + new Vector3(-0.06f, 0.02f, 0f);
+                Vector3 handPos;
+                if (p < 0.20f)
+                {
+                    handPos = Vector3.Lerp(_handLeftBaseLocalPos, magWell, p / 0.20f);
+                }
+                else if (p < 0.50f)
+                {
+                    handPos = Vector3.Lerp(magWell, magPocket, (p - 0.20f) / 0.30f);
+                }
+                else if (p < 0.76f)
+                {
+                    handPos = Vector3.Lerp(magPocket, magWell, (p - 0.50f) / 0.26f);
+                }
+                else
+                {
+                    float rackT = Mathf.Sin(((p - 0.76f) / 0.24f) * Mathf.PI);
+                    handPos = Vector3.Lerp(magWell, _handLeftBaseLocalPos, (p - 0.76f) / 0.24f) + new Vector3(-0.08f * rackT, 0.04f * rackT, 0f);
+                }
+                _handLeftSr.transform.localPosition = handPos;
+            }
+        }
+
+        private void UpdateHealAnimation()
+        {
+            float p = HealProgress;
+            float osc = Mathf.Sin(Time.time * 8.5f);
+            float pulse01 = 0.5f + 0.5f * osc;
+            float liftEnv = Mathf.Sin(Mathf.Min(1f, p * 1.15f) * Mathf.PI * 0.85f);
+
+            if (_weaponSr != null)
+            {
+                Vector3 holdCloser = Vector3.Lerp(_weaponBaseLocalPos, new Vector3(0.32f, 0.02f, 0f), 0.42f + 0.28f * pulse01);
+                _weaponSr.transform.localPosition = holdCloser + new Vector3(0f, 0.04f * osc, 0f);
+                _weaponSr.transform.localRotation = Quaternion.Euler(0f, 0f, osc * 16f);
+                float sc = 1f + 0.16f * pulse01 + (p > 0.85f ? (p - 0.85f) * 1.2f : 0f);
+                _weaponSr.transform.localScale = _weaponBaseLocalScale * sc;
+            }
+
+            if (_handRightSr != null)
+            {
+                _handRightSr.transform.localPosition = Vector3.Lerp(_handRightBaseLocalPos, new Vector3(0.30f, -0.11f, 0f), 0.35f + 0.45f * pulse01);
+            }
+            if (_handLeftSr != null)
+            {
+                _handLeftSr.transform.localPosition = Vector3.Lerp(_handLeftBaseLocalPos, new Vector3(0.30f, 0.11f, 0f), 0.35f + 0.45f * pulse01);
+            }
+
+            if (_bodySr != null && _hitFlashCoroutine == null && !IsDropping)
+            {
+                _bodySr.color = Color.Lerp(_baseBodyColor, ActiveHealColor, 0.14f + 0.18f * liftEnv * pulse01);
+            }
+        }
+
+        private void ResetActionVisuals()
+        {
+            if (_weaponSr != null)
+            {
+                _weaponSr.transform.localPosition = _weaponBaseLocalPos;
+                _weaponSr.transform.localRotation = Quaternion.identity;
+                _weaponSr.transform.localScale = _weaponBaseLocalScale;
+            }
+            if (_handLeftSr != null) _handLeftSr.transform.localPosition = _handLeftBaseLocalPos;
+            if (_handRightSr != null) _handRightSr.transform.localPosition = _handRightBaseLocalPos;
+            if (_bodySr != null && _hitFlashCoroutine == null && !IsDropping && !IsDowned)
+                _bodySr.color = _baseBodyColor;
+        }
+
+        private void SpawnReloadMagDropParticle()
+        {
+            Vector2 rightPerp = new Vector2(AimDirection.y, -AimDirection.x).normalized;
+            Vector2 origin = (Vector2)transform.position + AimDirection.normalized * 0.42f + rightPerp * 0.14f;
+            var mag = QuickParticle.Rent(
+                origin,
+                Quaternion.Euler(0f, 0f, Random.Range(0f, 360f)),
+                new Vector3(0.19f, 0.10f, 1f),
+                ProceduralAssetFactory.SquareSprite,
+                new Color(0.22f, 0.24f, 0.29f, 0.96f),
+                8);
+            mag.velocity = rightPerp * Random.Range(1.6f, 2.8f) + Vector2.down * Random.Range(0.8f, 1.8f);
+            mag.angularVelocity = Random.Range(-420f, 420f);
+            mag.drag = 5.5f;
+            mag.lifetime = 0.55f;
+            Projectile.SpawnImpactSparks(origin, rightPerp, new Color(0.78f, 0.78f, 0.84f), 3);
+        }
+
+        private void SpawnHealParticle(bool burst)
+        {
+            Color primary = ActiveHealColor;
+            Color bright = Color.Lerp(primary, Color.white, 0.55f);
+            if (!burst)
+            {
+                Vector2 offset = new Vector2(Random.Range(-0.46f, 0.46f), Random.Range(-0.28f, 0.28f));
+                Vector2 pos = (Vector2)transform.position + offset;
+                float glowSz = Random.Range(0.24f, 0.42f);
+                var glow = QuickParticle.Rent(pos, Quaternion.identity, new Vector3(glowSz, glowSz, 1f),
+                    ProceduralAssetFactory.SoftGlowSprite, new Color(primary.r, primary.g, primary.b, 0.80f), 19);
+                glow.velocity = new Vector2(Random.Range(-0.45f, 0.45f), Random.Range(1.25f, 2.25f));
+                glow.drag = 2.2f;
+                glow.lifetime = Random.Range(0.42f, 0.62f);
+
+                // Crisp glowing crystal/plus diamond glint
+                float glintSz = Random.Range(0.11f, 0.17f);
+                var glint = QuickParticle.Rent(pos, Quaternion.Euler(0f, 0f, 45f), new Vector3(glintSz, glintSz, 1f),
+                    ProceduralAssetFactory.SquareSprite, bright, 20);
+                glint.velocity = glow.velocity * 1.1f;
+                glint.angularVelocity = Random.Range(-180f, 180f);
+                glint.drag = 2.0f;
+                glint.lifetime = Random.Range(0.35f, 0.52f);
+                return;
+            }
+
+            const int burstCount = 10;
+            for (int i = 0; i < burstCount; i++)
+            {
+                float ang = (i / (float)burstCount) * Mathf.PI * 2f + Random.Range(-0.18f, 0.18f);
+                Vector2 dir = new Vector2(Mathf.Cos(ang), Mathf.Sin(ang));
+                Vector2 spawnPos = (Vector2)transform.position + dir * 0.22f;
+                bool isGlow = i % 2 == 0;
+                var fx = QuickParticle.Rent(
+                    spawnPos,
+                    isGlow ? Quaternion.identity : Quaternion.Euler(0f, 0f, ang * Mathf.Rad2Deg),
+                    isGlow ? new Vector3(0.44f, 0.44f, 1f) : new Vector3(0.42f, 0.26f, 1f),
+                    isGlow ? ProceduralAssetFactory.SoftGlowSprite : ProceduralAssetFactory.SparkSprite,
+                    isGlow ? new Color(primary.r, primary.g, primary.b, 0.85f) : bright,
+                    22);
+                fx.velocity = dir * Random.Range(2.4f, 4.6f) + Vector2.up * 0.6f;
+                fx.drag = 6.0f;
+                fx.lifetime = Random.Range(0.30f, 0.48f);
+            }
         }
 
         private static float GetWeaponSwitchDelay(WeaponCategory category)
@@ -1125,7 +1568,7 @@ namespace CircleRoyale
                 }
                 else
                 {
-                    Projectile.SpawnBullet(this, muzzlePos, dir, def.projectileSpeed, dmg, def.range, kbForce, structMult, bulletCol, lenScale, widScale, def.specialEffect, def.specialPower, def.pierceCount);
+                    Projectile.SpawnBullet(this, muzzlePos, dir, def.projectileSpeed, dmg, def.range, kbForce, structMult, bulletCol, lenScale, widScale, def.specialEffect, def.specialPower, def.pierceCount, false, def.damageDropoffStartRatio, def.minDamageAtMaxRange);
                 }
             }
 
@@ -1214,7 +1657,7 @@ namespace CircleRoyale
                     else if (def.category == WeaponCategory.GrenadeLauncher)
                         Projectile.SpawnGrenade(this, muzzlePos, dir, def.projectileSpeed, dmg, def.fuseTime, def.explosionRadius, def.knockbackForce, def.structureDamageMultiplier, def.selfDamageFactor, def.grenadeEffect, def.specialEffect, def.specialPower, isVisualOnly);
                     else
-                        Projectile.SpawnBullet(this, muzzlePos, dir, def.projectileSpeed, dmg, def.range, def.knockbackForce, def.structureDamageMultiplier, bulletCol, lenScale, widScale, def.specialEffect, def.specialPower, def.pierceCount, isVisualOnly);
+                        Projectile.SpawnBullet(this, muzzlePos, dir, def.projectileSpeed, dmg, def.range, def.knockbackForce, def.structureDamageMultiplier, bulletCol, lenScale, widScale, def.specialEffect, def.specialPower, def.pierceCount, isVisualOnly, def.damageDropoffStartRatio, def.minDamageAtMaxRange);
                 }
             }
 
@@ -1307,8 +1750,16 @@ namespace CircleRoyale
                 if (ce != null && ce.IsAlive)
                 {
 #if UNITY_RELAY_ENABLED
-                    if (IsClientSession && IsHumanPlayer && RelayMatchSync.Instance != null)
-                        RelayMatchSync.Instance.ReportClientHitServerRpc(CombatantIndex, ce.CombatantIndex, origin, aim, LagCompensationSystem.GetSyncTime(), dmg, def.range);
+                    if (IsClientSession && IsHumanPlayer && RelayMatchSync.Instance != null && !IsSameTeam(ce))
+                    {
+                        RelayMatchSync.Instance.ReportClientHitServerRpc(CombatantIndex, ce.CombatantIndex, origin, aim, LagCompensationSystem.GetSyncTime(), dmg, def.range, def.knockbackForce, (byte)def.specialEffect, def.specialPower, isExplosion: false);
+                        ShotsHit++;
+                        DamageDealt += dmg;
+                        bool pureShield = ce.Shield > 0.5f || ce.Overshield > 0.5f;
+                        SoundLibrary.Play2D(pureShield ? "hit_shield" : "hit_flesh", 0.56f, 0.05f);
+                        GameManager.Instance?.UI?.TriggerHitmarker(pureShield, false, false);
+                        FloatingDamagePopup.Spawn((Vector2)ce.transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(dmg), pureShield ? new Color(0.95f, 0.38f, 0.78f) : Color.white, false);
+                    }
                     else
 #endif
                     if (!IsClientSession)
@@ -1316,7 +1767,7 @@ namespace CircleRoyale
                 }
 
                 var sh = h.GetComponent<DeployableShield>();
-                if (sh != null && !IsClientSession) sh.TakeDamage(dmg * def.structureDamageMultiplier);
+                if (sh != null) sh.TakeDamage(dmg * def.structureDamageMultiplier);
 
                 var pr = h.GetComponent<DestructibleProp>();
                 if (pr != null) pr.TakeDamage(dmg * def.structureDamageMultiplier);
@@ -1379,8 +1830,16 @@ namespace CircleRoyale
                 if (ce != null && ce.IsAlive)
                 {
 #if UNITY_RELAY_ENABLED
-                    if (IsClientSession && IsHumanPlayer && RelayMatchSync.Instance != null)
-                        RelayMatchSync.Instance.ReportClientHitServerRpc(CombatantIndex, ce.CombatantIndex, origin, aim, LagCompensationSystem.GetSyncTime(), dmg, range);
+                    if (IsClientSession && IsHumanPlayer && RelayMatchSync.Instance != null && !IsSameTeam(ce))
+                    {
+                        RelayMatchSync.Instance.ReportClientHitServerRpc(CombatantIndex, ce.CombatantIndex, origin, aim, LagCompensationSystem.GetSyncTime(), dmg, range, 3.5f, 0, 0f, isExplosion: false);
+                        ShotsHit++;
+                        DamageDealt += dmg;
+                        bool pureShield = ce.Shield > 0.5f || ce.Overshield > 0.5f;
+                        SoundLibrary.Play2D(pureShield ? "hit_shield" : "hit_flesh", 0.56f, 0.05f);
+                        GameManager.Instance?.UI?.TriggerHitmarker(pureShield, false, false);
+                        FloatingDamagePopup.Spawn((Vector2)ce.transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(dmg), pureShield ? new Color(0.95f, 0.38f, 0.78f) : Color.white, false);
+                    }
                     else
 #endif
                     if (!IsClientSession)
@@ -1388,7 +1847,7 @@ namespace CircleRoyale
                 }
 
                 var sh = h.GetComponent<DeployableShield>();
-                if (sh != null && !IsClientSession) sh.TakeDamage(structureDmg);
+                if (sh != null) sh.TakeDamage(structureDmg);
 
                 var pr = h.GetComponent<DestructibleProp>();
                 if (pr != null) pr.TakeDamage(structureDmg);
@@ -1451,19 +1910,38 @@ namespace CircleRoyale
             IsReloading = true;
             ReloadProgress = 0f;
             if (IsHumanPlayer) SoundLibrary.Play2D("reload_start", 0.48f, 0.04f);
+            else if (_isVisibleToLocalPlayer) SoundLibrary.PlaySpatial("reload_start", transform.position, 13f, 0.30f, 0.05f);
 
             float reloadDur = def.reloadTime / (1f + 0.10f * GetAugmentRank(AugmentId.QuickHands));
             float elapsed = 0f;
+            bool droppedMag = false;
+            bool magSeatedSpark = false;
             while (elapsed < reloadDur)
             {
                 if (!IsAlive || Inventory.ActiveSlot != slot)
                 {
                     IsReloading = false;
                     ReloadProgress = 0f;
+                    ResetActionVisuals();
                     yield break;
                 }
                 elapsed += Time.deltaTime;
                 ReloadProgress = Mathf.Clamp01(elapsed / reloadDur);
+
+                if ((_isVisibleToLocalPlayer || IsHumanPlayer) && !IsDropping)
+                {
+                    if (!droppedMag && ReloadProgress >= 0.16f)
+                    {
+                        droppedMag = true;
+                        SpawnReloadMagDropParticle();
+                    }
+                    else if (!magSeatedSpark && ReloadProgress >= 0.70f)
+                    {
+                        magSeatedSpark = true;
+                        Vector2 rPos = (Vector2)transform.position + AimDirection.normalized * 0.45f;
+                        Projectile.SpawnImpactSparks(rPos, AimDirection.normalized, new Color(0.86f, 0.82f, 0.65f), 3);
+                    }
+                }
                 yield return null;
             }
 
@@ -1472,7 +1950,15 @@ namespace CircleRoyale
             slot.ammoInMag += loaded;
             IsReloading = false;
             ReloadProgress = 0f;
+            ResetActionVisuals();
+
+            if ((_isVisibleToLocalPlayer || IsHumanPlayer) && !IsDropping)
+            {
+                Vector2 readyPos = (Vector2)transform.position + AimDirection.normalized * (0.55f + def.barrelLength * 0.35f);
+                Projectile.SpawnImpactSparks(readyPos, AimDirection.normalized, new Color(1f, 0.90f, 0.48f), 6);
+            }
             if (IsHumanPlayer) SoundLibrary.Play2D("reload_finish", 0.55f, 0.03f);
+            else if (_isVisibleToLocalPlayer) SoundLibrary.PlaySpatial("reload_finish", transform.position, 13f, 0.34f, 0.04f);
             Inventory.NotifyChanged();
         }
 
@@ -1496,20 +1982,31 @@ namespace CircleRoyale
         private IEnumerator HealRoutine(HealItemDefinition heal, ItemSlot slot)
         {
             IsHealing = true;
+            ActiveHealId = heal.id;
             ActiveHealName = heal.displayName;
+            ActiveHealColor = heal.iconColor;
             HealProgress = 0f;
             float castDur = heal.castTime / (1f + 0.12f * GetAugmentRank(AugmentId.FieldMedic));
             float elapsed = 0f;
+            float nextParticleTime = 0f;
             while (elapsed < castDur)
             {
                 if (!IsAlive || Inventory.ActiveSlot != slot)
                 {
                     IsHealing = false;
                     HealProgress = 0f;
+                    ActiveHealId = null;
+                    ResetActionVisuals();
                     yield break;
                 }
                 elapsed += Time.deltaTime;
                 HealProgress = Mathf.Clamp01(elapsed / castDur);
+
+                if ((_isVisibleToLocalPlayer || IsHumanPlayer) && !IsDropping && Time.time >= nextParticleTime)
+                {
+                    nextParticleTime = Time.time + 0.13f;
+                    SpawnHealParticle(burst: false);
+                }
                 yield return null;
             }
 
@@ -1523,7 +2020,14 @@ namespace CircleRoyale
             if (slot.stackCount <= 0) slot.Clear();
             IsHealing = false;
             HealProgress = 0f;
+            ActiveHealId = null;
+            ResetActionVisuals();
+
+            if ((_isVisibleToLocalPlayer || IsHumanPlayer) && !IsDropping)
+                SpawnHealParticle(burst: true);
+
             if (IsHumanPlayer) SoundLibrary.Play2D("heal_finish", 0.58f, 0.02f);
+            else if (_isVisibleToLocalPlayer) SoundLibrary.PlaySpatial("heal_finish", transform.position, 14f, 0.38f, 0.04f);
             Inventory.NotifyChanged();
         }
 
@@ -1552,6 +2056,8 @@ namespace CircleRoyale
             ReloadProgress = 0f;
             IsHealing = false;
             HealProgress = 0f;
+            ActiveHealId = null;
+            ResetActionVisuals();
         }
 
         private struct RecentDamageEntry { public CharacterEntity attacker; public float damage; public float time; }
@@ -1682,7 +2188,7 @@ namespace CircleRoyale
 
             if (killed)
             {
-                if (GameManager.Instance != null && GameManager.Instance.SelectedTeamMode != TeamMode.Solo && GameManager.Instance.HasAliveTeammate(this, excludeDowned: true))
+                if (GameManager.Instance != null && !GameManager.Instance.IsFfaMode && GameManager.Instance.SelectedTeamMode != TeamMode.Solo && GameManager.Instance.HasAliveTeammate(this, excludeDowned: true))
                 {
                     EnterDownedState(attacker);
                 }
@@ -1725,7 +2231,7 @@ namespace CircleRoyale
             }
         }
 
-        public void RespawnAt(Vector2 pos)
+        public void RespawnAt(Vector2 pos, float dropDuration = 1.1f)
         {
             IsAlive = true;
             IsDowned = false;
@@ -1734,13 +2240,26 @@ namespace CircleRoyale
             Overshield = 0f;
             DownedHealth = 100f;
             ReviveProgress = 0f;
+            LastKiller = null;
+            _recentDamage.Clear();
+            _visibilityInitialized = false;
             transform.position = pos;
             gameObject.SetActive(true);
             if (_bodySr != null) _bodySr.color = _baseBodyColor;
             Inventory.ClearAll();
+            if (GameManager.Instance != null && GameManager.Instance.IsFfaMode)
+            {
+                Inventory.SetAmmoReserve(AmmoType.Light, 24);
+                Inventory.SetAmmoReserve(AmmoType.Medium, 24);
+                Inventory.SetAmmoReserve(AmmoType.Heavy, 8);
+                Inventory.SetAmmoReserve(AmmoType.Shells, 8);
+                Inventory.SetAmmoReserve(AmmoType.Explosive, 1);
+            }
+            RefreshEquippedVisual();
+            if (Bot != null) Bot.ResetAfterRespawn();
             if (IsHumanPlayer && GameManager.Instance != null)
                 GameManager.Instance.LocalRespawnSecondsLeft = 0f;
-            StartCoroutine(DropInRoutine(1.1f));
+            StartCoroutine(DropInRoutine(dropDuration));
         }
 
         public void ForceFinishFromTeamWipe(CharacterEntity killer, bool stormDeath)
@@ -1794,7 +2313,16 @@ namespace CircleRoyale
                 topAssist.OnScoredKill();
                 if (topAssist.IsHumanPlayer)
                     GameManager.Instance?.UI?.TriggerKillBanner(PlayerName, topAssist.Kills);
+#if UNITY_RELAY_ENABLED
+                else if (topAssist.IsRemoteHuman && NetworkSessionManager.Instance != null && NetworkSessionManager.Instance.Role == NetSessionRole.Host)
+                    RelayMatchSync.Instance?.SendKillConfirmToClient(topAssist.NetworkOwnerClientId, PlayerName, topAssist.Kills, isAssist: true);
+#endif
             }
+
+#if UNITY_RELAY_ENABLED
+            if (killer != null && killer != this && killer.IsRemoteHuman && NetworkSessionManager.Instance != null && NetworkSessionManager.Instance.Role == NetSessionRole.Host)
+                RelayMatchSync.Instance?.SendKillConfirmToClient(killer.NetworkOwnerClientId, PlayerName, killer.Kills, isAssist: false);
+#endif
 
             if (_isVisibleToLocalPlayer || IsHumanPlayer || (killer != null && killer.IsHumanPlayer))
             {
@@ -1812,12 +2340,16 @@ namespace CircleRoyale
                 }
             }
 
-            Inventory.DropAllOnDeath(transform.position);
+            bool isFfa = GameManager.Instance != null && GameManager.Instance.IsFfaMode;
+            if (isFfa)
+                Inventory.DropAmmoOnlyOnDeath(transform.position);
+            else
+                Inventory.DropAllOnDeath(transform.position);
             GameManager.Instance?.ReportElimination(this, killer, stormDeath);
 
             bool isOnlineSession = NetworkSessionManager.Instance != null && NetworkSessionManager.Instance.Role != NetSessionRole.Offline &&
                 GameManager.Instance != null && !GameManager.Instance.IsLobbyDemo;
-            if (!isOnlineSession && !IsHumanPlayer && (GameManager.Instance == null || GameManager.Instance.SelectedTeamMode == TeamMode.Solo))
+            if (!isFfa && !isOnlineSession && !IsHumanPlayer && (GameManager.Instance == null || GameManager.Instance.SelectedTeamMode == TeamMode.Solo))
             {
                 Destroy(gameObject);
             }
@@ -1859,10 +2391,12 @@ namespace CircleRoyale
             if (_bodySr != null) _bodySr.enabled = visible;
             if (_outlineSr != null) _outlineSr.enabled = visible;
             if (_shadowSr != null) _shadowSr.enabled = visible && !IsDropping;
+            if (_dropShadowRingSr != null) _dropShadowRingSr.enabled = (visible || IsHumanPlayer) && IsDropping;
             if (_overshieldAuraSr != null) _overshieldAuraSr.enabled = visible && Overshield > 0f && !IsDropping;
             if (_handLeftSr != null) _handLeftSr.enabled = visible;
             if (_handRightSr != null) _handRightSr.enabled = visible;
-            if (_weaponSr != null && !Inventory.ActiveSlot.IsEmpty) _weaponSr.enabled = visible;
+            if (_weaponSr != null)
+                _weaponSr.enabled = visible && !IsDowned && (!Inventory.ActiveSlot.IsEmpty || _netHealing || !string.IsNullOrEmpty(_lastRemoteWeaponId));
 
             if (visible && _weaponPivot != null && AimDirection.sqrMagnitude > 0.001f)
             {
@@ -1874,12 +2408,20 @@ namespace CircleRoyale
 
         public void ApplyNetworkVitals(float hp, float shield, float overshield, bool isDowned, string weaponId, int kills)
         {
+            if (kills > Kills) Kills = kills;
+
             if (hp < 0f)
             {
                 if (IsAlive)
                 {
+                    if (_isVisibleToLocalPlayer || IsHumanPlayer)
+                        SpawnEliminationAnimation(transform.position, _baseBodyColor, false, IsHumanPlayer);
+                    if (IsHumanPlayer)
+                        GetComponent<PlayerController>()?.AddCameraShake(0.42f);
                     IsAlive = false;
                     IsDowned = false;
+                    _netReloading = false;
+                    _netHealing = false;
                     CancelActiveAction();
                     gameObject.SetActive(false);
                 }
@@ -1888,7 +2430,7 @@ namespace CircleRoyale
 
             if (!IsAlive)
             {
-                // Combatant respawned in Duo/Squad
+                // Combatant respawned in Duo/Squad/FFA
                 IsAlive = true;
                 IsDowned = isDowned;
                 ReviveProgress = 0f;
@@ -1910,9 +2452,14 @@ namespace CircleRoyale
                 RefreshEquippedVisual();
             }
 
-            bool tookDamage = isDowned
-                ? (hp < DownedHealth - 0.5f)
-                : (hp < Health - 0.5f || shield < Shield - 0.5f);
+            float prevHp = isDowned ? DownedHealth : Health;
+            float prevShield = Shield;
+            float prevOv = Overshield;
+            bool shieldDmg = shield < prevShield - 0.5f || overshield < prevOv - 0.5f;
+            bool hpDmg = hp < prevHp - 0.5f;
+            bool tookDamage = shieldDmg || hpDmg;
+            float dmgAmount = Mathf.Max(0f, prevHp - hp) + Mathf.Max(0f, prevShield - shield) + Mathf.Max(0f, prevOv - overshield);
+
             if (isDowned)
             {
                 Health = 0f;
@@ -1924,22 +2471,28 @@ namespace CircleRoyale
             }
             Shield = Mathf.Clamp(shield, 0f, MaxShield);
             Overshield = Mathf.Clamp(overshield, 0f, MaxOvershield);
-            if (kills > Kills) Kills = kills;
 
             if (tookDamage && (_isVisibleToLocalPlayer || IsHumanPlayer) && !IsDropping)
             {
                 _lastHurtHudTime = Time.time;
                 if (_hitFlashCoroutine != null) StopCoroutine(_hitFlashCoroutine);
-                _hitFlashCoroutine = StartCoroutine(HitFlashRoutine(shield < Shield - 0.5f, false, false));
+                _hitFlashCoroutine = StartCoroutine(HitFlashRoutine(shieldDmg && !hpDmg, false, overshield < prevOv - 0.5f));
                 if (IsHumanPlayer)
+                {
                     SoundLibrary.Play2D("hurt_player", 0.58f, 0.06f);
+                    GetComponent<PlayerController>()?.AddCameraShake(Mathf.Clamp(dmgAmount * 0.008f, 0.12f, 0.42f));
+                    GameManager.Instance?.UI?.TriggerPlayerDamageFeedback(dmgAmount, false, shieldDmg);
+                }
             }
 
             if (!IsHumanPlayer && !string.IsNullOrEmpty(weaponId) && weaponId != _lastRemoteWeaponId)
             {
                 _lastRemoteWeaponId = weaponId;
-                var wDef = WeaponDatabase.Instance.GetWeapon(weaponId);
-                if (wDef != null) ApplyWeaponSpriteVisual(wDef);
+                if (!_netHealing)
+                {
+                    var wDef = WeaponDatabase.Instance.GetWeapon(weaponId);
+                    if (wDef != null) ApplyWeaponSpriteVisual(wDef);
+                }
             }
         }
 

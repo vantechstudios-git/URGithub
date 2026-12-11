@@ -37,6 +37,9 @@ namespace CircleRoyale
         private const string MsgRespawnTimer = "SR_RespawnTimer";
         private const string MsgSquadPing = "SR_SquadPing";
         private const string MsgClientHello = "SR_ClientHello";
+        private const string MsgReturnLobby = "SR_ReturnLobby";
+        private const string MsgKillConfirm = "SR_KillConfirm";
+        private const string MsgChooseAugment = "SR_ChooseAugment";
 
         private float _snapshotTimer;
         private float _stormSyncTimer;
@@ -93,6 +96,9 @@ namespace CircleRoyale
             cmm.RegisterNamedMessageHandler(MsgRespawnTimer, OnRespawnTimerMsg);
             cmm.RegisterNamedMessageHandler(MsgSquadPing, OnSquadPingMsg);
             cmm.RegisterNamedMessageHandler(MsgClientHello, OnClientHelloMsg);
+            cmm.RegisterNamedMessageHandler(MsgReturnLobby, OnReturnLobbyMsg);
+            cmm.RegisterNamedMessageHandler(MsgKillConfirm, OnKillConfirmMsg);
+            cmm.RegisterNamedMessageHandler(MsgChooseAugment, OnChooseAugmentMsg);
             _registeredCmm = cmm;
         }
 
@@ -123,6 +129,9 @@ namespace CircleRoyale
                 _registeredCmm.UnregisterNamedMessageHandler(MsgRespawnTimer);
                 _registeredCmm.UnregisterNamedMessageHandler(MsgSquadPing);
                 _registeredCmm.UnregisterNamedMessageHandler(MsgClientHello);
+                _registeredCmm.UnregisterNamedMessageHandler(MsgReturnLobby);
+                _registeredCmm.UnregisterNamedMessageHandler(MsgKillConfirm);
+                _registeredCmm.UnregisterNamedMessageHandler(MsgChooseAugment);
                 _registeredCmm = null;
             }
         }
@@ -157,12 +166,15 @@ namespace CircleRoyale
                 if (_clientSendTimer <= 0f)
                 {
                     _clientSendTimer = 0.05f; // 20 Hz client -> host state sync
-                    int idx = gm.LocalPlayer.CombatantIndex >= 0 ? gm.LocalPlayer.CombatantIndex : gm.AllCombatants.IndexOf(gm.LocalPlayer);
+                    var lp = gm.LocalPlayer;
+                    int idx = lp.CombatantIndex >= 0 ? lp.CombatantIndex : gm.AllCombatants.IndexOf(lp);
                     if (idx >= 0)
                     {
-                        var slot = gm.LocalPlayer.Inventory.ActiveSlot;
+                        var slot = lp.Inventory.ActiveSlot;
                         int weaponIdx = slot.itemType == SlotItemType.Weapon ? WeaponDatabase.Instance.GetWeaponIndex(slot.itemId) : -1;
-                        SendClientStateToServer(idx, gm.LocalPlayer.transform.position, gm.LocalPlayer.AimDirection, weaponIdx);
+                        byte actionFlags = (byte)((lp.IsReloading ? 2 : 0) | (lp.IsHealing ? 4 : 0) | (lp.IsSprinting ? 8 : 0) | (lp.IsDashing ? 16 : 0));
+                        short healIdx = lp.IsHealing ? (short)WeaponDatabase.Instance.GetHealIndex(lp.ActiveHealId) : (short)-1;
+                        SendClientStateToServer(idx, lp.transform.position, lp.AimDirection, weaponIdx, actionFlags, healIdx);
                     }
                 }
             }
@@ -186,10 +198,15 @@ namespace CircleRoyale
         public void BroadcastLobbyInfo(int connectedCount)
         {
             if (!IsServer || !IsConnected) return;
-            var members = NetworkSessionManager.Instance != null ? NetworkSessionManager.Instance.LobbyMembers : null;
+            var net = NetworkSessionManager.Instance;
+            var members = net != null ? net.LobbyMembers : null;
             int mCount = members != null ? Mathf.Min(members.Count, 12) : 0;
-            using var writer = new FastBufferWriter(16 + mCount * 72, Allocator.Temp);
+            byte hostMode = net != null ? (byte)net.HostedTeamMode : (byte)TeamMode.Solo;
+            byte hostIsFfa = net != null && net.HostedIsFfa ? (byte)1 : (byte)0;
+            using var writer = new FastBufferWriter(24 + mCount * 72, Allocator.Temp);
             writer.WriteValueSafe(connectedCount);
+            writer.WriteValueSafe(hostMode);
+            writer.WriteValueSafe(hostIsFfa);
             writer.WriteValueSafe(mCount);
             for (int i = 0; i < mCount; i++)
                 writer.WriteValueSafe(new FixedString64Bytes(members[i] ?? ""));
@@ -200,6 +217,8 @@ namespace CircleRoyale
         {
             if (IsServer) return;
             reader.ReadValueSafe(out int count);
+            reader.ReadValueSafe(out byte hostModeByte);
+            reader.ReadValueSafe(out byte hostFfaByte);
             reader.ReadValueSafe(out int mCount);
             var names = new string[mCount];
             for (int i = 0; i < mCount; i++)
@@ -207,14 +226,17 @@ namespace CircleRoyale
                 reader.ReadValueSafe(out FixedString64Bytes fs);
                 names[i] = fs.ToString();
             }
-            NetworkSessionManager.Instance?.ApplyClientLobbyInfo(count, names);
+            NetworkSessionManager.Instance?.ApplyClientLobbyInfo(count, names, (TeamMode)hostModeByte, hostFfaByte != 0);
         }
 
-        public void SendClientHello(string playerName)
+        public void SendClientHello(string playerName, int colorIndex = 0, int accessoryIndex = 0, int rankedTier = -1)
         {
             if (IsServer || !IsConnected) return;
-            using var writer = new FastBufferWriter(72, Allocator.Temp);
-            writer.WriteValueSafe(new FixedString64Bytes(playerName ?? "Spieler"));
+            using var writer = new FastBufferWriter(80, Allocator.Temp);
+            writer.WriteValueSafe(new FixedString64Bytes(SafeTruncate(playerName ?? "Spieler", 40)));
+            writer.WriteValueSafe((byte)Mathf.Clamp(colorIndex, 0, 255));
+            writer.WriteValueSafe((byte)Mathf.Clamp(accessoryIndex, 0, 255));
+            writer.WriteValueSafe((sbyte)Mathf.Clamp(rankedTier, -1, 6));
             NetworkManager.Singleton.CustomMessagingManager.SendNamedMessage(MsgClientHello, NetworkManager.ServerClientId, writer, NetworkDelivery.Reliable);
         }
 
@@ -222,21 +244,35 @@ namespace CircleRoyale
         {
             if (!IsServer) return;
             reader.ReadValueSafe(out FixedString64Bytes fs);
-            NetworkSessionManager.Instance?.RegisterClientDisplayName(senderClientId, fs.ToString());
+            reader.ReadValueSafe(out byte colorIdx);
+            reader.ReadValueSafe(out byte accIdx);
+            reader.ReadValueSafe(out sbyte rankedTier);
+            NetworkSessionManager.Instance?.RegisterClientProfile(senderClientId, fs.ToString(), colorIdx, accIdx, rankedTier);
         }
 
-        public void StartMatchClientRpc(int mapSeed, int difficultyInt, int teamModeInt, int humanTeamIndex, ulong[] clientIds)
+        public void StartMatchClientRpc(int mapSeed, int difficultyInt, int teamModeInt, int humanTeamIndex, ulong[] clientIds, bool isFfa = false)
         {
             if (!IsServer || !IsConnected) return;
             int count = clientIds != null ? clientIds.Length : 0;
-            using var writer = new FastBufferWriter(24 + count * 8, Allocator.Temp);
+            var net = NetworkSessionManager.Instance;
+            using var writer = new FastBufferWriter(36 + count * 84, Allocator.Temp);
             writer.WriteValueSafe(mapSeed);
             writer.WriteValueSafe(difficultyInt);
             writer.WriteValueSafe(teamModeInt);
+            writer.WriteValueSafe(isFfa ? (byte)1 : (byte)0);
             writer.WriteValueSafe(humanTeamIndex);
             writer.WriteValueSafe(count);
             for (int i = 0; i < count; i++)
-                writer.WriteValueSafe(clientIds[i]);
+            {
+                ulong cid = clientIds[i];
+                writer.WriteValueSafe(cid);
+                NetworkSessionManager.ClientProfile prof = default;
+                bool hasProf = net != null && net.TryGetClientProfile(cid, out prof);
+                writer.WriteValueSafe(new FixedString64Bytes(SafeTruncate(hasProf ? prof.displayName : $"Spieler_{cid}", 40)));
+                writer.WriteValueSafe((byte)(hasProf ? Mathf.Clamp(prof.colorIndex, 0, 255) : 0));
+                writer.WriteValueSafe((byte)(hasProf ? Mathf.Clamp(prof.accessoryIndex, 0, 255) : 0));
+                writer.WriteValueSafe((sbyte)(hasProf ? Mathf.Clamp(prof.rankedTier, -1, 6) : -1));
+            }
 
             SendToAllRemoteClients(MsgStartMatch, writer, NetworkDelivery.Reliable);
         }
@@ -247,24 +283,57 @@ namespace CircleRoyale
             reader.ReadValueSafe(out int mapSeed);
             reader.ReadValueSafe(out int diffInt);
             reader.ReadValueSafe(out int modeInt);
+            reader.ReadValueSafe(out byte isFfaByte);
             reader.ReadValueSafe(out int humanTeamIndex);
             reader.ReadValueSafe(out int count);
             ulong[] clientIds = new ulong[count];
+            var profiles = new NetworkSessionManager.ClientProfile[count];
             for (int i = 0; i < count; i++)
+            {
                 reader.ReadValueSafe(out clientIds[i]);
-            GameManager.Instance?.StartClientMatchFromSync(mapSeed, (BotDifficulty)diffInt, (TeamMode)modeInt, humanTeamIndex, clientIds);
+                reader.ReadValueSafe(out FixedString64Bytes nameFs);
+                reader.ReadValueSafe(out byte colIdx);
+                reader.ReadValueSafe(out byte accIdx);
+                reader.ReadValueSafe(out sbyte rTier);
+                profiles[i] = new NetworkSessionManager.ClientProfile
+                {
+                    displayName = nameFs.ToString(),
+                    colorIndex = colIdx,
+                    accessoryIndex = accIdx,
+                    rankedTier = rTier
+                };
+            }
+            NetworkSessionManager.Instance?.ApplySyncedProfiles(clientIds, profiles);
+            GameManager.Instance?.StartClientMatchFromSync(mapSeed, (BotDifficulty)diffInt, (TeamMode)modeInt, humanTeamIndex, clientIds, isFfaByte != 0);
+        }
+
+        public void BroadcastReturnToLobby()
+        {
+            if (!IsServer || !IsConnected) return;
+            using var writer = new FastBufferWriter(4, Allocator.Temp);
+            writer.WriteValueSafe((byte)1);
+            SendToAllRemoteClients(MsgReturnLobby, writer, NetworkDelivery.Reliable);
+        }
+
+        private void OnReturnLobbyMsg(ulong senderClientId, FastBufferReader reader)
+        {
+            if (IsServer) return;
+            reader.ReadValueSafe(out byte _);
+            GameManager.Instance?.ReturnToLobby(disconnectIfClient: false);
         }
 
         // ────────────────────── CLIENT <-> HOST STATE SNAPSHOTS ──────────────────────
 
-        private void SendClientStateToServer(int combatantIdx, Vector2 pos, Vector2 aim, int weaponIdx)
+        private void SendClientStateToServer(int combatantIdx, Vector2 pos, Vector2 aim, int weaponIdx, byte actionFlags = 0, short healIdx = -1)
         {
             var inv = GameManager.Instance?.LocalPlayer?.Inventory;
-            using var writer = new FastBufferWriter(40, Allocator.Temp);
+            using var writer = new FastBufferWriter(48, Allocator.Temp);
             writer.WriteValueSafe(combatantIdx);
             writer.WriteValueSafe(pos);
             writer.WriteValueSafe(aim);
             writer.WriteValueSafe((short)weaponIdx);
+            writer.WriteValueSafe(actionFlags);
+            writer.WriteValueSafe(healIdx);
             writer.WriteValueSafe((ushort)(inv != null ? Mathf.Clamp(inv.GetAmmoReserve(AmmoType.Light), 0, 65000) : 0));
             writer.WriteValueSafe((ushort)(inv != null ? Mathf.Clamp(inv.GetAmmoReserve(AmmoType.Medium), 0, 65000) : 0));
             writer.WriteValueSafe((ushort)(inv != null ? Mathf.Clamp(inv.GetAmmoReserve(AmmoType.Heavy), 0, 65000) : 0));
@@ -280,6 +349,8 @@ namespace CircleRoyale
             reader.ReadValueSafe(out Vector2 pos);
             reader.ReadValueSafe(out Vector2 aim);
             reader.ReadValueSafe(out short weaponIdx);
+            reader.ReadValueSafe(out byte actionFlags);
+            reader.ReadValueSafe(out short healIdx);
             reader.ReadValueSafe(out ushort aLight);
             reader.ReadValueSafe(out ushort aMed);
             reader.ReadValueSafe(out ushort aHeavy);
@@ -309,20 +380,30 @@ namespace CircleRoyale
             var wDef = WeaponDatabase.Instance.GetWeaponByIndex(weaponIdx);
             if (wDef != null)
                 c.ApplyNetworkVitals(c.Health, c.Shield, c.Overshield, c.IsDowned, wDef.id, c.Kills);
+
+            if (c.IsAlive)
+            {
+                bool reloading = (actionFlags & 2) != 0;
+                bool healing = (actionFlags & 4) != 0;
+                bool sprinting = (actionFlags & 8) != 0;
+                bool dashing = (actionFlags & 16) != 0;
+                string healId = healing ? WeaponDatabase.Instance.GetHealByIndex(healIdx)?.id : null;
+                c.SetNetworkActionState(reloading, healing, healId, sprinting, dashing);
+            }
         }
 
         private void BroadcastCombatantSnapshots()
         {
             var all = GameManager.Instance.AllCombatants;
-            int total = Mathf.Min(all.Count, 54);
+            int total = Mathf.Min(all.Count, 76);
             if (total == 0) return;
 
-            // Chunk into <= 24 combatants per packet (~608 bytes) to stay safely under UDP MTU
+            // Chunk into <= 24 combatants per packet (~672 bytes) to stay safely under UDP MTU
             const int chunkSize = 24;
             for (int start = 0; start < total; start += chunkSize)
             {
                 int count = Mathf.Min(chunkSize, total - start);
-                using var writer = new FastBufferWriter(32 + count * 24, Allocator.Temp);
+                using var writer = new FastBufferWriter(32 + count * 29, Allocator.Temp);
                 writer.WriteValueSafe(LagCompensationSystem.GetSyncTime());
                 writer.WriteValueSafe((ushort)start);
                 writer.WriteValueSafe((ushort)count);
@@ -336,11 +417,23 @@ namespace CircleRoyale
                     float hp = (c != null && c.IsAlive) ? (c.IsDowned ? c.DownedHealth : c.Health) : -1f;
                     ushort shQ = c != null ? (ushort)Mathf.Clamp(Mathf.RoundToInt(c.Shield * 10f), 0, 2000) : (ushort)0;
                     ushort ovQ = c != null ? (ushort)Mathf.Clamp(Mathf.RoundToInt(c.Overshield * 10f), 0, 2000) : (ushort)0;
-                    byte flags = (byte)(c != null && c.IsDowned ? 1 : 0);
+                    byte flags = 0;
                     short wIdx = -1;
-                    if (c != null && c.Inventory != null && c.Inventory.ActiveSlot.itemType == SlotItemType.Weapon)
-                        wIdx = (short)WeaponDatabase.Instance.GetWeaponIndex(c.Inventory.ActiveSlot.itemId);
-                    byte kills = c != null ? (byte)Mathf.Clamp(c.Kills, 0, 255) : (byte)0;
+                    short healIdx = -1;
+                    if (c != null)
+                    {
+                        flags = (byte)(
+                            (c.IsDowned ? 1 : 0) |
+                            (c.IsReloading ? 2 : 0) |
+                            (c.IsHealing ? 4 : 0) |
+                            (c.IsSprinting ? 8 : 0) |
+                            (c.IsDashing ? 16 : 0));
+                        if (c.Inventory != null && c.Inventory.ActiveSlot.itemType == SlotItemType.Weapon)
+                            wIdx = (short)WeaponDatabase.Instance.GetWeaponIndex(c.Inventory.ActiveSlot.itemId);
+                        if (c.IsHealing && !string.IsNullOrEmpty(c.ActiveHealId))
+                            healIdx = (short)WeaponDatabase.Instance.GetHealIndex(c.ActiveHealId);
+                    }
+                    ushort kills = c != null ? (ushort)Mathf.Clamp(c.Kills, 0, 65535) : (ushort)0;
 
                     writer.WriteValueSafe(pos);
                     writer.WriteValueSafe(aimAngle);
@@ -349,6 +442,7 @@ namespace CircleRoyale
                     writer.WriteValueSafe(ovQ);
                     writer.WriteValueSafe(flags);
                     writer.WriteValueSafe(wIdx);
+                    writer.WriteValueSafe(healIdx);
                     writer.WriteValueSafe(kills);
                 }
 
@@ -376,7 +470,8 @@ namespace CircleRoyale
                 reader.ReadValueSafe(out ushort ovQ);
                 reader.ReadValueSafe(out byte flags);
                 reader.ReadValueSafe(out short wIdx);
-                reader.ReadValueSafe(out byte kills);
+                reader.ReadValueSafe(out short healIdx);
+                reader.ReadValueSafe(out ushort kills);
 
                 int idx = start + i;
                 if (idx < all.Count)
@@ -386,8 +481,13 @@ namespace CircleRoyale
                     float sh = shQ * 0.1f;
                     float ov = ovQ * 0.1f;
                     bool isDowned = (flags & 1) != 0;
+                    bool isReloading = (flags & 2) != 0;
+                    bool isHealing = (flags & 4) != 0;
+                    bool isSprinting = (flags & 8) != 0;
+                    bool isDashing = (flags & 16) != 0;
                     var wDef = WeaponDatabase.Instance.GetWeaponByIndex(wIdx);
                     string wId = wDef != null ? wDef.id : null;
+                    string healId = isHealing ? WeaponDatabase.Instance.GetHealByIndex(healIdx)?.id : null;
 
                     if (c == gm.LocalPlayer)
                     {
@@ -403,6 +503,7 @@ namespace CircleRoyale
                         else
                             c.transform.position = pos;
                         c.AimDirection = new Vector2(Mathf.Cos(aimAngle), Mathf.Sin(aimAngle));
+                        c.SetNetworkActionState(isReloading, isHealing, healId, isSprinting, isDashing);
                     }
                 }
             }
@@ -851,10 +952,10 @@ namespace CircleRoyale
             }
         }
 
-        public void ReportClientHitServerRpc(int shooterIndex, int targetIndex, Vector2 shotOrigin, Vector2 shotDir, float clientShotServerTime, float damage, float range)
+        public void ReportClientHitServerRpc(int shooterIndex, int targetIndex, Vector2 shotOrigin, Vector2 shotDir, float clientShotServerTime, float damage, float range, float knockback = 1.5f, byte specialEffectByte = 0, float specialPower = 0f, bool isExplosion = false)
         {
             if (!IsConnected || IsServer) return;
-            using var writer = new FastBufferWriter(40, Allocator.Temp);
+            using var writer = new FastBufferWriter(52, Allocator.Temp);
             writer.WriteValueSafe(shooterIndex);
             writer.WriteValueSafe(targetIndex);
             writer.WriteValueSafe(shotOrigin);
@@ -862,6 +963,10 @@ namespace CircleRoyale
             writer.WriteValueSafe(clientShotServerTime);
             writer.WriteValueSafe(damage);
             writer.WriteValueSafe(range);
+            writer.WriteValueSafe(knockback);
+            writer.WriteValueSafe(specialEffectByte);
+            writer.WriteValueSafe(specialPower);
+            writer.WriteValueSafe(isExplosion ? (byte)1 : (byte)0);
             NetworkManager.Singleton.CustomMessagingManager.SendNamedMessage(MsgClientHit, NetworkManager.ServerClientId, writer, NetworkDelivery.Reliable);
         }
 
@@ -875,6 +980,10 @@ namespace CircleRoyale
             reader.ReadValueSafe(out float clientShotServerTime);
             reader.ReadValueSafe(out float damage);
             reader.ReadValueSafe(out float range);
+            reader.ReadValueSafe(out float knockback);
+            reader.ReadValueSafe(out byte specialEffectByte);
+            reader.ReadValueSafe(out float specialPower);
+            reader.ReadValueSafe(out byte isExplosionByte);
 
             var gm = GameManager.Instance;
             if (gm == null || gm.LagComp == null) return;
@@ -885,9 +994,39 @@ namespace CircleRoyale
             var target = all[targetIndex];
             if (shooter == null || !shooter.IsRemoteHuman || shooter.NetworkOwnerClientId != senderClientId) return;
 
-            if (gm.LagComp.ValidateClientHit(shooter, target, shotOrigin, shotDir, clientShotServerTime, range))
+            if (gm.LagComp.ValidateClientHit(shooter, target, shotOrigin, shotDir, clientShotServerTime, range, isExplosionByte != 0))
             {
-                target.TakeDamage(damage, shooter, shotDir.normalized * 1.5f, isStormDamage: false);
+                Vector2 dirNorm = shotDir.sqrMagnitude > 0.001f ? shotDir.normalized : ((Vector2)target.transform.position - shotOrigin).normalized;
+                target.TakeDamage(damage, shooter, dirNorm * Mathf.Clamp(knockback, 0f, 12f), isStormDamage: false);
+
+                WeaponSpecialEffect effect = (WeaponSpecialEffect)specialEffectByte;
+                switch (effect)
+                {
+                    case WeaponSpecialEffect.Burn:
+                    case WeaponSpecialEffect.FlameStream:
+                        target.ApplyBurn(Mathf.Max(5f, specialPower), 3.0f, shooter);
+                        break;
+                    case WeaponSpecialEffect.FrostSlow:
+                        target.ApplyFrostSlow(Mathf.Clamp(specialPower, 0.20f, 0.55f), 1.8f);
+                        break;
+                    case WeaponSpecialEffect.Lifesteal:
+                        if (shooter.IsAlive)
+                            shooter.HealFromLifesteal(damage * Mathf.Clamp(specialPower, 0.12f, 0.50f));
+                        break;
+                    case WeaponSpecialEffect.ChainLightning:
+                        int jumpsLeft = Mathf.Clamp(Mathf.RoundToInt(specialPower), 1, 3);
+                        Vector2 hitPos = target.transform.position;
+                        Collider2D[] nearby = Physics2D.OverlapCircleAll(hitPos, 6.5f);
+                        for (int i = 0; i < nearby.Length && jumpsLeft > 0; i++)
+                        {
+                            var sec = nearby[i].GetComponent<CharacterEntity>();
+                            if (sec == null || !sec.IsAlive || sec == shooter || sec == target || shooter.IsSameTeam(sec)) continue;
+                            sec.TakeDamage(damage * 0.55f, shooter, Vector2.zero, isStormDamage: false);
+                            Projectile.SpawnLightningArc(hitPos, sec.transform.position, new Color(0.42f, 0.88f, 1f));
+                            jumpsLeft--;
+                        }
+                        break;
+                }
             }
         }
 
@@ -1016,11 +1155,14 @@ namespace CircleRoyale
             if (gm == null || idx < 0 || idx >= gm.AllCombatants.Count) return;
             var c = gm.AllCombatants[idx];
             if (c == null) return;
-            c.RespawnAt(pos);
+            c.RespawnAt(pos, gm.IsFfaMode ? 0f : 1.1f);
             if (c == gm.LocalPlayer)
             {
                 gm.LocalRespawnSecondsLeft = 0f;
+                gm.SpectateTarget = null;
                 gm.FogOfWar?.Initialize(c.transform);
+                if (Camera.main != null)
+                    Camera.main.transform.position = new Vector3(pos.x, pos.y, -15f);
             }
         }
 
@@ -1062,6 +1204,46 @@ namespace CircleRoyale
                 fwd.WriteValueSafe(lblFs);
                 SendToAllRemoteClients(MsgSquadPing, fwd, NetworkDelivery.Reliable, excludeClientId: senderClientId);
             }
+        }
+
+        public void SendKillConfirmToClient(ulong targetClientId, string victimName, int newKills, bool isAssist)
+        {
+            if (!IsServer || !IsConnected || targetClientId == NetworkManager.ServerClientId) return;
+            using var writer = new FastBufferWriter(80, Allocator.Temp);
+            writer.WriteValueSafe(newKills);
+            writer.WriteValueSafe(isAssist ? (byte)1 : (byte)0);
+            writer.WriteValueSafe(new FixedString64Bytes(SafeTruncate(victimName, 40)));
+            NetworkManager.Singleton.CustomMessagingManager.SendNamedMessage(MsgKillConfirm, targetClientId, writer, NetworkDelivery.Reliable);
+        }
+
+        private void OnKillConfirmMsg(ulong senderClientId, FastBufferReader reader)
+        {
+            if (IsServer) return;
+            reader.ReadValueSafe(out int newKills);
+            reader.ReadValueSafe(out byte assistByte);
+            reader.ReadValueSafe(out FixedString64Bytes victimFs);
+            GameManager.Instance?.LocalPlayer?.ApplyClientKillConfirm(victimFs.ToString(), newKills, assistByte != 0);
+        }
+
+        public void SendClientChooseAugment(int combatantIdx, int augmentIdInt)
+        {
+            if (IsServer || !IsConnected || combatantIdx < 0) return;
+            using var writer = new FastBufferWriter(8, Allocator.Temp);
+            writer.WriteValueSafe((short)combatantIdx);
+            writer.WriteValueSafe((byte)Mathf.Clamp(augmentIdInt, 0, 255));
+            NetworkManager.Singleton.CustomMessagingManager.SendNamedMessage(MsgChooseAugment, NetworkManager.ServerClientId, writer, NetworkDelivery.Reliable);
+        }
+
+        private void OnChooseAugmentMsg(ulong senderClientId, FastBufferReader reader)
+        {
+            if (!IsServer) return;
+            reader.ReadValueSafe(out short combatantIdx);
+            reader.ReadValueSafe(out byte augmentByte);
+            var gm = GameManager.Instance;
+            if (gm == null || combatantIdx < 0 || combatantIdx >= gm.AllCombatants.Count) return;
+            var c = gm.AllCombatants[combatantIdx];
+            if (c == null || !c.IsRemoteHuman || c.NetworkOwnerClientId != senderClientId) return;
+            c.AddAugment((AugmentId)augmentByte);
         }
     }
 }

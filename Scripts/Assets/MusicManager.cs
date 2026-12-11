@@ -7,6 +7,7 @@ namespace CircleRoyale
         None,
         Lobby,
         Match,
+        MatchPhase4,
         Combat,
         NearDeath
     }
@@ -14,7 +15,8 @@ namespace CircleRoyale
     /// <summary>
     /// Controls dynamic adaptive music using AudioOverrideBank clips:
     /// - Lobby & Shooting Range -> music_lobby
-    /// - Match exploration -> music_match (pauses & resumes where it left off)
+    /// - Match exploration (Phase 1-3) -> music_match (pauses & resumes where it left off)
+    /// - Match exploration (Phase 4+) -> music_match_phase4 (falls back to music_match if unassigned)
     /// - Active Combat (near enemies + sustained firing/fighting) -> music_combat (pauses & resumes)
     /// - Critical HP / Downed -> music_near_death
     /// </summary>
@@ -25,11 +27,12 @@ namespace CircleRoyale
 
         private AudioSource _lobbySrc;
         private AudioSource _matchSrc;
+        private AudioSource _matchPhase4Src;
         private AudioSource _combatSrc;
         private AudioSource _nearDeathSrc;
 
-        private readonly bool[] _wasStarted = new bool[4];
-        private readonly float[] _trackBlend = new float[4];
+        private readonly bool[] _wasStarted = new bool[5];
+        private readonly float[] _trackBlend = new float[5];
         private MusicTrackType _targetTrack = MusicTrackType.Lobby;
         private float _stateEvalTimer;
         private float _sustainedFireAccum;
@@ -43,6 +46,7 @@ namespace CircleRoyale
         {
             _lobbySrc = CreateMusicSource("Music_Lobby");
             _matchSrc = CreateMusicSource("Music_Match");
+            _matchPhase4Src = CreateMusicSource("Music_MatchPhase4");
             _combatSrc = CreateMusicSource("Music_Combat");
             _nearDeathSrc = CreateMusicSource("Music_NearDeath");
             RefreshClips();
@@ -70,10 +74,12 @@ namespace CircleRoyale
             if (bank == null) return;
             _lobbySrc.clip = bank.GetOverride("music_lobby");
             _matchSrc.clip = bank.GetOverride("music_match");
+            _matchPhase4Src.clip = bank.GetOverride("music_match_phase4");
             _combatSrc.clip = bank.GetOverride("music_combat");
             _nearDeathSrc.clip = bank.GetOverride("music_near_death");
             _lobbySrc.clip?.LoadAudioData();
             _matchSrc.clip?.LoadAudioData();
+            _matchPhase4Src.clip?.LoadAudioData();
             _combatSrc.clip?.LoadAudioData();
             _nearDeathSrc.clip?.LoadAudioData();
         }
@@ -83,6 +89,7 @@ namespace CircleRoyale
             StopAndReset(_matchSrc, 1);
             StopAndReset(_combatSrc, 2);
             StopAndReset(_nearDeathSrc, 3);
+            StopAndReset(_matchPhase4Src, 4);
             _sustainedFireAccum = 0f;
             _combatHoldUntil = 0f;
             _lastTrackedHp = 100f;
@@ -114,6 +121,15 @@ namespace CircleRoyale
             UpdateTrackFade(_matchSrc, 1, _targetTrack == MusicTrackType.Match, 0.65f);
             UpdateTrackFade(_combatSrc, 2, _targetTrack == MusicTrackType.Combat);
             UpdateTrackFade(_nearDeathSrc, 3, _targetTrack == MusicTrackType.NearDeath);
+            UpdateTrackFade(_matchPhase4Src, 4, _targetTrack == MusicTrackType.MatchPhase4, 0.68f);
+        }
+
+        private MusicTrackType GetMainMatchTrack(GameManager gm)
+        {
+            bool isPhase4Plus = gm != null && gm.StormZone != null && gm.StormZone.IsZoneRevealed && gm.StormZone.CurrentPhaseIndex >= 3;
+            if (isPhase4Plus && _matchPhase4Src != null && _matchPhase4Src.clip != null)
+                return MusicTrackType.MatchPhase4;
+            return MusicTrackType.Match;
         }
 
         private MusicTrackType EvaluateTargetTrack()
@@ -133,7 +149,7 @@ namespace CircleRoyale
 
             var player = gm.LocalPlayer;
             if (player == null || !player.IsAlive)
-                return MusicTrackType.Match;
+                return GetMainMatchTrack(gm);
 
             // Near Death priority
             if (player.IsDowned || player.Health <= 28f)
@@ -176,7 +192,7 @@ namespace CircleRoyale
                 _combatHoldUntil = Time.unscaledTime + 6.5f;
             }
 
-            return Time.unscaledTime < _combatHoldUntil ? MusicTrackType.Combat : MusicTrackType.Match;
+            return Time.unscaledTime < _combatHoldUntil ? MusicTrackType.Combat : GetMainMatchTrack(gm);
         }
 
         private void UpdateTrackFade(AudioSource src, int idx, bool isTarget, float volumeScale = 1f)

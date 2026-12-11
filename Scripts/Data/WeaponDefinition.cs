@@ -25,6 +25,10 @@ namespace CircleRoyale
         public float burstInterval = 0.06f;
         public float spinUpTime = 0f;           // Used by Minigun
 
+        [Header("Damage Dropoff")]
+        [Range(0.2f, 1.0f)] public float damageDropoffStartRatio = 0.72f;
+        [Range(0.3f, 1.0f)] public float minDamageAtMaxRange = 0.82f;
+
         [Header("Explosive / Creative Special")]
         public WeaponSpecialEffect specialEffect = WeaponSpecialEffect.None;
         public float specialPower = 1f;         // Burn DPS, bounce count, slow ratio, lifesteal %, etc.

@@ -59,6 +59,7 @@ namespace CircleRoyale
             ("footstep", "Sprint-Schritt"),
             ("music_lobby", "Lobby- & Schießstand-Musik"),
             ("music_match", "Normale Match-Musik"),
+            ("music_match_phase4", "Match-Musik ab Zone Phase 4"),
             ("music_combat", "Kampf-Musik (Combat)"),
             ("music_near_death", "Near-Death-Musik (Sehr wenig Leben)")
         };

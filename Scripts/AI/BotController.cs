@@ -53,6 +53,11 @@ namespace CircleRoyale
         private Vector2 _cachedThreatPos;
         private float _breakPropUntilTime;
         private Vector2 _breakPropDir;
+        private DestructibleProp _breakPropTarget;
+        private Vector2 _buildingExitTarget;
+        private float _buildingExitUntilTime;
+        private float _nextExitScanTime;
+        private float _coverSeekStartTime = -1f;
         private Vector2 _smoothedMoveDir;
         private float _steerPreferSign = 1f;
         private float _lootWaypointUntilTime;
@@ -225,6 +230,27 @@ namespace CircleRoyale
             }
             // Power-Positioning Richtung Innenring
             return zone.TargetCenter + Random.insideUnitCircle * (r * 0.38f);
+        }
+
+        public void ResetAfterRespawn()
+        {
+            _state = BotState.Loot;
+            _visibleEnemy = null;
+            _lastTrackedEnemy = null;
+            _lastSeenEnemyTime = -99f;
+            _heardGunfireTime = -99f;
+            _moveTarget = transform.position;
+            _lastPosCheck = transform.position;
+            _stuckTimer = 0f;
+            _breakPropUntilTime = 0f;
+            _breakPropTarget = null;
+            _buildingExitUntilTime = 0f;
+            _coverSeekStartTime = -1f;
+            _hasCampAnchor = false;
+            _lootWaypointUntilTime = 0f;
+            _zoneTargetUntilTime = 0f;
+            _thinkTimer = 0f;
+            _smoothedMoveDir = Vector2.zero;
         }
 
         private void Update()
@@ -426,11 +452,11 @@ namespace CircleRoyale
                     return true;
             }
 
-            // Medium & Schwitzer also check recent threat position so turning their back doesn't trick them into healing in the open
-            if (_difficulty != BotDifficulty.Entspannt && Time.time - _lastSeenEnemyTime < 5.5f)
+            // Also check recent threat position briefly so turning away doesn't immediately start an unsafe open-field heal
+            if (_difficulty != BotDifficulty.Entspannt && Time.time - _lastSeenEnemyTime < 2.4f)
             {
                 float distSq = (_lastKnownEnemyPos - myPos).sqrMagnitude;
-                if (distSq < 22f * 22f && HasLineOfSight(myPos, _lastKnownEnemyPos))
+                if (distSq < 20f * 20f && HasLineOfSight(myPos, _lastKnownEnemyPos))
                 {
                     threatPos = _lastKnownEnemyPos;
                     return true;
@@ -486,17 +512,22 @@ namespace CircleRoyale
 
             var prof = GetProfile(Personality);
             bool hasUsableWeapon = HasWeaponInInventory();
-            bool outOfCombat = _visibleEnemy == null && (Time.time - _lastSeenEnemyTime > 4.0f);
-            bool needsHeal = HasHealInInventory() && (
-                _entity.Health < prof.fleeHpThreshold ||
-                (_entity.Shield < 20f && _entity.Health < prof.healHpThreshold) ||
-                (_difficulty != BotDifficulty.Entspannt && outOfCombat && (_entity.Health < 98f || _entity.Shield < 95f))
+            bool hasUsableHeal = HasHealInInventory();
+            bool outOfCombat = _visibleEnemy == null && (Time.time - _lastSeenEnemyTime > 2.2f);
+            float ehp = _entity.Health + _entity.Shield;
+            bool lowHpNeedsCrystalOrHeal = _entity.Health < prof.fleeHpThreshold
+                || (_entity.Health < 55f && ehp < 110f)
+                || (_entity.Shield < 25f && _entity.Health < prof.healHpThreshold);
+            bool needsHeal = hasUsableHeal && (
+                lowHpNeedsCrystalOrHeal ||
+                (outOfCombat && (_entity.Health < 98f || _entity.Shield < 95f))
             );
 
             if (inStorm)
             {
                 if (_entity.IsHealing && _difficulty != BotDifficulty.Entspannt)
                     _entity.CancelActiveAction();
+                _coverSeekStartTime = -1f;
                 _state = BotState.RotateToZone;
                 if (Time.time >= _zoneTargetUntilTime || Vector2.Distance(transform.position, _moveTarget) < 2.5f)
                 {
@@ -506,11 +537,15 @@ namespace CircleRoyale
                 return;
             }
 
-            if (needsHeal && (_visibleEnemy == null || _entity.Health < prof.fleeHpThreshold || (_entity.Health + _entity.Shield < 65f && (_difficulty == BotDifficulty.Schwitzer || _difficulty == BotDifficulty.Pro))))
+            bool lowEhpRetreat = _entity.Health < prof.fleeHpThreshold || (_entity.Health < 45f && ehp < 75f) || (ehp < 65f && _difficulty != BotDifficulty.Entspannt);
+            if (needsHeal && (_visibleEnemy == null || lowEhpRetreat))
             {
+                if (_state != BotState.SeekCoverAndHeal)
+                    _coverSeekStartTime = Time.time;
                 _state = BotState.SeekCoverAndHeal;
                 return;
             }
+            _coverSeekStartTime = -1f;
 
             if (urgentRotate && _visibleEnemy == null)
             {
@@ -685,8 +720,10 @@ namespace CircleRoyale
                         _lootScanTimer = 0.20f;
                         TryInteractNearbyLoot();
                     }
-                    Vector2 toTarget = _moveTarget - myPos;
-                    if (toTarget.magnitude > 0.8f)
+                    Vector2 navGoal = _moveTarget;
+                    UpdateBuildingExitAssist(myPos, ref navGoal);
+                    Vector2 toTarget = navGoal - myPos;
+                    if (toTarget.magnitude > 0.7f)
                     {
                         desiredMove = SteerAroundObstacles(toTarget.normalized);
                         bool enemyClose = _difficulty == BotDifficulty.Pro && _visibleEnemy != null && Vector2.Distance(myPos, _visibleEnemy.transform.position) < 16f;
@@ -720,11 +757,12 @@ namespace CircleRoyale
                     }
                     Vector2 threatPos = _cachedThreatPos;
                     bool inThreatLos = _cachedInThreatLos;
+                    bool coverTimedOut = _visibleEnemy == null && _coverSeekStartTime > 0f && (Time.time - _coverSeekStartTime > 1.85f);
 
-                    if (inThreatLos)
+                    if (inThreatLos && !coverTimedOut)
                     {
-                        // Never keep healing while exposed in an enemy's line of sight!
-                        if (_entity.IsHealing && _difficulty != BotDifficulty.Entspannt)
+                        // Never keep healing while actively exposed to a visible/immediate enemy!
+                        if (_entity.IsHealing && (_visibleEnemy != null || Time.time - _lastSeenEnemyTime < 1.6f))
                             _entity.CancelActiveAction();
 
                         // Deploy shield if carrying one and taking fire!
@@ -743,7 +781,9 @@ namespace CircleRoyale
                                 if (!TryFindCoverPosition(threatPos, out _cachedCoverPos))
                                     _cachedCoverPos = myPos + (myPos - threatPos).normalized * 8f;
                             }
-                            Vector2 toCover = _cachedCoverPos - myPos;
+                            Vector2 coverGoal = _cachedCoverPos;
+                            UpdateBuildingExitAssist(myPos, ref coverGoal);
+                            Vector2 toCover = coverGoal - myPos;
                             if (toCover.sqrMagnitude > 0.35f)
                             {
                                 desiredMove = SteerAroundObstacles(toCover.normalized);
@@ -757,10 +797,21 @@ namespace CircleRoyale
                             sprint = true;
                         }
                     }
-                    else if (!_entity.IsHealing)
+                    else
                     {
-                        if (SelectBestHealSlot())
-                            _entity.TryStartHeal();
+                        if (!_entity.IsHealing)
+                        {
+                            if (SelectBestHealSlot())
+                                _entity.TryStartHeal();
+                        }
+                        // Slowly strafe / drift behind nearby cover or away from last threat while applying heal/crystal
+                        if (_entity.IsHealing)
+                        {
+                            if (threatPos.sqrMagnitude > 0.01f)
+                                desiredMove = SteerAroundObstacles((myPos - threatPos).normalized) * 0.45f;
+                            else if (Time.time - _lastSeenEnemyTime < 5f)
+                                desiredMove = SteerAroundObstacles((myPos - _lastKnownEnemyPos).normalized) * 0.35f;
+                        }
                     }
                     break;
 
@@ -908,30 +959,39 @@ namespace CircleRoyale
                     break;
             }
 
-            // If actively breaking through a blocking wall/door/window, aim at it, stay aligned, and punch/shoot!
-            if (Time.time < _breakPropUntilTime && _visibleEnemy == null)
+            // If actively breaking through a blocking window/wall, aim at it, stay aligned, and punch/shoot until destroyed!
+            if (Time.time < _breakPropUntilTime && _visibleEnemy == null && !_entity.IsHealing)
             {
-                SmoothAimToward(_breakPropDir, 20f);
-                _entity.PerformObstacleBreakAttack();
-                desiredMove = _breakPropDir * 0.45f;
-                if (TryStartBreakingObstacle(myPos, _breakPropDir))
-                    _breakPropUntilTime = Mathf.Max(_breakPropUntilTime, Time.time + 0.45f);
+                if (_breakPropTarget == null || _breakPropTarget.currentHealth <= 0f)
+                {
+                    _breakPropUntilTime = 0f;
+                    _breakPropTarget = null;
+                }
+                else
+                {
+                    Vector2 dirToProp = ((Vector2)_breakPropTarget.transform.position - myPos);
+                    if (dirToProp.sqrMagnitude > 0.01f) _breakPropDir = dirToProp.normalized;
+                    SmoothAimToward(_breakPropDir, 22f);
+                    _entity.PerformObstacleBreakAttack();
+                    desiredMove = _breakPropDir * 0.45f;
+                }
             }
 
-            // Anti-stuck nudge: break through destructible walls/doors/windows, or pick an unblocked direction
-            if (desiredMove.sqrMagnitude > 0.05f)
+            // Anti-stuck nudge: prefer doors & fragile glass windows before ever bashing solid 440 HP walls
+            if (desiredMove.sqrMagnitude > 0.05f && !_entity.IsHealing)
             {
                 _stuckTimer += Time.deltaTime;
-                if (_stuckTimer > 0.45f)
+                if (_stuckTimer > 0.40f)
                 {
                     if (Vector2.Distance(myPos, _lastPosCheck) < 0.55f)
                     {
-                        Vector2 toGoal = (_moveTarget - myPos).sqrMagnitude > 0.1f ? (_moveTarget - myPos).normalized : desiredMove.normalized;
-                        if (TryStartBreakingObstacle(myPos, toGoal) || TryStartBreakingObstacle(myPos, desiredMove.normalized))
+                        Vector2 goalRef = Time.time < _buildingExitUntilTime ? _buildingExitTarget : _moveTarget;
+                        Vector2 toGoal = (goalRef - myPos).sqrMagnitude > 0.1f ? (goalRef - myPos).normalized : desiredMove.normalized;
+                        if (TryStartBreakingObstacle(myPos, toGoal, goalRef) || TryStartBreakingObstacle(myPos, desiredMove.normalized, goalRef))
                         {
-                            _breakPropUntilTime = Time.time + 1.8f;
+                            _breakPropUntilTime = Time.time + (_breakPropTarget != null && _breakPropTarget.isGlassWindow ? 0.9f : 1.6f);
                         }
-                        else
+                        else if (Time.time >= _buildingExitUntilTime)
                         {
                             _strafeSign = -_strafeSign;
                             Vector2 escapeDir = -desiredMove.normalized;
@@ -958,7 +1018,179 @@ namespace CircleRoyale
             _entity.Move(_smoothedMoveDir, sprint);
         }
 
-        private bool TryStartBreakingObstacle(Vector2 origin, Vector2 dir)
+        private void UpdateBuildingExitAssist(Vector2 myPos, ref Vector2 navGoal)
+        {
+            if (Time.time < _buildingExitUntilTime)
+            {
+                if (Vector2.Distance(myPos, _buildingExitTarget) > 1.05f)
+                {
+                    navGoal = _buildingExitTarget;
+                    AutoOpenOrBreakDoorWindowOnApproach(myPos, navGoal);
+                    return;
+                }
+                _buildingExitUntilTime = 0f;
+            }
+
+            if (Time.time < _nextExitScanTime) return;
+            _nextExitScanTime = Time.time + 0.25f;
+
+            var gm = GameManager.Instance;
+            if (gm == null || gm.MapGenerator == null) return;
+            var houses = gm.MapGenerator.HouseBounds;
+
+            bool insideHouseTryingToExit = false;
+            for (int i = 0; i < houses.Count; i++)
+            {
+                Rect r = houses[i];
+                Rect expanded = new Rect(r.x - 0.55f, r.y - 0.55f, r.width + 1.1f, r.height + 1.1f);
+                if (expanded.Contains(myPos) && !expanded.Contains(navGoal))
+                {
+                    insideHouseTryingToExit = true;
+                    break;
+                }
+            }
+
+            if (!insideHouseTryingToExit) return;
+
+            // Check if direct line toward goal is blocked by a solid wall
+            Vector2 dir = (navGoal - myPos);
+            float dist = dir.magnitude;
+            if (dist < 1.2f) return;
+            if (!IsBlocked(myPos, dir / dist, Mathf.Min(dist, 5.5f))) return;
+
+            if (TryFindBuildingExit(myPos, navGoal, out Vector2 exitPos, out DestructibleProp winTarget))
+            {
+                _buildingExitTarget = exitPos;
+                _buildingExitUntilTime = Time.time + 2.0f;
+                navGoal = exitPos;
+                AutoOpenOrBreakDoorWindowOnApproach(myPos, exitPos, winTarget);
+            }
+        }
+
+        private void AutoOpenOrBreakDoorWindowOnApproach(Vector2 myPos, Vector2 exitPos, DestructibleProp preferredWindow = null)
+        {
+            int count = Physics2D.OverlapCircle(myPos, 2.3f, _allFilter, _overlapBuffer);
+            DestructibleProp closestWin = preferredWindow;
+            float bestWinDist = closestWin != null ? Vector2.Distance(myPos, closestWin.transform.position) : 99f;
+
+            for (int i = 0; i < count; i++)
+            {
+                var c = _overlapBuffer[i];
+                if (c == null) continue;
+                var door = c.GetComponentInParent<HouseDoor>();
+                if (door != null && !door.IsOpen)
+                {
+                    door.Toggle(playSound: false);
+                    continue;
+                }
+                var dp = c.GetComponent<DestructibleProp>();
+                if (dp != null && dp.isGlassWindow && dp.currentHealth > 0f && Vector2.Distance(dp.transform.position, exitPos) < 1.85f)
+                {
+                    float d = Vector2.Distance(myPos, dp.transform.position);
+                    if (d < bestWinDist && d < 2.15f)
+                    {
+                        bestWinDist = d;
+                        closestWin = dp;
+                    }
+                }
+            }
+
+            if (closestWin != null && closestWin.currentHealth > 0f && bestWinDist < 2.15f && _visibleEnemy == null && !_entity.IsHealing)
+            {
+                _breakPropTarget = closestWin;
+                _breakPropDir = ((Vector2)closestWin.transform.position - myPos).normalized;
+                _breakPropUntilTime = Time.time + 0.85f;
+            }
+        }
+
+        private bool TryFindBuildingExit(Vector2 myPos, Vector2 goalPos, out Vector2 bestExitPos, out DestructibleProp bestWindowProp)
+        {
+            bestExitPos = Vector2.zero;
+            bestWindowProp = null;
+            float bestScore = float.MaxValue;
+
+            int count = Physics2D.OverlapCircle(myPos, 11.5f, _allFilter, _overlapBuffer);
+            Vector2 goalDir = (goalPos - myPos).sqrMagnitude > 0.1f ? (goalPos - myPos).normalized : Vector2.right;
+
+            for (int i = 0; i < count; i++)
+            {
+                var col = _overlapBuffer[i];
+                if (col == null) continue;
+
+                var door = col.GetComponentInParent<HouseDoor>();
+                if (door != null)
+                {
+                    Vector2 doorPos = door.transform.position;
+                    Vector2 toDoor = doorPos - myPos;
+                    float distToDoor = toDoor.magnitude;
+                    if (distToDoor < 0.25f || distToDoor > 11.5f) continue;
+
+                    // Verify no unrelated solid wall blocks reaching this door
+                    if (IsPathBlockedIgnoring(myPos, doorPos, door.gameObject)) continue;
+
+                    // Compute a point slightly past the door toward goal so bot steps cleanly through the doorway
+                    Vector2 stepDir = toDoor / distToDoor;
+                    Vector2 exitPoint = doorPos + stepDir * 1.15f;
+                    float distAfter = Vector2.Distance(exitPoint, goalPos);
+                    float alignmentPenalty = (1f - Vector2.Dot(stepDir, goalDir)) * 1.6f;
+                    float score = distToDoor + distAfter * 0.55f + alignmentPenalty; // Doors get 0 penalty!
+                    if (score < bestScore)
+                    {
+                        bestScore = score;
+                        bestExitPos = exitPoint;
+                        bestWindowProp = null;
+                    }
+                    continue;
+                }
+
+                var dp = col.GetComponent<DestructibleProp>();
+                if (dp != null && dp.isGlassWindow && dp.currentHealth > 0f)
+                {
+                    Vector2 winPos = dp.transform.position;
+                    Vector2 toWin = winPos - myPos;
+                    float distToWin = toWin.magnitude;
+                    if (distToWin < 0.25f || distToWin > 11.5f) continue;
+
+                    if (IsPathBlockedIgnoring(myPos, winPos, dp.gameObject)) continue;
+
+                    Vector2 stepDir = toWin / distToWin;
+                    Vector2 exitPoint = winPos + stepDir * 1.15f;
+                    float distAfter = Vector2.Distance(exitPoint, goalPos);
+                    float alignmentPenalty = (1f - Vector2.Dot(stepDir, goalDir)) * 1.6f;
+                    // Slight preference for already-open doors (0 penalty) vs breaking glass window (+2.2f)
+                    float score = distToWin + distAfter * 0.55f + alignmentPenalty + 2.2f;
+                    if (score < bestScore)
+                    {
+                        bestScore = score;
+                        bestExitPos = exitPoint;
+                        bestWindowProp = dp;
+                    }
+                }
+            }
+
+            return bestScore < float.MaxValue;
+        }
+
+        private bool IsPathBlockedIgnoring(Vector2 from, Vector2 to, GameObject ignoreRoot)
+        {
+            Vector2 delta = to - from;
+            float dist = delta.magnitude;
+            if (dist < 0.3f) return false;
+
+            int hitCount = Physics2D.Raycast(from, delta / dist, _solidFilter, _rayHits, dist);
+            for (int i = 0; i < hitCount; i++)
+            {
+                var col = _rayHits[i].collider;
+                if (col == null || col.isTrigger || col.gameObject == gameObject) continue;
+                if (ignoreRoot != null && (col.gameObject == ignoreRoot || col.transform.IsChildOf(ignoreRoot.transform)))
+                    continue;
+                if (col.CompareTag("Wall") || col.CompareTag("Obstacle"))
+                    return true;
+            }
+            return false;
+        }
+
+        private bool TryStartBreakingObstacle(Vector2 origin, Vector2 dir, Vector2 goalRef)
         {
             int hitCount = Physics2D.Raycast(origin, dir, _solidFilter, _rayHits, 2.4f);
             for (int i = 0; i < hitCount; i++)
@@ -967,15 +1199,33 @@ namespace CircleRoyale
                 if (col == null || col.isTrigger || col.gameObject == gameObject) continue;
 
                 var door = col.GetComponentInParent<HouseDoor>();
-                if (door != null && !door.IsOpen)
+                if (door != null)
                 {
-                    door.Toggle(playSound: false);
-                    return true;
+                    if (!door.IsOpen) door.Toggle(playSound: false);
+                    _breakPropUntilTime = 0f;
+                    _breakPropTarget = null;
+                    return false; // Door opened — walk straight through instead of shooting it!
                 }
 
                 var prop = col.GetComponent<DestructibleProp>();
                 if (prop != null && !prop.isExplosiveBarrel)
                 {
+                    // If hitting a tough solid wall/furniture instead of a fragile glass window, check for nearby doors or windows first!
+                    if (!prop.isGlassWindow && TryFindBuildingExit(origin, goalRef, out Vector2 exitPos, out DestructibleProp winProp))
+                    {
+                        float distExit = Vector2.Distance(origin, exitPos);
+                        if (distExit < 10.5f)
+                        {
+                            _buildingExitTarget = exitPos;
+                            _buildingExitUntilTime = Time.time + 2.2f;
+                            _breakPropTarget = null;
+                            _breakPropUntilTime = 0f;
+                            AutoOpenOrBreakDoorWindowOnApproach(origin, exitPos, winProp);
+                            return false;
+                        }
+                    }
+
+                    _breakPropTarget = prop;
                     _breakPropDir = ((Vector2)col.bounds.center - origin).normalized;
                     return true;
                 }
@@ -1063,7 +1313,9 @@ namespace CircleRoyale
             Vector2 bestPos = myPos;
             bool foundLoot = false;
 
-            int count = Physics2D.OverlapCircle(myPos, 18f, _allFilter, _overlapBuffer);
+            var gmLoot = GameManager.Instance;
+            float scanRadius = (gmLoot != null && gmLoot.IsFfaMode && !HasWeaponInInventory()) ? 28f : 18f;
+            int count = Physics2D.OverlapCircle(myPos, scanRadius, _allFilter, _overlapBuffer);
             for (int i = 0; i < count; i++)
             {
                 var c = _overlapBuffer[i];
@@ -1257,7 +1509,7 @@ namespace CircleRoyale
                     if (h == null) continue;
                     if (h.healthRestore > 0f && _entity.Health < h.maxHealthCap) return true;
                     if (h.shieldRestore > 0f && _entity.Shield < h.maxShieldCap) return true;
-                    if (h.overshieldGrant > 0f && _entity.Overshield < h.overshieldGrant * 0.5f) return true;
+                    if (h.overshieldGrant > 0f && (_entity.Overshield < h.overshieldGrant - 0.5f || _entity.OvershieldTimeLeft < h.overshieldDuration * 0.6f)) return true;
                 }
             }
             return false;
@@ -1265,6 +1517,11 @@ namespace CircleRoyale
 
         private bool SelectBestHealSlot()
         {
+            int bestIdx = -1;
+            float bestScore = -1f;
+            bool lowHp = _entity.Health < 55f;
+            bool underPressure = _visibleEnemy != null || (Time.time - _lastSeenEnemyTime < 6f) || (_entity.Health + _entity.Shield < 80f);
+
             for (int i = 0; i < InventorySystem.SlotCount; i++)
             {
                 var s = _entity.Inventory.slots[i];
@@ -1272,15 +1529,41 @@ namespace CircleRoyale
                 {
                     var h = WeaponDatabase.Instance.GetHeal(s.itemId);
                     if (h == null) continue;
-                    bool useful = (h.healthRestore > 0f && _entity.Health < h.maxHealthCap) ||
-                                  (h.shieldRestore > 0f && _entity.Shield < h.maxShieldCap) ||
-                                  (h.overshieldGrant > 0f && _entity.Overshield < h.overshieldGrant * 0.5f);
-                    if (useful)
+                    float hpGain = h.healthRestore > 0f ? Mathf.Min(h.healthRestore, Mathf.Max(0f, h.maxHealthCap - _entity.Health)) : 0f;
+                    float shieldGain = h.shieldRestore > 0f ? Mathf.Min(h.shieldRestore, Mathf.Max(0f, h.maxShieldCap - _entity.Shield)) : 0f;
+                    float overGain = (h.overshieldGrant > 0f && (_entity.Overshield < h.overshieldGrant - 0.5f || _entity.OvershieldTimeLeft < h.overshieldDuration * 0.6f))
+                        ? Mathf.Max(10f, h.overshieldGrant - _entity.Overshield)
+                        : 0f;
+
+                    if (hpGain <= 0.1f && shieldGain <= 0.1f && overGain <= 0.1f)
+                        continue;
+
+                    // When HP is low, prioritize restoring HP or fast shield crystals over slow 4s heals
+                    float score = hpGain * (lowHp ? 1.55f : 1.0f)
+                        + shieldGain * (lowHp && _entity.Shield < 50f ? 1.35f : 1.0f)
+                        + overGain * 1.15f;
+
+                    if (underPressure)
+                        score += Mathf.Clamp(3.2f - h.castTime, 0f, 2.5f) * 18f;
+
+                    // Slight bonus to avoid burning a huge 100-point medkit/chugjug for tiny chip damage if a small item works
+                    float totalRestoreCap = h.healthRestore + h.shieldRestore + h.overshieldGrant;
+                    float totalGain = hpGain + shieldGain + overGain;
+                    if (totalRestoreCap > totalGain * 2.2f && totalGain < 30f)
+                        score *= 0.72f;
+
+                    if (score > bestScore)
                     {
-                        _entity.Inventory.SelectSlot(i);
-                        return true;
+                        bestScore = score;
+                        bestIdx = i;
                     }
                 }
+            }
+
+            if (bestIdx >= 0)
+            {
+                _entity.Inventory.SelectSlot(bestIdx);
+                return true;
             }
             return false;
         }

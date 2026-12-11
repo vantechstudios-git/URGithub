@@ -17,6 +17,29 @@ namespace CircleRoyale
         public static Sprite SoftGlowSprite => GetOrCreateSoftGlow("SoftGlow_64", 64);
         public static Sprite SquareSprite => GetOrCreateSquare("Square_16", 16);
         public static Sprite GrassTileSprite => GetOrCreateGrassTile("GrassTile_128", 128);
+        public static Sprite WoodPlankFloorTileSprite => GetOrCreateWoodPlankTile("WoodPlankFloor_128", 128);
+        public static Sprite StoneTileFloorSprite => GetOrCreateStoneFloorTile("StoneTileFloor_128", 128);
+        public static Sprite CarpetTileSprite => GetOrCreateCarpetTile("CarpetTile_128", 128);
+        public static Sprite MetalGrateFloorSprite => GetOrCreateMetalGrateTile("MetalGrateFloor_128", 128);
+        public static Sprite ConcretePlazaTileSprite => GetOrCreateConcretePlazaTile("ConcretePlaza_128", 128);
+        public static Sprite AsphaltRoadTileSprite => GetOrCreateAsphaltRoadTile("AsphaltRoad_128", 128);
+        public static Sprite CobbleDirtGroundTileSprite => GetOrCreateCobbleDirtTile("CobbleDirtGround_128", 128);
+        public static Sprite RuinsStoneTileSprite => GetOrCreateRuinsStoneTile("RuinsStone_128", 128);
+        public static Sprite HazardStripeTileSprite => GetOrCreateHazardStripeTile("HazardStripe_64", 64);
+        public static Sprite BrickWallTileSprite => GetOrCreateBrickWallTile("BrickWall_H_128", false);
+        public static Sprite BrickWallTileVertSprite => GetOrCreateBrickWallTile("BrickWall_V_128", true);
+        public static Sprite InteriorWallTileSprite => GetOrCreateInteriorWallTile("InteriorWall_H_64", false);
+        public static Sprite InteriorWallTileVertSprite => GetOrCreateInteriorWallTile("InteriorWall_V_64", true);
+        public static Sprite BunkerWallTileSprite => GetOrCreateBunkerWallTile("BunkerWall_H_128", false);
+        public static Sprite BunkerWallTileVertSprite => GetOrCreateBunkerWallTile("BunkerWall_V_128", true);
+        public static Sprite CaveWallTileSprite => GetOrCreateCaveWallTile("CaveWall_128", 128);
+        public static Sprite FurnitureCrateTileSprite => GetOrCreateFurnitureCrateTile("FurnitureCrate_64", 64);
+        public static Sprite WoodDoorPanelSprite => GetOrCreateDoorPanel("WoodDoor_H_96", false, false);
+        public static Sprite WoodDoorPanelVertSprite => GetOrCreateDoorPanel("WoodDoor_V_96", true, false);
+        public static Sprite BunkerDoorPanelSprite => GetOrCreateDoorPanel("BunkerDoor_H_96", false, true);
+        public static Sprite BunkerDoorPanelVertSprite => GetOrCreateDoorPanel("BunkerDoor_V_96", true, true);
+        public static Sprite WindowGlassSprite => GetOrCreateWindowGlass("WindowGlass_H_96", false);
+        public static Sprite WindowGlassVertSprite => GetOrCreateWindowGlass("WindowGlass_V_96", true);
         public static Sprite ArrowSprite => GetOrCreateArrow("Arrow_32", 32);
         public static Sprite ChestClosedSprite => GetOrCreateChest("ChestClosed", false);
         public static Sprite ChestOpenSprite => GetOrCreateChest("ChestOpen", true);
@@ -904,6 +927,688 @@ namespace CircleRoyale
             Random.state = prev;
             tex.Apply();
             Sprite sp = Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), 16f, 0, SpriteMeshType.FullRect);
+            _spriteCache[key] = sp;
+            return sp;
+        }
+
+        private static float TileHash(int x, int y, int seed)
+        {
+            unchecked
+            {
+                int h = x * 374761393 + y * 668265263 + seed * 1442695041;
+                h = (h ^ (h >> 13)) * 1274126177;
+                h ^= h >> 16;
+                return (h & 0x7FFFFFFF) / 2147483647f;
+            }
+        }
+
+        private static float PeriodicSmoothNoise(int x, int y, int w, int h, int cellSize, int seed)
+        {
+            int gx = w / cellSize;
+            int gy = h / cellSize;
+            float fx = (x % cellSize) / (float)cellSize;
+            float fy = (y % cellSize) / (float)cellSize;
+            fx = fx * fx * (3f - 2f * fx);
+            fy = fy * fy * (3f - 2f * fy);
+            int x0 = (x / cellSize) % gx;
+            int y0 = (y / cellSize) % gy;
+            int x1 = (x0 + 1) % gx;
+            int y1 = (y0 + 1) % gy;
+
+            float a = TileHash(x0, y0, seed);
+            float b = TileHash(x1, y0, seed);
+            float c = TileHash(x0, y1, seed);
+            float d = TileHash(x1, y1, seed);
+            return Mathf.Lerp(Mathf.Lerp(a, b, fx), Mathf.Lerp(c, d, fx), fy);
+        }
+
+        private static Sprite CreateTiledSpriteFromPixels(string key, int w, int h, Color[] pixels, float pixelsPerUnit)
+        {
+            Texture2D tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+            tex.filterMode = FilterMode.Bilinear;
+            tex.wrapMode = TextureWrapMode.Repeat;
+            tex.SetPixels(pixels);
+            tex.Apply();
+            Sprite sp = Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), pixelsPerUnit, 0, SpriteMeshType.FullRect);
+            _spriteCache[key] = sp;
+            return sp;
+        }
+
+        private static Sprite GetOrCreateWoodPlankTile(string key, int size)
+        {
+            if (_spriteCache.TryGetValue(key, out var cached) && cached != null) return cached;
+            Color[] px = new Color[size * size];
+            int plankH = 16; // 8 rows of planks per 128px tile (0.5m plank height at PPU 32)
+
+            for (int y = 0; y < size; y++)
+            {
+                int row = y / plankH;
+                int localY = y % plankH;
+                int jointOffset = ((row * 47 + 19) % size);
+                int halfSpan = size / 2;
+
+                for (int x = 0; x < size; x++)
+                {
+                    int sx = (x + jointOffset) % size;
+                    int segIdx = sx / halfSpan;
+                    int localX = sx % halfSpan;
+
+                    // Subtle per-plank tone variation
+                    float plankTone = 0.87f + (TileHash(segIdx, row, 101) - 0.5f) * 0.14f;
+                    // Flowing periodic wood grain along plank length
+                    float nx = x / (float)size * Mathf.PI * 2f;
+                    float ny = y / (float)size * Mathf.PI * 2f;
+                    float grainWave = Mathf.Sin(localY * 0.85f + Mathf.Sin(nx * 2f + row * 1.7f) * 2.4f + Mathf.Cos(nx * 5f + ny) * 0.7f);
+                    float fineFiber = (TileHash(x, y / 2, 107) - 0.5f) * 0.045f;
+                    float lum = plankTone + grainWave * 0.042f + fineFiber;
+
+                    // Plank bevels & dark recessed seams
+                    bool horizSeam = localY == 0;
+                    bool horizHighlight = localY == plankH - 1;
+                    bool vertSeam = localX == 0;
+                    if (horizSeam || vertSeam)
+                        lum *= 0.54f;
+                    else if (localY == 1 || localX == 1)
+                        lum *= 0.86f;
+                    else if (horizHighlight)
+                        lum *= 1.07f;
+
+                    // Subtle nail dots near plank ends
+                    bool nearNailX = localX == 3 || localX == halfSpan - 4;
+                    bool nearNailY = localY == 4 || localY == plankH - 5;
+                    if (nearNailX && nearNailY)
+                        lum *= 0.62f;
+
+                    lum = Mathf.Clamp(lum, 0.35f, 1.0f);
+                    // Slight warm-neutral tint so wood grain stays rich under SpriteRenderer tint
+                    px[y * size + x] = new Color(lum, lum * 0.985f, lum * 0.96f, 1f);
+                }
+            }
+            return CreateTiledSpriteFromPixels(key, size, size, px, 32f);
+        }
+
+        private static Sprite GetOrCreateStoneFloorTile(string key, int size)
+        {
+            if (_spriteCache.TryGetValue(key, out var cached) && cached != null) return cached;
+            Color[] px = new Color[size * size];
+            int tileSz = 32; // 4x4 stone tiles per 128px (1m x 1m per tile at PPU 32)
+
+            for (int y = 0; y < size; y++)
+            {
+                int ty = y / tileSz;
+                int ly = y % tileSz;
+                for (int x = 0; x < size; x++)
+                {
+                    int tx = x / tileSz;
+                    int lx = x % tileSz;
+
+                    float tileVar = 0.89f + (TileHash(tx, ty, 211) - 0.5f) * 0.10f;
+                    float mottle = (PeriodicSmoothNoise(x, y, size, size, 16, 223) - 0.5f) * 0.09f;
+                    float grain = (TileHash(x, y, 229) - 0.5f) * 0.04f;
+                    float lum = tileVar + mottle + grain;
+
+                    // Crisp grout mortar lines + subtle bevel highlight on top-left
+                    if (lx == 0 || ly == 0)
+                        lum *= 0.58f;
+                    else if (lx == 1 || ly == 1)
+                        lum *= 0.84f;
+                    else if (lx == tileSz - 1 || ly == tileSz - 1)
+                        lum *= 1.07f;
+
+                    lum = Mathf.Clamp(lum, 0.38f, 1.0f);
+                    px[y * size + x] = new Color(lum, lum, lum, 1f);
+                }
+            }
+            return CreateTiledSpriteFromPixels(key, size, size, px, 32f);
+        }
+
+        private static Sprite GetOrCreateCarpetTile(string key, int size)
+        {
+            if (_spriteCache.TryGetValue(key, out var cached) && cached != null) return cached;
+            Color[] px = new Color[size * size];
+
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    // Woven cross-hatch fabric threads
+                    float weaveA = ((x + y) % 4 == 0) ? 0.055f : -0.025f;
+                    float weaveB = (((x - y) & 3) == 0) ? 0.04f : -0.02f;
+                    // Subtle repeating diamond rug motif (every 32px)
+                    int dx = Mathf.Abs((x % 32) - 16);
+                    int dy = Mathf.Abs((y % 32) - 16);
+                    int manhattan = dx + dy;
+                    float pattern = (manhattan == 12 || manhattan == 13) ? 0.09f : ((manhattan == 6) ? -0.06f : 0f);
+                    float tuft = (TileHash(x, y, 307) - 0.5f) * 0.065f;
+
+                    float lum = Mathf.Clamp(0.88f + weaveA + weaveB + pattern + tuft, 0.52f, 1.0f);
+                    px[y * size + x] = new Color(lum, lum, lum, 1f);
+                }
+            }
+            return CreateTiledSpriteFromPixels(key, size, size, px, 32f);
+        }
+
+        private static Sprite GetOrCreateMetalGrateTile(string key, int size)
+        {
+            if (_spriteCache.TryGetValue(key, out var cached) && cached != null) return cached;
+            Color[] px = new Color[size * size];
+            int plateSz = 64; // 2x2 bolted steel panels
+
+            for (int y = 0; y < size; y++)
+            {
+                int py = y / plateSz;
+                int ly = y % plateSz;
+                for (int x = 0; x < size; x++)
+                {
+                    int pxIdx = x / plateSz;
+                    int lx = x % plateSz;
+
+                    float baseTone = 0.86f + (TileHash(pxIdx, py, 401) - 0.5f) * 0.07f;
+                    float brush = (TileHash(x / 3, y, 409) - 0.5f) * 0.045f;
+                    float lum = baseTone + brush;
+
+                    // Raised diamond-plate tread ribs (alternating 45° dashes)
+                    int cellX = lx / 16;
+                    int cellY = ly / 16;
+                    int cx = lx % 16 - 8;
+                    int cy = ly % 16 - 8;
+                    bool flip = ((cellX + cellY) & 1) == 0;
+                    int u = flip ? (cx + cy) : (cx - cy);
+                    int v = flip ? (cx - cy) : (cx + cy);
+                    if (Mathf.Abs(u) <= 5 && Mathf.Abs(v) <= 1)
+                        lum += (v < 0 ? 0.13f : -0.08f);
+
+                    // Plate seams & edge bevel
+                    if (lx == 0 || ly == 0 || lx == plateSz - 1 || ly == plateSz - 1)
+                        lum *= 0.52f;
+                    else if (lx == 1 || ly == 1)
+                        lum *= 1.09f;
+                    else if (lx == plateSz - 2 || ly == plateSz - 2)
+                        lum *= 0.80f;
+
+                    // Corner rivets
+                    int rx = Mathf.Min(lx, plateSz - 1 - lx);
+                    int ry = Mathf.Min(ly, plateSz - 1 - ly);
+                    float rDist = Mathf.Sqrt((rx - 6) * (rx - 6) + (ry - 6) * (ry - 6));
+                    if (rDist < 2.2f)
+                        lum = rDist < 1.1f ? 1.0f : 0.48f;
+
+                    lum = Mathf.Clamp(lum, 0.34f, 1.0f);
+                    px[y * size + x] = new Color(lum, lum, Mathf.Min(1f, lum * 1.02f), 1f);
+                }
+            }
+            return CreateTiledSpriteFromPixels(key, size, size, px, 32f);
+        }
+
+        private static Sprite GetOrCreateConcretePlazaTile(string key, int size)
+        {
+            if (_spriteCache.TryGetValue(key, out var cached) && cached != null) return cached;
+            Color[] px = new Color[size * size];
+            int slab = 64; // 2x2 concrete pavement slabs
+
+            for (int y = 0; y < size; y++)
+            {
+                int sy = y / slab;
+                int ly = y % slab;
+                for (int x = 0; x < size; x++)
+                {
+                    int sx = x / slab;
+                    int lx = x % slab;
+
+                    float slabVar = 0.90f + (TileHash(sx, sy, 503) - 0.5f) * 0.06f;
+                    float cloud = (PeriodicSmoothNoise(x, y, size, size, 16, 509) - 0.5f) * 0.10f;
+                    float fine = (PeriodicSmoothNoise(x, y, size, size, 8, 521) - 0.5f) * 0.06f;
+                    float aggregate = (TileHash(x, y, 523) - 0.5f) * 0.065f;
+                    float lum = slabVar + cloud + fine + aggregate;
+
+                    // Subtle expansion joints between slabs
+                    if (lx == 0 || ly == 0)
+                        lum *= 0.64f;
+                    else if (lx == 1 || ly == 1)
+                        lum *= 1.06f;
+
+                    // Faint organic weathering crack line inside one slab
+                    float crackWave = Mathf.Abs((lx - 26) + Mathf.Sin(ly * 0.22f) * 3.5f);
+                    if (sx == 1 && sy == 0 && ly > 10 && ly < 48 && crackWave < 0.75f)
+                        lum *= 0.72f;
+
+                    lum = Mathf.Clamp(lum, 0.42f, 1.0f);
+                    px[y * size + x] = new Color(lum, lum, lum, 1f);
+                }
+            }
+            return CreateTiledSpriteFromPixels(key, size, size, px, 24f);
+        }
+
+        private static Sprite GetOrCreateAsphaltRoadTile(string key, int size)
+        {
+            if (_spriteCache.TryGetValue(key, out var cached) && cached != null) return cached;
+            Color[] px = new Color[size * size];
+
+            for (int y = 0; y < size; y++)
+            {
+                float ny = y / (float)size * Mathf.PI * 2f;
+                // Subtle longitudinal tire wear grooves
+                float wheelTrack = (Mathf.Cos(ny * 2f) * 0.5f + 0.5f) * 0.045f;
+                for (int x = 0; x < size; x++)
+                {
+                    float patch = (PeriodicSmoothNoise(x, y, size, size, 16, 601) - 0.5f) * 0.09f;
+                    float grit = (TileHash(x, y, 607) - 0.5f) * 0.11f;
+                    float pebble = TileHash(x, y, 613) > 0.94f ? 0.11f : (TileHash(x, y, 617) < 0.06f ? -0.10f : 0f);
+                    float lum = Mathf.Clamp(0.88f + patch + grit + pebble - wheelTrack, 0.50f, 1.0f);
+                    px[y * size + x] = new Color(lum, lum, lum, 1f);
+                }
+            }
+            return CreateTiledSpriteFromPixels(key, size, size, px, 32f);
+        }
+
+        private static Sprite GetOrCreateCobbleDirtTile(string key, int size)
+        {
+            if (_spriteCache.TryGetValue(key, out var cached) && cached != null) return cached;
+            Color[] px = new Color[size * size];
+
+            // Precompute periodic pebble/cobble centers
+            const int pebbleCount = 36;
+            Vector2[] centers = new Vector2[pebbleCount];
+            float[] radii = new float[pebbleCount];
+            float[] tones = new float[pebbleCount];
+            for (int i = 0; i < pebbleCount; i++)
+            {
+                centers[i] = new Vector2(TileHash(i, 1, 701) * size, TileHash(i, 2, 709) * size);
+                radii[i] = 3.2f + TileHash(i, 3, 719) * 5.2f;
+                tones[i] = 0.84f + TileHash(i, 4, 727) * 0.18f;
+            }
+
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float earth = (PeriodicSmoothNoise(x, y, size, size, 16, 733) - 0.5f) * 0.13f;
+                    float fine = (PeriodicSmoothNoise(x, y, size, size, 8, 739) - 0.5f) * 0.08f;
+                    float sand = (TileHash(x, y, 743) - 0.5f) * 0.08f;
+                    float lum = 0.87f + earth + fine + sand;
+
+                    // Embed rounded periodic pebbles/cobbles
+                    for (int i = 0; i < pebbleCount; i++)
+                    {
+                        float dx = Mathf.Abs(x - centers[i].x);
+                        if (dx > size * 0.5f) dx = size - dx;
+                        float dy = Mathf.Abs(y - centers[i].y);
+                        if (dy > size * 0.5f) dy = size - dy;
+                        float r = radii[i];
+                        float dSq = dx * dx + dy * dy;
+                        if (dSq < r * r)
+                        {
+                            float d = Mathf.Sqrt(dSq) / r;
+                            float shade = d > 0.78f ? 0.76f : (1.0f + (1f - d) * 0.08f);
+                            lum = Mathf.Lerp(lum, tones[i] * shade, 0.65f);
+                        }
+                    }
+
+                    lum = Mathf.Clamp(lum, 0.46f, 1.0f);
+                    px[y * size + x] = new Color(lum, lum * 0.99f, lum * 0.96f, 1f);
+                }
+            }
+            return CreateTiledSpriteFromPixels(key, size, size, px, 28f);
+        }
+
+        private static Sprite GetOrCreateRuinsStoneTile(string key, int size)
+        {
+            if (_spriteCache.TryGetValue(key, out var cached) && cached != null) return cached;
+            Color[] px = new Color[size * size];
+            int rowH = 32; // 4 irregular ashlar courses
+
+            for (int y = 0; y < size; y++)
+            {
+                int row = y / rowH;
+                int ly = y % rowH;
+                int offset = (row * 37 + 11) % size;
+                int stoneW = (row % 2 == 0) ? 42 : 32;
+
+                for (int x = 0; x < size; x++)
+                {
+                    int sx = (x + offset) % size;
+                    int colIdx = sx / stoneW;
+                    int lx = sx % stoneW;
+
+                    // Organic wobble on mortar edges so flagstones look hand-hewn
+                    float wobbleX = Mathf.Sin(y * 0.35f + colIdx * 2.1f) * 1.1f;
+                    float wobbleY = Mathf.Cos(x * 0.30f + row * 1.9f) * 1.1f;
+                    bool mortar = (lx + wobbleX < 1.8f) || (ly + wobbleY < 1.8f);
+
+                    float blockTone = 0.86f + (TileHash(colIdx, row, 809) - 0.5f) * 0.16f;
+                    float rough = (PeriodicSmoothNoise(x, y, size, size, 8, 811) - 0.5f) * 0.12f;
+                    float speck = (TileHash(x, y, 821) - 0.5f) * 0.06f;
+                    float lum = blockTone + rough + speck;
+
+                    if (mortar)
+                        lum *= 0.50f;
+                    else if (lx < 4 || ly < 4)
+                        lum *= 0.88f;
+                    else if (ly > rowH - 3)
+                        lum *= 1.08f;
+
+                    lum = Mathf.Clamp(lum, 0.34f, 1.0f);
+                    px[y * size + x] = new Color(lum, lum, lum, 1f);
+                }
+            }
+            return CreateTiledSpriteFromPixels(key, size, size, px, 32f);
+        }
+
+        private static Sprite GetOrCreateHazardStripeTile(string key, int size)
+        {
+            if (_spriteCache.TryGetValue(key, out var cached) && cached != null) return cached;
+            Color[] px = new Color[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    int band = ((x + y) / 16) % 2;
+                    float scuff = (TileHash(x, y, 853) - 0.5f) * 0.08f;
+                    float lum = band == 0 ? Mathf.Clamp01(0.96f + scuff) : Mathf.Clamp01(0.24f + scuff * 0.5f);
+                    px[y * size + x] = new Color(lum, lum, lum, 1f);
+                }
+            }
+            return CreateTiledSpriteFromPixels(key, size, size, px, 48f);
+        }
+
+        private static Sprite GetOrCreateBrickWallTile(string key, bool vertical)
+        {
+            if (_spriteCache.TryGetValue(key, out var cached) && cached != null) return cached;
+            int w = vertical ? 64 : 128;
+            int h = vertical ? 128 : 64;
+            Color[] px = new Color[w * h];
+
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    // Map (u = along wall length, v = across wall thickness)
+                    int u = vertical ? y : x;
+                    int v = vertical ? x : y;
+                    int uMax = 128;
+                    int vMax = 64;
+
+                    // 2 staggered brick courses across the wall cap (32px each in v, 32px wide in u)
+                    int course = v / 32;
+                    int lv = v % 32;
+                    int su = (u + course * 16) % uMax;
+                    int brickIdx = su / 32;
+                    int lu = su % 32;
+
+                    float brickTone = 0.90f + (TileHash(brickIdx, course, 907) - 0.5f) * 0.16f;
+                    float stoneGrain = (PeriodicSmoothNoise(x, y, w, h, 8, 911) - 0.5f) * 0.10f;
+                    float grit = (TileHash(x, y, 919) - 0.5f) * 0.06f;
+                    float lum = brickTone + stoneGrain + grit;
+
+                    // Crisp mortar seams between bricks
+                    if (lu <= 1 || lv <= 1)
+                        lum *= 0.56f;
+                    else if (lu == 2 || lv == 2)
+                        lum *= 0.88f;
+                    else if (lv >= 29)
+                        lum *= 1.08f;
+
+                    // Subtle architectural wall-cap edge shading (consistent top-left lighting)
+                    if (v < 3 || v >= vMax - 3)
+                        lum *= 0.62f;
+                    else if (v >= vMax - 6)
+                        lum *= 1.07f;
+
+                    lum = Mathf.Clamp(lum, 0.34f, 1.0f);
+                    px[y * w + x] = new Color(lum, lum, lum, 1f);
+                }
+            }
+            return CreateTiledSpriteFromPixels(key, w, h, px, 48f);
+        }
+
+        private static Sprite GetOrCreateInteriorWallTile(string key, bool vertical)
+        {
+            if (_spriteCache.TryGetValue(key, out var cached) && cached != null) return cached;
+            int size = 64;
+            Color[] px = new Color[size * size];
+
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    int u = vertical ? y : x;
+                    int v = vertical ? x : y;
+
+                    float stucco = (PeriodicSmoothNoise(x, y, size, size, 8, 941) - 0.5f) * 0.07f;
+                    float fine = (TileHash(x, y, 947) - 0.5f) * 0.045f;
+                    float lum = 0.93f + stucco + fine;
+
+                    // Faint drywall panel seam every 64px along wall
+                    if (u == 0) lum *= 0.82f;
+
+                    // Crisp baseboard / cap edge trim
+                    if (v < 4 || v >= size - 4)
+                        lum *= 0.66f;
+                    else if (v >= size - 8)
+                        lum *= 1.06f;
+
+                    lum = Mathf.Clamp(lum, 0.45f, 1.0f);
+                    px[y * size + x] = new Color(lum, lum, lum, 1f);
+                }
+            }
+            return CreateTiledSpriteFromPixels(key, size, size, px, 64f);
+        }
+
+        private static Sprite GetOrCreateBunkerWallTile(string key, bool vertical)
+        {
+            if (_spriteCache.TryGetValue(key, out var cached) && cached != null) return cached;
+            int w = vertical ? 64 : 128;
+            int h = vertical ? 128 : 64;
+            Color[] px = new Color[w * h];
+
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    int u = vertical ? y : x;
+                    int v = vertical ? x : y;
+                    int segIdx = u / 64;
+                    int lu = u % 64;
+
+                    float armorTone = 0.89f + (TileHash(segIdx, 0, 971) - 0.5f) * 0.09f;
+                    float concrete = (PeriodicSmoothNoise(x, y, w, h, 8, 977) - 0.5f) * 0.09f;
+                    float grit = (TileHash(x, y, 983) - 0.5f) * 0.05f;
+                    float lum = armorTone + concrete + grit;
+
+                    // Heavy armor plate expansion groove + center rib
+                    if (lu <= 2 || lu >= 62)
+                        lum *= 0.52f;
+                    else if (lu == 3)
+                        lum *= 1.08f;
+
+                    // Thick beveled wall border
+                    if (v < 5 || v >= 59)
+                        lum *= 0.54f;
+                    else if (v >= 54)
+                        lum *= 1.10f;
+                    else if (v == 31 || v == 32)
+                        lum *= 0.78f; // central reinforced rib seam
+
+                    // Steel bolt heads near segment corners
+                    int bu = Mathf.Min(lu, 63 - lu);
+                    int bv = Mathf.Min(v, 63 - v);
+                    float bDist = Mathf.Sqrt((bu - 10) * (bu - 10) + (bv - 12) * (bv - 12));
+                    if (bDist < 2.6f)
+                        lum = bDist < 1.3f ? 1.0f : 0.45f;
+
+                    lum = Mathf.Clamp(lum, 0.32f, 1.0f);
+                    px[y * w + x] = new Color(lum, lum, Mathf.Min(1f, lum * 1.02f), 1f);
+                }
+            }
+            return CreateTiledSpriteFromPixels(key, w, h, px, 48f);
+        }
+
+        private static Sprite GetOrCreateCaveWallTile(string key, int size)
+        {
+            if (_spriteCache.TryGetValue(key, out var cached) && cached != null) return cached;
+            Color[] px = new Color[size * size];
+
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float nx = x / (float)size * Mathf.PI * 2f;
+                    float ny = y / (float)size * Mathf.PI * 2f;
+                    // Diagonal fractured basalt/bedrock strata
+                    float ridge = Mathf.Abs(Mathf.Sin(nx * 2f + ny * 3f + PeriodicSmoothNoise(x, y, size, size, 16, 1009) * 3.2f));
+                    float macro = (PeriodicSmoothNoise(x, y, size, size, 32, 1013) - 0.5f) * 0.24f;
+                    float mid = (PeriodicSmoothNoise(x, y, size, size, 8, 1019) - 0.5f) * 0.14f;
+                    float speckle = (TileHash(x, y, 1021) - 0.5f) * 0.08f;
+
+                    float lum = 0.80f + ridge * 0.22f + macro + mid + speckle;
+                    // Deep dark rock fissures
+                    if (ridge < 0.10f) lum *= 0.54f;
+
+                    lum = Mathf.Clamp(lum, 0.30f, 1.0f);
+                    px[y * size + x] = new Color(lum, lum, Mathf.Min(1f, lum * 1.04f), 1f);
+                }
+            }
+            return CreateTiledSpriteFromPixels(key, size, size, px, 18f);
+        }
+
+        private static Sprite GetOrCreateFurnitureCrateTile(string key, int size)
+        {
+            if (_spriteCache.TryGetValue(key, out var cached) && cached != null) return cached;
+            Color[] px = new Color[size * size];
+
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float grain = (PeriodicSmoothNoise(x, y, size, size, 8, 1051) - 0.5f) * 0.09f;
+                    float fiber = (TileHash(x / 2, y, 1061) - 0.5f) * 0.05f;
+                    float lum = 0.91f + grain + fiber;
+
+                    // Horizontal slats
+                    int slat = y % 16;
+                    if (slat == 0) lum *= 0.72f;
+                    else if (slat == 15) lum *= 1.06f;
+
+                    // Framed crate/furniture rim & subtle inner shadow
+                    bool outer = x < 4 || x >= size - 4 || y < 4 || y >= size - 4;
+                    bool innerRim = !outer && (x < 6 || x >= size - 6 || y < 6 || y >= size - 6);
+                    if (outer)
+                        lum *= (x < 2 || y < 2) ? 0.68f : 0.86f;
+                    else if (innerRim)
+                        lum *= 0.76f;
+
+                    lum = Mathf.Clamp(lum, 0.38f, 1.0f);
+                    px[y * size + x] = new Color(lum, lum, lum, 1f);
+                }
+            }
+            return CreateTiledSpriteFromPixels(key, size, size, px, 32f);
+        }
+
+        private static Sprite GetOrCreateDoorPanel(string key, bool vertical, bool isBunker)
+        {
+            if (_spriteCache.TryGetValue(key, out var cached) && cached != null) return cached;
+            int w = vertical ? 24 : 96;
+            int h = vertical ? 96 : 24;
+            Color[] px = new Color[w * h];
+
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    int u = vertical ? y : x; // 0..95 along door length
+                    int v = vertical ? x : y; // 0..23 across door thickness
+                    bool border = u < 2 || u >= 94 || v < 2 || v >= 22;
+
+                    float lum;
+                    if (isBunker)
+                    {
+                        lum = 0.84f + (TileHash(x / 2, y / 2, 1103) - 0.5f) * 0.06f;
+                        // Armor panel seams
+                        if (u == 31 || u == 32 || u == 63 || u == 64) lum *= 0.58f;
+                        if (v == 11 || v == 12) lum *= 0.78f;
+                        // Heavy edge bevel & rivets
+                        if (border) lum *= 0.45f;
+                        else if (v >= 19) lum *= 1.12f;
+                        else if (v <= 4) lum *= 0.76f;
+                        if ((u == 8 || u == 87 || u == 47) && (v == 6 || v == 17)) lum = 1.0f;
+                    }
+                    else
+                    {
+                        // Wooden door planks + dark frame + hinge metal straps at hinge side (u near 0..14)
+                        float grain = Mathf.Sin(v * 0.9f + u * 0.14f) * 0.05f + (TileHash(x, y / 2, 1117) - 0.5f) * 0.05f;
+                        lum = 0.90f + grain;
+                        if (v == 8 || v == 15) lum *= 0.74f; // wood lamination lines
+                        if (u >= 3 && u <= 13 && (v >= 5 && v <= 18)) lum = 0.52f; // dark iron hinge plate
+                        if (border) lum *= 0.50f;
+                        else if (v >= 19) lum *= 1.08f;
+                    }
+
+                    lum = Mathf.Clamp(lum, 0.25f, 1.0f);
+                    px[y * w + x] = new Color(lum, lum, lum, 1f);
+                }
+            }
+
+            Texture2D tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+            tex.filterMode = FilterMode.Bilinear;
+            tex.wrapMode = TextureWrapMode.Clamp;
+            tex.SetPixels(px);
+            tex.Apply();
+            // FullRect with 9-slice border so the frame stays crisp when stretched to any door width
+            Vector4 borderVec = vertical ? new Vector4(4, 6, 4, 6) : new Vector4(6, 4, 6, 4);
+            Sprite sp = Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 48f, 0, SpriteMeshType.FullRect, borderVec);
+            _spriteCache[key] = sp;
+            return sp;
+        }
+
+        private static Sprite GetOrCreateWindowGlass(string key, bool vertical)
+        {
+            if (_spriteCache.TryGetValue(key, out var cached) && cached != null) return cached;
+            int w = vertical ? 24 : 96;
+            int h = vertical ? 96 : 24;
+            Color[] px = new Color[w * h];
+
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    int u = vertical ? y : x; // 0..95 along window span
+                    int v = vertical ? x : y; // 0..23 across sill thickness
+                    bool frame = u < 3 || u >= 93 || v < 3 || v >= 21;
+                    if (frame)
+                    {
+                        px[y * w + x] = new Color(0.28f, 0.34f, 0.40f, 1f);
+                        continue;
+                    }
+
+                    // Diagonal glossy sky-reflection streaks across the pane
+                    int diag = (u + v * 2) % 36;
+                    bool brightGlint = diag >= 8 && diag <= 12;
+                    bool softGlint = diag >= 16 && diag <= 18;
+                    float edgeHighlight = (v == 19 || v == 20) ? 0.14f : 0f;
+
+                    float baseLum = 0.84f + edgeHighlight;
+                    float alpha = 0.72f;
+                    if (brightGlint)
+                    {
+                        baseLum = 1.0f;
+                        alpha = 0.96f;
+                    }
+                    else if (softGlint)
+                    {
+                        baseLum = 0.95f;
+                        alpha = 0.86f;
+                    }
+                    px[y * w + x] = new Color(baseLum, baseLum, 1f, alpha);
+                }
+            }
+
+            Texture2D tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+            tex.filterMode = FilterMode.Bilinear;
+            tex.wrapMode = TextureWrapMode.Clamp;
+            tex.SetPixels(px);
+            tex.Apply();
+            Vector4 borderVec = vertical ? new Vector4(4, 5, 4, 5) : new Vector4(5, 4, 5, 4);
+            Sprite sp = Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 48f, 0, SpriteMeshType.FullRect, borderVec);
             _spriteCache[key] = sp;
             return sp;
         }

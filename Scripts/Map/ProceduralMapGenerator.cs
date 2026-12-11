@@ -56,6 +56,8 @@ namespace CircleRoyale
         public int treeCount = 255;
         public int extraWildChests = 48;
         public int looseLootCount = 260;
+        public bool disableChests;
+        public bool denseFfaLayout;
 
         public float HalfSize => mapSize * 0.5f;
 
@@ -78,6 +80,13 @@ namespace CircleRoyale
         {
             public Vector2 center;
             public BiomeType type;
+        }
+
+        private enum WallStyle
+        {
+            Brick,
+            Interior,
+            Bunker
         }
 
         private Transform _mapRoot;
@@ -289,8 +298,8 @@ namespace CircleRoyale
 
         private void CreateGroundAndBorders()
         {
-            // Seamless 128x128 bilinear biome terrain texture (1 draw call, zero CPU overhead)
-            const int texRes = 128;
+            // Seamless 256x256 bilinear biome terrain texture (1 draw call, crisp biome transitions & multi-octave detail)
+            const int texRes = 256;
             _biomeGroundTex = new Texture2D(texRes, texRes, TextureFormat.RGBA32, false);
             _biomeGroundTex.filterMode = FilterMode.Bilinear;
             _biomeGroundTex.wrapMode = TextureWrapMode.Clamp;
@@ -310,8 +319,11 @@ namespace CircleRoyale
                         pixels[y * texRes + x] = new Color(0.06f, 0.06f, 0.08f, 1f);
                         continue;
                     }
-                    Color baseCol = GetBiomeGroundColor(GetBiomeAt(wPos));
-                    float grain = (Mathf.PerlinNoise(wx * 0.14f + 12f, wy * 0.14f + 19f) - 0.5f) * 0.07f;
+                    BiomeType biome = GetBiomeAt(wPos);
+                    Color baseCol = GetBiomeGroundColor(biome);
+                    float macro = (Mathf.PerlinNoise(wx * 0.07f + 12f, wy * 0.07f + 19f) - 0.5f) * 0.08f;
+                    float fine = (Mathf.PerlinNoise(wx * 0.24f + 53f, wy * 0.24f + 91f) - 0.5f) * 0.055f;
+                    float grain = macro + fine;
                     Color finalCol = new Color(
                         Mathf.Clamp01(baseCol.r + grain),
                         Mathf.Clamp01(baseCol.g + grain),
@@ -337,7 +349,7 @@ namespace CircleRoyale
             sr.sprite = ProceduralAssetFactory.GrassTileSprite;
             sr.drawMode = SpriteDrawMode.Tiled;
             sr.size = new Vector2(mapSize + 50f, mapSize + 50f);
-            sr.color = new Color(1f, 1f, 1f, 0.22f);
+            sr.color = new Color(1f, 1f, 1f, 0.26f);
             sr.sortingOrder = -50;
 
             // Biome-tinted atmosphere patches (crystal pools, ember vents, moss patches)
@@ -368,8 +380,8 @@ namespace CircleRoyale
 
             // Organic Jagged Cavern Perimeter Walls (72 overlapping rock segments + inner cliff outcrops)
             const int segCount = 72;
-            Color caveColA = new Color(0.11f, 0.11f, 0.14f);
-            Color caveColB = new Color(0.15f, 0.14f, 0.18f);
+            Color caveColA = new Color(0.15f, 0.15f, 0.19f);
+            Color caveColB = new Color(0.20f, 0.19f, 0.24f);
             for (int i = 0; i < segCount; i++)
             {
                 float t0 = (i / (float)segCount) * Mathf.PI * 2f;
@@ -381,7 +393,7 @@ namespace CircleRoyale
                 float segLen = delta.magnitude + 7.5f;
                 float angle = Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg;
 
-                GameObject wall = CreateStaticBox($"CaveBorder_{i}", mid, new Vector2(segLen, 14f), i % 2 == 0 ? caveColA : caveColB, 5, true);
+                GameObject wall = CreateTiledBox($"CaveBorder_{i}", mid, new Vector2(segLen, 14f), ProceduralAssetFactory.CaveWallTileSprite, i % 2 == 0 ? caveColA : caveColB, 5, true);
                 wall.transform.rotation = Quaternion.Euler(0f, 0f, angle);
                 wall.tag = "Wall";
 
@@ -413,22 +425,24 @@ namespace CircleRoyale
 
         private void CreateInteriorCaveWalls()
         {
-            // Scatter 6-10 large, multi-lobed cavern rock massifs that create real corridors & chokepoints
-            int targetWalls = Random.Range(6, 11);
+            // Scatter organic cavern rock massifs that create corridors & chokepoints
+            int targetWalls = denseFfaLayout ? Random.Range(3, 5) : Random.Range(6, 11);
             int created = 0;
             int tries = 0;
-            Color baseCol = new Color(0.15f, 0.15f, 0.19f);
+            float wallMargin = denseFfaLayout ? Mathf.Min(16f, HalfSize * 0.22f) : 28f;
+            float chokeMargin = denseFfaLayout ? Mathf.Min(18f, HalfSize * 0.25f) : 36f;
+            Color baseCol = new Color(0.20f, 0.20f, 0.25f);
             Color capColA = new Color(0.24f, 0.24f, 0.30f);
             Color capColB = new Color(0.19f, 0.20f, 0.25f);
 
             while (created < targetWalls && tries < 420)
             {
                 tries++;
-                Vector2 center = new Vector2(Random.Range(-HalfSize + 28f, HalfSize - 28f), Random.Range(-HalfSize + 28f, HalfSize - 28f));
-                if (!IsInsidePlayableMap(center, 18f) || IsInsideSettlementPlaza(center)) continue;
+                Vector2 center = new Vector2(Random.Range(-HalfSize + wallMargin, HalfSize - wallMargin), Random.Range(-HalfSize + wallMargin, HalfSize - wallMargin));
+                if (!IsInsidePlayableMap(center, denseFfaLayout ? 10f : 18f) || IsInsideSettlementPlaza(center)) continue;
 
                 Rect coreCheck = new Rect(center.x - 10f, center.y - 10f, 20f, 20f);
-                if (OverlapsAnyHouse(coreCheck, 7.0f) || OverlapsAnyPlaza(coreCheck, 5.5f)) continue;
+                if (OverlapsAnyHouse(coreCheck, denseFfaLayout ? 4.5f : 7.0f) || OverlapsAnyPlaza(coreCheck, denseFfaLayout ? 3.5f : 5.5f)) continue;
 
                 int branches = Random.Range(2, 4);
                 var pendingRects = new List<Rect>();
@@ -452,7 +466,7 @@ namespace CircleRoyale
                         if (OverlapsAnyHouse(segRect, 4.5f) || OverlapsAnyPlaza(segRect, 4.5f))
                             break;
 
-                        GameObject ridge = CreateStaticBox($"InteriorCaveWall_{created}_{b}_{s}", cursor, new Vector2(segW, segH), baseCol, 5, true);
+                        GameObject ridge = CreateTiledBox($"InteriorCaveWall_{created}_{b}_{s}", cursor, new Vector2(segW, segH), ProceduralAssetFactory.CaveWallTileSprite, baseCol, 5, true);
                         ridge.transform.rotation = Quaternion.Euler(0f, 0f, branchAngle * Mathf.Rad2Deg);
                         ridge.tag = "Wall";
 
@@ -484,17 +498,17 @@ namespace CircleRoyale
                 }
             }
 
-            // Add 3-4 intentional Cavern Chokepoints (opposing rock wings with a 7.5m pass between them)
+            // Add intentional Cavern Chokepoints (opposing rock wings with a 7.5m pass between them)
             int chokes = 0;
             int chokeTries = 0;
-            int targetChokes = Random.Range(3, 5);
+            int targetChokes = denseFfaLayout ? Random.Range(2, 3) : Random.Range(3, 5);
             while (chokes < targetChokes && chokeTries < 160)
             {
                 chokeTries++;
-                Vector2 pos = new Vector2(Random.Range(-HalfSize + 36f, HalfSize - 36f), Random.Range(-HalfSize + 36f, HalfSize - 36f));
-                if (!IsInsidePlayableMap(pos, 26f) || IsInsideSettlementPlaza(pos)) continue;
+                Vector2 pos = new Vector2(Random.Range(-HalfSize + chokeMargin, HalfSize - chokeMargin), Random.Range(-HalfSize + chokeMargin, HalfSize - chokeMargin));
+                if (!IsInsidePlayableMap(pos, denseFfaLayout ? 14f : 26f) || IsInsideSettlementPlaza(pos)) continue;
                 Rect chkRect = new Rect(pos.x - 16f, pos.y - 16f, 32f, 32f);
-                if (OverlapsAnyHouse(chkRect, 5f) || OverlapsAnyPlaza(chkRect, 5f)) continue;
+                if (OverlapsAnyHouse(chkRect, denseFfaLayout ? 3.5f : 5f) || OverlapsAnyPlaza(chkRect, denseFfaLayout ? 3.5f : 5f)) continue;
 
                 float ang = Random.Range(0f, Mathf.PI);
                 Vector2 perp = new Vector2(Mathf.Cos(ang), Mathf.Sin(ang));
@@ -511,7 +525,7 @@ namespace CircleRoyale
                         Rect r = new Rect(segPos.x - w * 0.5f, segPos.y - w * 0.5f, w, w);
                         if (OverlapsAnyHouse(r, 3.5f) || OverlapsAnyPlaza(r, 3.5f)) continue;
 
-                        GameObject wing = CreateStaticBox($"CaveChoke_{chokes}_{side}_{seg}", segPos, new Vector2(w, h), baseCol, 5, true);
+                        GameObject wing = CreateTiledBox($"CaveChoke_{chokes}_{side}_{seg}", segPos, new Vector2(w, h), ProceduralAssetFactory.CaveWallTileSprite, baseCol, 5, true);
                         wing.transform.rotation = Quaternion.Euler(0f, 0f, ang * Mathf.Rad2Deg);
                         wing.tag = "Wall";
 
@@ -553,6 +567,34 @@ namespace CircleRoyale
             string[] subwayNames = { "Metro-Knoten", "Alte U-Bahn", "Schacht-Station" };
             string[] vaultNames = { "Sporen-Kuppel", "Grün-Gewölbe", "Flora-Sektor" };
             string[] scrapNames = { "Rost-Zitadelle", "Schrott-Bastion", "Eisen-Ring" };
+
+            if (denseFfaLayout)
+            {
+                PlacePoiGroup(1, PoiType.City, 27f, cityNames, 26f, 5f);
+                PlacePoiGroup(1, PoiType.MilitaryBase, 19f, militaryNames, 16f, 4f);
+                PlacePoiGroup(1, PoiType.BunkerComplex, 18f, bunkerNames, 16f, 4f);
+                PlacePoiGroup(1, PoiType.Village, 18f, villageNames, 16f, 4f);
+                PlacePoiGroup(1, PoiType.Outpost, 15f, outpostNames, 14f, 4f);
+
+                var ffaPool = new List<(PoiType type, float rad, string[] names)>
+                {
+                    (PoiType.CrystalMine, 18f, mineNames),
+                    (PoiType.UndergroundMarket, 18f, marketNames),
+                    (PoiType.ScrapFortress, 17f, scrapNames),
+                    (PoiType.Campsite, 15f, campNames),
+                    (PoiType.ForestGrove, 16f, groveNames),
+                    (PoiType.AncientRuins, 15f, ruinsNames),
+                    (PoiType.ResearchLab, 18f, labNames)
+                };
+                for (int i = ffaPool.Count - 1; i > 0; i--)
+                {
+                    int j = Random.Range(0, i + 1);
+                    (ffaPool[i], ffaPool[j]) = (ffaPool[j], ffaPool[i]);
+                }
+                for (int i = 0; i < 4 && i < ffaPool.Count; i++)
+                    PlacePoiGroup(1, ffaPool[i].type, ffaPool[i].rad, ffaPool[i].names, 14f, 4f);
+                return;
+            }
 
             // Core cities & settlements always present, plus a randomized selection of specialized POIs so every match feels unique!
             PlacePoiGroup(Random.Range(2, 4), PoiType.City, 34f, cityNames, 34f, 22f);
@@ -603,7 +645,7 @@ namespace CircleRoyale
                         Random.Range(-HalfSize + edgeMargin, HalfSize - edgeMargin),
                         Random.Range(-HalfSize + edgeMargin, HalfSize - edgeMargin)
                     );
-                    if (!IsInsidePlayableMap(candidate, radius + 14f)) continue;
+                    if (!IsInsidePlayableMap(candidate, radius + (denseFfaLayout ? 4f : 14f))) continue;
 
                     bool overlap = false;
                     foreach (var p in Pois)
@@ -764,25 +806,12 @@ namespace CircleRoyale
             float len = delta.magnitude;
             if (len < 1f) return;
 
-            GameObject roadShoulder = new GameObject("RoadShoulder");
-            roadShoulder.transform.SetParent(_mapRoot);
-            roadShoulder.transform.position = (a + b) * 0.5f;
-            roadShoulder.transform.rotation = Quaternion.Euler(0, 0, Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg);
-            roadShoulder.transform.localScale = new Vector3(len, width + 0.65f, 1f);
-            var ssr = roadShoulder.AddComponent<SpriteRenderer>();
-            ssr.sprite = ProceduralAssetFactory.SquareSprite;
-            ssr.color = new Color(0.28f, 0.25f, 0.19f, 0.62f);
-            ssr.sortingOrder = -47;
+            Quaternion roadRot = Quaternion.Euler(0, 0, Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg);
+            GameObject roadShoulder = CreateTiledBox("RoadShoulder", (a + b) * 0.5f, new Vector2(len, width + 0.65f), ProceduralAssetFactory.CobbleDirtGroundTileSprite, new Color(0.32f, 0.28f, 0.22f, 0.68f), -47, false);
+            roadShoulder.transform.rotation = roadRot;
 
-            GameObject road = new GameObject("Road");
-            road.transform.SetParent(_mapRoot);
-            road.transform.position = (a + b) * 0.5f;
-            road.transform.rotation = roadShoulder.transform.rotation;
-            road.transform.localScale = new Vector3(len, width, 1f);
-            var sr = road.AddComponent<SpriteRenderer>();
-            sr.sprite = ProceduralAssetFactory.SquareSprite;
-            sr.color = new Color(0.45f, 0.40f, 0.32f, 0.88f);
-            sr.sortingOrder = -46;
+            GameObject road = CreateTiledBox("Road", (a + b) * 0.5f, new Vector2(len, width), ProceduralAssetFactory.CobbleDirtGroundTileSprite, new Color(0.51f, 0.45f, 0.36f, 0.92f), -46, false);
+            road.transform.rotation = roadRot;
         }
 
         private void BuildAllPois()
@@ -854,14 +883,14 @@ namespace CircleRoyale
             PlazaRects.Add(new Rect(c.x - plazaSize * 0.5f, c.y - plazaSize * 0.5f, plazaSize, plazaSize));
 
             int layout = Random.Range(0, 5);
-            CreateStaticBox($"CityGround_{poi.name}", c, new Vector2(plazaSize, plazaSize), new Color(0.28f, 0.30f, 0.33f), -44, false);
+            CreateTiledBox($"CityGround_{poi.name}", c, new Vector2(plazaSize, plazaSize), ProceduralAssetFactory.ConcretePlazaTileSprite, new Color(0.33f, 0.35f, 0.39f), -44, false);
 
             Vector2[] offsets;
             if (layout == 0)
             {
                 // Archetype 0: Kreuz-Metropole
-                CreateStaticBox("StreetH", c, new Vector2(plazaSize + 4f, 6.2f), new Color(0.22f, 0.23f, 0.26f), -43, false);
-                CreateStaticBox("StreetV", c, new Vector2(6.2f, plazaSize + 4f), new Color(0.22f, 0.23f, 0.26f), -43, false);
+                CreateTiledBox("StreetH", c, new Vector2(plazaSize + 4f, 6.2f), ProceduralAssetFactory.AsphaltRoadTileSprite, new Color(0.27f, 0.28f, 0.31f), -43, false);
+                CreateTiledBox("StreetV", c, new Vector2(6.2f, plazaSize + 4f), ProceduralAssetFactory.AsphaltRoadTileSprite, new Color(0.27f, 0.28f, 0.31f), -43, false);
                 offsets = new[]
                 {
                     new Vector2(-17f, 16f), new Vector2(17f, 16f),
@@ -872,8 +901,8 @@ namespace CircleRoyale
             else if (layout == 1)
             {
                 // Archetype 1: Ring-Boulevard mit zentralem Rondell
-                CreateStaticBox("BoulevardRing", c, new Vector2(36f, 36f), new Color(0.23f, 0.24f, 0.27f), -43, false);
-                CreateStaticBox("CentralPark", c, new Vector2(16f, 16f), new Color(0.22f, 0.38f, 0.22f), -42, false);
+                CreateTiledBox("BoulevardRing", c, new Vector2(36f, 36f), ProceduralAssetFactory.AsphaltRoadTileSprite, new Color(0.27f, 0.28f, 0.32f), -43, false);
+                CreateTiledBox("CentralPark", c, new Vector2(16f, 16f), ProceduralAssetFactory.GrassTileSprite, new Color(0.76f, 0.94f, 0.72f), -42, false);
                 offsets = new[]
                 {
                     new Vector2(-21f, 0f), new Vector2(21f, 0f),
@@ -884,8 +913,8 @@ namespace CircleRoyale
             else if (layout == 2)
             {
                 // Archetype 2: Zwillings-Avenue (2 parallele Hauptstraßen)
-                CreateStaticBox("AveTop", c + new Vector2(0f, 10f), new Vector2(plazaSize + 4f, 5.5f), new Color(0.22f, 0.23f, 0.26f), -43, false);
-                CreateStaticBox("AveBot", c + new Vector2(0f, -10f), new Vector2(plazaSize + 4f, 5.5f), new Color(0.22f, 0.23f, 0.26f), -43, false);
+                CreateTiledBox("AveTop", c + new Vector2(0f, 10f), new Vector2(plazaSize + 4f, 5.5f), ProceduralAssetFactory.AsphaltRoadTileSprite, new Color(0.27f, 0.28f, 0.31f), -43, false);
+                CreateTiledBox("AveBot", c + new Vector2(0f, -10f), new Vector2(plazaSize + 4f, 5.5f), ProceduralAssetFactory.AsphaltRoadTileSprite, new Color(0.27f, 0.28f, 0.31f), -43, false);
                 offsets = new[]
                 {
                     new Vector2(-16f, 22f), new Vector2(12f, 22f),
@@ -896,7 +925,7 @@ namespace CircleRoyale
             else if (layout == 3)
             {
                 // Archetype 3: Zitadellen-Viertel (großer Mittelplatz + 5 Häuser im Kreis)
-                CreateStaticBox("CitadelCourt", c, new Vector2(22f, 22f), new Color(0.20f, 0.22f, 0.26f), -43, false);
+                CreateTiledBox("CitadelCourt", c, new Vector2(22f, 22f), ProceduralAssetFactory.StoneTileFloorSprite, new Color(0.26f, 0.28f, 0.33f), -43, false);
                 SpawnChest(c);
                 offsets = new[]
                 {
@@ -908,7 +937,7 @@ namespace CircleRoyale
             else
             {
                 // Archetype 4: Nord-Süd-Basarviertel (asymmetrischer Markt + Seitengassen)
-                CreateStaticBox("MarketLane", c, new Vector2(8f, plazaSize + 2f), new Color(0.25f, 0.24f, 0.22f), -43, false);
+                CreateTiledBox("MarketLane", c, new Vector2(8f, plazaSize + 2f), ProceduralAssetFactory.CobbleDirtGroundTileSprite, new Color(0.31f, 0.30f, 0.27f), -43, false);
                 SpawnChest(c + new Vector2(0f, 3f));
                 offsets = new[]
                 {
@@ -981,8 +1010,8 @@ namespace CircleRoyale
                 else if (type == 1)
                 {
                     // Kiosk: three walls and a roof tint
-                    Color kc = new Color(0.36f, 0.40f, 0.46f);
-                    CreateStaticBox("KioskFloor", pos, new Vector2(3.8f, 3.2f), new Color(0.30f, 0.32f, 0.36f), -41, false);
+                    Color kc = new Color(0.42f, 0.46f, 0.52f);
+                    CreateTiledBox("KioskFloor", pos, new Vector2(3.8f, 3.2f), ProceduralAssetFactory.StoneTileFloorSprite, new Color(0.36f, 0.38f, 0.42f), -41, false);
                     CreateWallSegment(_mapRoot, pos + new Vector2(0f, 1.6f), new Vector2(3.8f, 0.4f), kc, 200f);
                     CreateWallSegment(_mapRoot, pos + new Vector2(-1.9f, 0f), new Vector2(0.4f, 3.2f), kc, 200f);
                     CreateWallSegment(_mapRoot, pos + new Vector2(1.9f, 0f), new Vector2(0.4f, 3.2f), kc, 200f);
@@ -1010,7 +1039,7 @@ namespace CircleRoyale
             PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
 
             int layout = Random.Range(0, 3);
-            CreateStaticBox($"VillageGround_{poi.name}", c, new Vector2(size, size), new Color(0.48f, 0.43f, 0.35f, 0.85f), -44, false);
+            CreateTiledBox($"VillageGround_{poi.name}", c, new Vector2(size, size), ProceduralAssetFactory.CobbleDirtGroundTileSprite, new Color(0.54f, 0.48f, 0.39f, 0.88f), -44, false);
 
             Vector2[] slots;
             if (layout == 0)
@@ -1025,7 +1054,7 @@ namespace CircleRoyale
             else if (layout == 1)
             {
                 // Archetype 1: Straßendorf
-                CreateStaticBox("VillageMainSt", c, new Vector2(size + 6f, 4.6f), new Color(0.42f, 0.37f, 0.29f), -43, false);
+                CreateTiledBox("VillageMainSt", c, new Vector2(size + 6f, 4.6f), ProceduralAssetFactory.CobbleDirtGroundTileSprite, new Color(0.47f, 0.42f, 0.33f), -43, false);
                 slots = new[]
                 {
                     new Vector2(-11f, 9.5f), new Vector2(4f, 9.5f),
@@ -1035,7 +1064,7 @@ namespace CircleRoyale
             else
             {
                 // Archetype 2: Runddorf (kreisförmig um den Dorfanger)
-                CreateStaticBox("VillageGreen", c, new Vector2(12f, 12f), new Color(0.28f, 0.46f, 0.24f), -43, false);
+                CreateTiledBox("VillageGreen", c, new Vector2(12f, 12f), ProceduralAssetFactory.GrassTileSprite, new Color(0.84f, 0.98f, 0.78f), -43, false);
                 slots = new[]
                 {
                     new Vector2(0f, 13.5f), new Vector2(13.5f, 0f),
@@ -1081,7 +1110,7 @@ namespace CircleRoyale
             PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
 
             // Warm sandy/dirt campsite clearing
-            CreateStaticBox($"CampGround_{poi.name}", c, new Vector2(size, size), new Color(0.52f, 0.44f, 0.30f, 0.90f), -44, false);
+            CreateTiledBox($"CampGround_{poi.name}", c, new Vector2(size, size), ProceduralAssetFactory.CobbleDirtGroundTileSprite, new Color(0.58f, 0.49f, 0.34f, 0.92f), -44, false);
 
             // Central Campfire + Glow
             GameObject fire = new GameObject("Campfire");
@@ -1118,7 +1147,7 @@ namespace CircleRoyale
                 HouseBounds.Add(tentRect);
 
                 // Tent floor tarp
-                CreateStaticBox("TentFloor", tCenter, new Vector2(4.4f, 3.8f), Color.Lerp(tentColors[i], Color.black, 0.35f), -40, false);
+                CreateTiledBox("TentFloor", tCenter, new Vector2(4.4f, 3.8f), ProceduralAssetFactory.CarpetTileSprite, Color.Lerp(tentColors[i], Color.black, 0.28f), -40, false);
                 // 3 destructible tent sides (open side faces campfire!)
                 SpawnFurniture(_mapRoot, tCenter + new Vector2(0, tentDirs[i].y > 0 ? 1.9f : -1.9f), new Vector2(4.4f, 0.38f), tentColors[i], 65f);
                 SpawnFurniture(_mapRoot, tCenter + new Vector2(tentDirs[i].x > 0 ? 2.1f : -2.1f, 0), new Vector2(0.38f, 3.8f), tentColors[i], 65f);
@@ -1153,7 +1182,7 @@ namespace CircleRoyale
             PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
 
             // Mossy forest glade patch
-            CreateStaticBox($"GroveMoss_{poi.name}", c, new Vector2(size, size), new Color(0.20f, 0.40f, 0.19f, 0.85f), -44, false);
+            CreateTiledBox($"GroveMoss_{poi.name}", c, new Vector2(size, size), ProceduralAssetFactory.GrassTileSprite, new Color(0.72f, 0.88f, 0.68f, 0.88f), -44, false);
 
             // Central Hunter Cabin / Ruin
             float w = 10.5f, h = 9.5f;
@@ -1181,9 +1210,9 @@ namespace CircleRoyale
         private void CreateWildernessHouses()
         {
             // Scatter lone cabins, field bunkers, and mini-camps outside POIs for extra map richness
-            int target = HouseBounds.Count + 10;
+            int target = HouseBounds.Count + (denseFfaLayout ? 8 : 10);
             int tries = 0;
-            while (HouseBounds.Count < target && tries < 180)
+            while (HouseBounds.Count < target && tries < 220)
             {
                 tries++;
                 float w = Random.Range(10.5f, 14f);
@@ -1191,7 +1220,8 @@ namespace CircleRoyale
                 float x = Random.Range(-HalfSize + w, HalfSize - w);
                 float y = Random.Range(-HalfSize + h, HalfSize - h);
                 Rect candidate = new Rect(x - w * 0.5f, y - h * 0.5f, w, h);
-                if (!IsInsidePlayableMap(candidate.center, 16f) || OverlapsAnyHouse(candidate, 6f) || IsNearAnyRoad(candidate.center, 6f)) continue;
+                float pad = denseFfaLayout ? 3.8f : 6f;
+                if (!IsInsidePlayableMap(candidate.center, denseFfaLayout ? 10f : 16f) || OverlapsAnyHouse(candidate, pad) || IsNearAnyRoad(candidate.center, pad)) continue;
 
                 float roll = Random.value;
                 if (roll < 0.35f)
@@ -1215,7 +1245,7 @@ namespace CircleRoyale
         {
             Vector2 c = area.center;
             HouseBounds.Add(area);
-            CreateStaticBox("WildCampGround", c, new Vector2(area.width, area.height), new Color(0.46f, 0.39f, 0.27f, 0.85f), -44, false);
+            CreateTiledBox("WildCampGround", c, new Vector2(area.width, area.height), ProceduralAssetFactory.CobbleDirtGroundTileSprite, new Color(0.52f, 0.44f, 0.31f, 0.88f), -44, false);
 
             GameObject fire = new GameObject("WildCampfire");
             fire.transform.SetParent(_mapRoot);
@@ -1239,7 +1269,7 @@ namespace CircleRoyale
             for (int i = 0; i < 2; i++)
             {
                 Vector2 tc = tentPos[i];
-                CreateStaticBox("WildTentFloor", tc, new Vector2(3.4f, 3.0f), Color.Lerp(tentCols[i], Color.black, 0.35f), -40, false);
+                CreateTiledBox("WildTentFloor", tc, new Vector2(3.4f, 3.0f), ProceduralAssetFactory.CarpetTileSprite, Color.Lerp(tentCols[i], Color.black, 0.28f), -40, false);
                 SpawnFurniture(_mapRoot, tc + new Vector2(0f, i == 0 ? 1.4f : -1.4f), new Vector2(3.4f, 0.35f), tentCols[i], 65f);
                 SpawnFurniture(_mapRoot, tc + new Vector2(i == 0 ? -1.6f : 1.6f, 0f), new Vector2(0.35f, 3.0f), tentCols[i], 65f);
             }
@@ -1257,15 +1287,15 @@ namespace CircleRoyale
             PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
 
             // Olive-grey military concrete pad
-            CreateStaticBox($"MilitaryGround_{poi.name}", c, new Vector2(size, size), new Color(0.29f, 0.32f, 0.27f), -44, false);
+            CreateTiledBox($"MilitaryGround_{poi.name}", c, new Vector2(size, size), ProceduralAssetFactory.ConcretePlazaTileSprite, new Color(0.34f, 0.37f, 0.32f), -44, false);
 
             // Perimeter walls with wide gates on all 4 sides
             float half = size * 0.5f;
-            Color fenceCol = new Color(0.24f, 0.27f, 0.22f);
-            CreateWallWithDoor(_mapRoot, c + new Vector2(0f, half), size, 0.6f, true, 7.5f, fenceCol);
-            CreateWallWithDoor(_mapRoot, c + new Vector2(0f, -half), size, 0.6f, true, 7.5f, fenceCol);
-            CreateWallWithDoor(_mapRoot, c + new Vector2(-half, 0f), size, 0.6f, false, 7.5f, fenceCol);
-            CreateWallWithDoor(_mapRoot, c + new Vector2(half, 0f), size, 0.6f, false, 7.5f, fenceCol);
+            Color fenceCol = new Color(0.30f, 0.34f, 0.28f);
+            CreateWallWithDoor(_mapRoot, c + new Vector2(0f, half), size, 0.6f, true, 7.5f, fenceCol, wallStyle: WallStyle.Bunker);
+            CreateWallWithDoor(_mapRoot, c + new Vector2(0f, -half), size, 0.6f, true, 7.5f, fenceCol, wallStyle: WallStyle.Bunker);
+            CreateWallWithDoor(_mapRoot, c + new Vector2(-half, 0f), size, 0.6f, false, 7.5f, fenceCol, wallStyle: WallStyle.Bunker);
+            CreateWallWithDoor(_mapRoot, c + new Vector2(half, 0f), size, 0.6f, false, 7.5f, fenceCol, wallStyle: WallStyle.Bunker);
 
             // 2 Military Barracks / Bunkers (high-tier loot)
             Vector2[] bunkerOffsets = { new Vector2(-10.5f, 9.5f), new Vector2(10.5f, -9.5f) };
@@ -1281,7 +1311,7 @@ namespace CircleRoyale
             }
 
             // Central Helipad / Tactical Zone + 'H' Marking + Sandbag Cover + High-Tier Chests
-            CreateStaticBox("Helipad", c, new Vector2(10f, 10f), new Color(0.22f, 0.24f, 0.25f), -42, false);
+            CreateTiledBox("Helipad", c, new Vector2(10f, 10f), ProceduralAssetFactory.AsphaltRoadTileSprite, new Color(0.26f, 0.28f, 0.30f), -42, false);
             CreateStaticBox("HeliH_L", c + new Vector2(-1.6f, 0f), new Vector2(0.55f, 4.2f), new Color(0.90f, 0.82f, 0.26f, 0.85f), -41, false);
             CreateStaticBox("HeliH_R", c + new Vector2(1.6f, 0f), new Vector2(0.55f, 4.2f), new Color(0.90f, 0.82f, 0.26f, 0.85f), -41, false);
             CreateStaticBox("HeliH_M", c, new Vector2(3.2f, 0.55f), new Color(0.90f, 0.82f, 0.26f, 0.85f), -41, false);
@@ -1303,16 +1333,16 @@ namespace CircleRoyale
             PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
 
             // Reinforced concrete compound pad
-            CreateStaticBox($"BunkerCompound_{poi.name}", c, new Vector2(size, size), new Color(0.21f, 0.22f, 0.24f), -44, false);
-            CreateStaticBox("BunkerHazardStrip", c, new Vector2(size - 2f, size - 2f), new Color(0.16f, 0.17f, 0.19f), -43, false);
+            CreateTiledBox($"BunkerCompound_{poi.name}", c, new Vector2(size, size), ProceduralAssetFactory.ConcretePlazaTileSprite, new Color(0.27f, 0.28f, 0.31f), -44, false);
+            CreateTiledBox("BunkerHazardStrip", c, new Vector2(size - 2f, size - 2f), ProceduralAssetFactory.MetalGrateFloorSprite, new Color(0.22f, 0.24f, 0.27f), -43, false);
 
             // Outer blast perimeter with 4 narrow armored entries
             float half = size * 0.5f;
-            Color wallCol = new Color(0.28f, 0.30f, 0.32f);
-            CreateWallWithDoor(_mapRoot, c + new Vector2(0f, half), size, 0.75f, true, 5.5f, wallCol, 650f);
-            CreateWallWithDoor(_mapRoot, c + new Vector2(0f, -half), size, 0.75f, true, 5.5f, wallCol, 650f);
-            CreateWallWithDoor(_mapRoot, c + new Vector2(-half, 0f), size, 0.75f, false, 5.5f, wallCol, 650f);
-            CreateWallWithDoor(_mapRoot, c + new Vector2(half, 0f), size, 0.75f, false, 5.5f, wallCol, 650f);
+            Color wallCol = new Color(0.34f, 0.36f, 0.39f);
+            CreateWallWithDoor(_mapRoot, c + new Vector2(0f, half), size, 0.75f, true, 5.5f, wallCol, 650f, wallStyle: WallStyle.Bunker);
+            CreateWallWithDoor(_mapRoot, c + new Vector2(0f, -half), size, 0.75f, true, 5.5f, wallCol, 650f, wallStyle: WallStyle.Bunker);
+            CreateWallWithDoor(_mapRoot, c + new Vector2(-half, 0f), size, 0.75f, false, 5.5f, wallCol, 650f, wallStyle: WallStyle.Bunker);
+            CreateWallWithDoor(_mapRoot, c + new Vector2(half, 0f), size, 0.75f, false, 5.5f, wallCol, 650f, wallStyle: WallStyle.Bunker);
 
             // Central Command Bunker + 2 flanking guard bunkers
             Rect mainBunker = new Rect(c.x - 7.5f, c.y - 6.0f, 15f, 12f);
@@ -1350,11 +1380,11 @@ namespace CircleRoyale
             PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
 
             // Packed dirt & gravel tactical outpost pad
-            CreateStaticBox($"OutpostGround_{poi.name}", c, new Vector2(size, size), new Color(0.36f, 0.34f, 0.27f), -44, false);
+            CreateTiledBox($"OutpostGround_{poi.name}", c, new Vector2(size, size), ProceduralAssetFactory.CobbleDirtGroundTileSprite, new Color(0.42f, 0.39f, 0.31f), -44, false);
 
             // Fortified timber/steel outpost walls with gates
             float half = size * 0.5f;
-            Color wallCol = new Color(0.30f, 0.28f, 0.23f);
+            Color wallCol = new Color(0.37f, 0.34f, 0.28f);
             CreateWallWithDoor(_mapRoot, c + new Vector2(0f, half), size, 0.55f, true, 6.0f, wallCol, 380f);
             CreateWallWithDoor(_mapRoot, c + new Vector2(0f, -half), size, 0.55f, true, 6.0f, wallCol, 380f);
             CreateWallWithDoor(_mapRoot, c + new Vector2(-half, 0f), size, 0.55f, false, 6.0f, wallCol, 380f);
@@ -1392,7 +1422,7 @@ namespace CircleRoyale
             float size = 42f;
             PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
 
-            CreateStaticBox($"IndustrialGround_{poi.name}", c, new Vector2(size, size), new Color(0.25f, 0.25f, 0.27f), -44, false);
+            CreateTiledBox($"IndustrialGround_{poi.name}", c, new Vector2(size, size), ProceduralAssetFactory.ConcretePlazaTileSprite, new Color(0.30f, 0.30f, 0.33f), -44, false);
 
             // 2 Factory Warehouses
             Vector2[] hallOffsets = { new Vector2(-11f, -10f), new Vector2(11f, 10f) };
@@ -1432,11 +1462,11 @@ namespace CircleRoyale
             float size = 30f;
             PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
 
-            CreateStaticBox($"RuinsGround_{poi.name}", c, new Vector2(size, size), new Color(0.36f, 0.40f, 0.35f, 0.90f), -44, false);
-            CreateStaticBox("RuinsAltar", c, new Vector2(7.5f, 7.5f), new Color(0.48f, 0.50f, 0.47f), -42, false);
+            CreateTiledBox($"RuinsGround_{poi.name}", c, new Vector2(size, size), ProceduralAssetFactory.RuinsStoneTileSprite, new Color(0.43f, 0.47f, 0.41f, 0.92f), -44, false);
+            CreateTiledBox("RuinsAltar", c, new Vector2(7.5f, 7.5f), ProceduralAssetFactory.StoneTileFloorSprite, new Color(0.55f, 0.57f, 0.54f), -42, false);
 
             // Broken stone ruin walls & pillars for tactical peek fights
-            Color stoneCol = new Color(0.45f, 0.47f, 0.44f);
+            Color stoneCol = new Color(0.52f, 0.54f, 0.50f);
             CreateWallSegment(_mapRoot, c + new Vector2(-8f, 8f), new Vector2(6.5f, 0.7f), stoneCol);
             CreateWallSegment(_mapRoot, c + new Vector2(-11f, 5f), new Vector2(0.7f, 5.5f), stoneCol);
             CreateWallSegment(_mapRoot, c + new Vector2(8f, -8f), new Vector2(6.5f, 0.7f), stoneCol);
@@ -1456,9 +1486,9 @@ namespace CircleRoyale
             float size = 40f;
             PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
 
-            CreateStaticBox($"TrainGround_{poi.name}", c, new Vector2(size, size), new Color(0.30f, 0.28f, 0.26f), -44, false);
+            CreateTiledBox($"TrainGround_{poi.name}", c, new Vector2(size, size), ProceduralAssetFactory.ConcretePlazaTileSprite, new Color(0.35f, 0.33f, 0.31f), -44, false);
             // Gravel track bed, wooden sleepers & twin steel rails
-            CreateStaticBox("TrackBed", c, new Vector2(size + 14f, 7.5f), new Color(0.22f, 0.20f, 0.19f), -43, false);
+            CreateTiledBox("TrackBed", c, new Vector2(size + 14f, 7.5f), ProceduralAssetFactory.CobbleDirtGroundTileSprite, new Color(0.27f, 0.25f, 0.23f), -43, false);
             for (float tx = -(size + 12f) * 0.5f; tx <= (size + 12f) * 0.5f; tx += 2.6f)
                 CreateStaticBox("Tie", c + new Vector2(tx, 0f), new Vector2(0.45f, 4.2f), new Color(0.32f, 0.23f, 0.15f), -42, false);
             CreateStaticBox("RailTop", c + new Vector2(0f, 1.6f), new Vector2(size + 14f, 0.35f), new Color(0.58f, 0.60f, 0.64f), -41, false);
@@ -1489,9 +1519,9 @@ namespace CircleRoyale
             float size = 38f;
             PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
 
-            // Clean futuristic lab concrete
-            CreateStaticBox($"LabGround_{poi.name}", c, new Vector2(size, size), new Color(0.32f, 0.37f, 0.42f), -44, false);
-            CreateStaticBox("LabReactorPad", c, new Vector2(11f, 11f), new Color(0.18f, 0.46f, 0.62f, 0.85f), -42, false);
+            // Clean futuristic lab tiled concrete
+            CreateTiledBox($"LabGround_{poi.name}", c, new Vector2(size, size), ProceduralAssetFactory.StoneTileFloorSprite, new Color(0.38f, 0.43f, 0.49f), -44, false);
+            CreateTiledBox("LabReactorPad", c, new Vector2(11f, 11f), ProceduralAssetFactory.MetalGrateFloorSprite, new Color(0.22f, 0.52f, 0.68f, 0.90f), -42, false);
             var coreGlow = new GameObject("LabCoreGlow");
             coreGlow.transform.SetParent(_mapRoot);
             coreGlow.transform.position = c;
@@ -1528,8 +1558,8 @@ namespace CircleRoyale
             Vector2 c = poi.center;
             float size = 36f;
             PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
-            CreateStaticBox($"MineGround_{poi.name}", c, new Vector2(size, size), new Color(0.18f, 0.20f, 0.26f), -44, false);
-            CreateStaticBox("MineRail", c, new Vector2(size + 8f, 3.2f), new Color(0.32f, 0.30f, 0.28f), -43, false);
+            CreateTiledBox($"MineGround_{poi.name}", c, new Vector2(size, size), ProceduralAssetFactory.CobbleDirtGroundTileSprite, new Color(0.23f, 0.25f, 0.32f), -44, false);
+            CreateTiledBox("MineRail", c, new Vector2(size + 8f, 3.2f), ProceduralAssetFactory.CobbleDirtGroundTileSprite, new Color(0.36f, 0.34f, 0.31f), -43, false);
 
             // Glowing crystal formations + miners' bunker
             for (int i = 0; i < 4; i++)
@@ -1549,14 +1579,14 @@ namespace CircleRoyale
             Vector2 c = poi.center;
             float size = 36f;
             PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
-            CreateStaticBox($"MarketGround_{poi.name}", c, new Vector2(size, size), new Color(0.32f, 0.27f, 0.22f), -44, false);
+            CreateTiledBox($"MarketGround_{poi.name}", c, new Vector2(size, size), ProceduralAssetFactory.CobbleDirtGroundTileSprite, new Color(0.38f, 0.32f, 0.26f), -44, false);
 
             Color[] stallCols = { new Color(0.82f, 0.32f, 0.26f), new Color(0.26f, 0.58f, 0.82f), new Color(0.88f, 0.68f, 0.22f), new Color(0.36f, 0.68f, 0.38f) };
             Vector2[] stallPos = { new Vector2(-10f, 9f), new Vector2(10f, 9f), new Vector2(-10f, -9f), new Vector2(10f, -9f) };
             for (int i = 0; i < 4; i++)
             {
                 Vector2 sp = c + stallPos[i];
-                CreateStaticBox($"StallFloor_{i}", sp, new Vector2(6.5f, 4.5f), new Color(0.24f, 0.20f, 0.16f), -41, false);
+                CreateTiledBox($"StallFloor_{i}", sp, new Vector2(6.5f, 4.5f), ProceduralAssetFactory.WoodPlankFloorTileSprite, new Color(0.32f, 0.26f, 0.20f), -41, false);
                 SpawnFurniture(_mapRoot, sp + new Vector2(0f, 1.8f), new Vector2(6.2f, 0.9f), stallCols[i], 90f);
                 if (i % 2 == 0) SpawnChest(sp);
                 else SpawnRandomLooseLoot(sp, true);
@@ -1570,8 +1600,8 @@ namespace CircleRoyale
             Vector2 c = poi.center;
             float size = 38f;
             PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
-            CreateStaticBox($"PowerGround_{poi.name}", c, new Vector2(size, size), new Color(0.24f, 0.23f, 0.24f), -44, false);
-            CreateStaticBox("TurbineCore", c, new Vector2(8f, 8f), new Color(0.92f, 0.42f, 0.14f, 0.85f), -42, false);
+            CreateTiledBox($"PowerGround_{poi.name}", c, new Vector2(size, size), ProceduralAssetFactory.MetalGrateFloorSprite, new Color(0.29f, 0.28f, 0.30f), -44, false);
+            CreateTiledBox("TurbineCore", c, new Vector2(8f, 8f), ProceduralAssetFactory.MetalGrateFloorSprite, new Color(0.92f, 0.44f, 0.16f, 0.88f), -42, false);
 
             Rect ctrlRoom = new Rect(c.x - 15f, c.y - 5.5f, 10f, 11f);
             if (!OverlapsAnyHouse(ctrlRoom, 1.5f)) { HouseBounds.Add(ctrlRoom); BuildBunkerBuilding(ctrlRoom, HouseBounds.Count, true); }
@@ -1588,9 +1618,9 @@ namespace CircleRoyale
             Vector2 c = poi.center;
             float size = 38f;
             PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
-            CreateStaticBox($"SubwayGround_{poi.name}", c, new Vector2(size, size), new Color(0.23f, 0.25f, 0.28f), -44, false);
-            CreateStaticBox("SubwayTrackN", c + new Vector2(0f, 8f), new Vector2(size + 8f, 4.2f), new Color(0.14f, 0.15f, 0.17f), -43, false);
-            CreateStaticBox("SubwayTrackS", c + new Vector2(0f, -8f), new Vector2(size + 8f, 4.2f), new Color(0.14f, 0.15f, 0.17f), -43, false);
+            CreateTiledBox($"SubwayGround_{poi.name}", c, new Vector2(size, size), ProceduralAssetFactory.StoneTileFloorSprite, new Color(0.28f, 0.30f, 0.34f), -44, false);
+            CreateTiledBox("SubwayTrackN", c + new Vector2(0f, 8f), new Vector2(size + 8f, 4.2f), ProceduralAssetFactory.CobbleDirtGroundTileSprite, new Color(0.18f, 0.19f, 0.22f), -43, false);
+            CreateTiledBox("SubwayTrackS", c + new Vector2(0f, -8f), new Vector2(size + 8f, 4.2f), ProceduralAssetFactory.CobbleDirtGroundTileSprite, new Color(0.18f, 0.19f, 0.22f), -43, false);
 
             Rect ticketHall = new Rect(c.x - 6f, c.y - 4.5f, 12f, 9f);
             if (!OverlapsAnyHouse(ticketHall, 1.5f)) { HouseBounds.Add(ticketHall); BuildHouse(ticketHall, HouseBounds.Count, true); }
@@ -1604,8 +1634,8 @@ namespace CircleRoyale
             Vector2 c = poi.center;
             float size = 32f;
             PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
-            CreateStaticBox($"VaultGround_{poi.name}", c, new Vector2(size, size), new Color(0.16f, 0.34f, 0.24f), -44, false);
-            CreateStaticBox("VaultFountain", c, new Vector2(6f, 6f), new Color(0.24f, 0.66f, 0.72f), -42, false);
+            CreateTiledBox($"VaultGround_{poi.name}", c, new Vector2(size, size), ProceduralAssetFactory.RuinsStoneTileSprite, new Color(0.21f, 0.40f, 0.29f), -44, false);
+            CreateTiledBox("VaultFountain", c, new Vector2(6f, 6f), ProceduralAssetFactory.StoneTileFloorSprite, new Color(0.28f, 0.72f, 0.78f), -42, false);
 
             for (int i = 0; i < 6; i++)
             {
@@ -1623,14 +1653,14 @@ namespace CircleRoyale
             Vector2 c = poi.center;
             float size = 34f;
             PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
-            CreateStaticBox($"ScrapGround_{poi.name}", c, new Vector2(size, size), new Color(0.28f, 0.25f, 0.22f), -44, false);
+            CreateTiledBox($"ScrapGround_{poi.name}", c, new Vector2(size, size), ProceduralAssetFactory.CobbleDirtGroundTileSprite, new Color(0.34f, 0.30f, 0.26f), -44, false);
 
             float half = size * 0.5f;
-            Color scrapCol = new Color(0.42f, 0.32f, 0.24f);
-            CreateWallWithDoor(_mapRoot, c + new Vector2(0f, half), size, 0.7f, true, 6.5f, scrapCol, 340f);
-            CreateWallWithDoor(_mapRoot, c + new Vector2(0f, -half), size, 0.7f, true, 6.5f, scrapCol, 340f);
-            CreateWallWithDoor(_mapRoot, c + new Vector2(-half, 0f), size, 0.7f, false, 6.5f, scrapCol, 340f);
-            CreateWallWithDoor(_mapRoot, c + new Vector2(half, 0f), size, 0.7f, false, 6.5f, scrapCol, 340f);
+            Color scrapCol = new Color(0.48f, 0.36f, 0.27f);
+            CreateWallWithDoor(_mapRoot, c + new Vector2(0f, half), size, 0.7f, true, 6.5f, scrapCol, 340f, wallStyle: WallStyle.Bunker);
+            CreateWallWithDoor(_mapRoot, c + new Vector2(0f, -half), size, 0.7f, true, 6.5f, scrapCol, 340f, wallStyle: WallStyle.Bunker);
+            CreateWallWithDoor(_mapRoot, c + new Vector2(-half, 0f), size, 0.7f, false, 6.5f, scrapCol, 340f, wallStyle: WallStyle.Bunker);
+            CreateWallWithDoor(_mapRoot, c + new Vector2(half, 0f), size, 0.7f, false, 6.5f, scrapCol, 340f, wallStyle: WallStyle.Bunker);
 
             Rect keep = new Rect(c.x - 5.5f, c.y - 5.0f, 11f, 10f);
             if (!OverlapsAnyHouse(keep, 1.5f)) { HouseBounds.Add(keep); BuildBunkerBuilding(keep, HouseBounds.Count, true); }
@@ -1697,12 +1727,12 @@ namespace CircleRoyale
             Color bag = new Color(0.54f, 0.49f, 0.36f);
             Color steel = new Color(0.22f, 0.24f, 0.28f);
 
-            CreateStaticBox("CheckpointPad", mid, P(11f, 10f), new Color(0.34f, 0.33f, 0.31f, 0.88f), -44, false);
-            CreateStaticBox("CheckpointLine", mid, P(0.35f, 9f), new Color(0.82f, 0.76f, 0.30f, 0.65f), -43, false);
+            CreateTiledBox("CheckpointPad", mid, P(11f, 10f), ProceduralAssetFactory.AsphaltRoadTileSprite, new Color(0.39f, 0.38f, 0.36f, 0.90f), -44, false);
+            CreateTiledBox("CheckpointLine", mid, P(0.45f, 9f), ProceduralAssetFactory.HazardStripeTileSprite, new Color(0.92f, 0.82f, 0.24f, 0.85f), -43, false);
 
             // Boom gate: two posts with a striped raised bar (road stays passable)
-            CreateWallSegment(_mapRoot, mid + P(0f, 2.5f), new Vector2(0.7f, 0.7f), steel, 220f);
-            CreateWallSegment(_mapRoot, mid + P(0f, -2.5f), new Vector2(0.7f, 0.7f), steel, 220f);
+            CreateWallSegment(_mapRoot, mid + P(0f, 2.5f), new Vector2(0.7f, 0.7f), steel, 220f, WallStyle.Bunker);
+            CreateWallSegment(_mapRoot, mid + P(0f, -2.5f), new Vector2(0.7f, 0.7f), steel, 220f, WallStyle.Bunker);
             for (int s = 0; s < 6; s++)
             {
                 Color stripe = s % 2 == 0 ? new Color(0.92f, 0.22f, 0.20f) : new Color(0.96f, 0.96f, 0.96f);
@@ -1711,8 +1741,8 @@ namespace CircleRoyale
 
             // Guard booth (3 walls, door faces road)
             Vector2 booth = mid + P(-2.4f, 5.2f);
-            CreateStaticBox("BoothFloor", booth, P(3.6f, 3.2f), new Color(0.40f, 0.36f, 0.30f), -41, false);
-            Color boothWall = new Color(0.30f, 0.30f, 0.34f);
+            CreateTiledBox("BoothFloor", booth, P(3.6f, 3.2f), ProceduralAssetFactory.WoodPlankFloorTileSprite, new Color(0.47f, 0.41f, 0.33f), -41, false);
+            Color boothWall = new Color(0.36f, 0.36f, 0.40f);
             CreateWallSegment(_mapRoot, booth + P(0f, 1.6f), P(3.6f, 0.4f), boothWall, 210f);
             CreateWallSegment(_mapRoot, booth + P(-1.8f, 0f), P(0.4f, 3.2f), boothWall, 210f);
             CreateWallSegment(_mapRoot, booth + P(1.8f, 0f), P(0.4f, 3.2f), boothWall, 210f);
@@ -1727,11 +1757,9 @@ namespace CircleRoyale
 
         private void BuildWatchtowerMini(Vector2 p)
         {
-            Color wood = new Color(0.30f, 0.22f, 0.14f);
+            Color wood = new Color(0.38f, 0.27f, 0.17f);
             CreateStaticBox("TowerShadow", p + new Vector2(0.5f, -0.5f), new Vector2(8f, 8f), new Color(0f, 0f, 0f, 0.28f), -42, false);
-            CreateStaticBox("TowerFloor", p, new Vector2(6.4f, 6.4f), new Color(0.50f, 0.37f, 0.22f), -41, false);
-            for (int i = -2; i <= 2; i++)
-                CreateStaticBox("Plank", p + new Vector2(i * 1.2f, 0f), new Vector2(0.08f, 6.4f), new Color(0.30f, 0.21f, 0.12f, 0.8f), -40, false);
+            CreateTiledBox("TowerFloor", p, new Vector2(6.4f, 6.4f), ProceduralAssetFactory.WoodPlankFloorTileSprite, new Color(0.58f, 0.43f, 0.26f), -41, false);
 
             const float s = 3.0f;
             CreateWallSegment(_mapRoot, p + new Vector2(-s, s), new Vector2(0.9f, 0.9f), wood, 180f);
@@ -1744,7 +1772,7 @@ namespace CircleRoyale
 
             // Stairs on the open south side
             for (int k = 0; k < 3; k++)
-                CreateStaticBox("Step", p + new Vector2(0f, -s - 0.7f - k * 0.55f), new Vector2(2.4f - k * 0.3f, 0.45f), new Color(0.42f, 0.30f, 0.18f), -40, false);
+                CreateTiledBox("Step", p + new Vector2(0f, -s - 0.7f - k * 0.55f), new Vector2(2.4f - k * 0.3f, 0.45f), ProceduralAssetFactory.WoodPlankFloorTileSprite, new Color(0.49f, 0.35f, 0.21f), -40, false);
 
             Color bag = new Color(0.54f, 0.49f, 0.36f);
             SpawnFurniture(_mapRoot, p + new Vector2(-4.7f, -2.4f), new Vector2(2.4f, 0.9f), bag, 130f);
@@ -1756,7 +1784,7 @@ namespace CircleRoyale
 
         private void BuildConvoyMini(Vector2 p)
         {
-            CreateStaticBox("SupplyStopPad", p, new Vector2(10.5f, 9f), new Color(0.43f, 0.38f, 0.29f, 0.82f), -44, false);
+            CreateTiledBox("SupplyStopPad", p, new Vector2(10.5f, 9f), ProceduralAssetFactory.CobbleDirtGroundTileSprite, new Color(0.49f, 0.43f, 0.33f, 0.85f), -44, false);
             CreateStaticBox("TyreMarks", p + new Vector2(-0.5f, -3.6f), new Vector2(9f, 0.35f), new Color(0.14f, 0.12f, 0.10f, 0.6f), -43, false);
 
             // Wrecked truck: cargo bed, cab, tarp and wheels
@@ -1780,7 +1808,7 @@ namespace CircleRoyale
 
         private void BuildMinerCampMini(Vector2 p)
         {
-            CreateStaticBox("CampDirt", p, new Vector2(10.5f, 9.5f), new Color(0.34f, 0.27f, 0.18f, 0.84f), -44, false);
+            CreateTiledBox("CampDirt", p, new Vector2(10.5f, 9.5f), ProceduralAssetFactory.CobbleDirtGroundTileSprite, new Color(0.39f, 0.31f, 0.21f, 0.88f), -44, false);
 
             // Rail line with sleepers + loaded ore cart
             for (int i = -4; i <= 4; i++)
@@ -1794,7 +1822,7 @@ namespace CircleRoyale
 
             // Canvas tent
             Color canvas = new Color(0.72f, 0.62f, 0.42f);
-            CreateStaticBox("TentFloor", p + new Vector2(-3.2f, 2.2f), new Vector2(4.2f, 3.4f), new Color(0.40f, 0.34f, 0.24f), -41, false);
+            CreateTiledBox("TentFloor", p + new Vector2(-3.2f, 2.2f), new Vector2(4.2f, 3.4f), ProceduralAssetFactory.CarpetTileSprite, new Color(0.46f, 0.39f, 0.28f), -41, false);
             SpawnFurniture(_mapRoot, p + new Vector2(-3.2f, 3.9f), new Vector2(4.2f, 0.35f), canvas, 70f);
             SpawnFurniture(_mapRoot, p + new Vector2(-5.3f, 2.2f), new Vector2(0.35f, 3.4f), canvas, 70f);
             SpawnChest(p + new Vector2(-3.4f, 2.0f));
@@ -1851,11 +1879,11 @@ namespace CircleRoyale
         private void BuildSentryNestMini(Vector2 p)
         {
             Color bag = new Color(0.54f, 0.49f, 0.36f);
-            CreateStaticBox("NestGravel", p, new Vector2(9f, 8f), new Color(0.30f, 0.29f, 0.28f, 0.85f), -44, false);
+            CreateTiledBox("NestGravel", p, new Vector2(9f, 8f), ProceduralAssetFactory.CobbleDirtGroundTileSprite, new Color(0.35f, 0.34f, 0.32f, 0.88f), -44, false);
             SpawnFurniture(_mapRoot, p + new Vector2(0f, 2.6f), new Vector2(5.6f, 0.95f), bag, 150f);
             SpawnFurniture(_mapRoot, p + new Vector2(-2.8f, 0.8f), new Vector2(0.95f, 3.4f), bag, 150f);
             SpawnFurniture(_mapRoot, p + new Vector2(2.8f, 0.8f), new Vector2(0.95f, 3.4f), bag, 150f);
-            CreateStaticBox("AmmoMat", p + new Vector2(0f, 0.9f), new Vector2(2.6f, 2.2f), new Color(0.22f, 0.30f, 0.20f, 0.8f), -42, false);
+            CreateTiledBox("AmmoMat", p + new Vector2(0f, 0.9f), new Vector2(2.6f, 2.2f), ProceduralAssetFactory.CarpetTileSprite, new Color(0.26f, 0.36f, 0.24f, 0.85f), -42, false);
             SpawnChest(p + new Vector2(0f, 1.1f));
             SpawnRandomLooseAmmo(p + new Vector2(1.2f, -0.2f));
             SpawnExplosiveBarrel(_mapRoot, p + new Vector2(4.4f, -0.8f));
@@ -1864,8 +1892,8 @@ namespace CircleRoyale
 
         private void BuildDrillRigMini(Vector2 p)
         {
-            CreateStaticBox("RigPad", p, new Vector2(11.5f, 10f), new Color(0.20f, 0.21f, 0.24f, 0.92f), -44, false);
-            CreateStaticBox("RigHazard", p + new Vector2(0f, -4.4f), new Vector2(11f, 0.5f), new Color(0.84f, 0.66f, 0.14f, 0.75f), -43, false);
+            CreateTiledBox("RigPad", p, new Vector2(11.5f, 10f), ProceduralAssetFactory.MetalGrateFloorSprite, new Color(0.26f, 0.27f, 0.31f, 0.94f), -44, false);
+            CreateTiledBox("RigHazard", p + new Vector2(0f, -4.4f), new Vector2(11f, 0.55f), ProceduralAssetFactory.HazardStripeTileSprite, new Color(0.92f, 0.72f, 0.16f, 0.86f), -43, false);
 
             SpawnFurniture(_mapRoot, p + new Vector2(0f, 0.6f), new Vector2(4.6f, 3.0f), new Color(0.78f, 0.62f, 0.18f), 260f);
             GroundDecor("DrillHead", p + new Vector2(0f, -1.6f), new Vector2(1.5f, 1.2f), ProceduralAssetFactory.SquareSprite, new Color(0.34f, 0.35f, 0.38f), -3);
@@ -2219,43 +2247,55 @@ namespace CircleRoyale
             float h = rect.height;
 
             bool woodFloor = index % 2 == 0;
-            Color floorCol = woodFloor ? new Color(0.55f, 0.42f, 0.28f) : new Color(0.58f, 0.58f, 0.55f);
+            Sprite floorSprite = woodFloor ? ProceduralAssetFactory.WoodPlankFloorTileSprite : ProceduralAssetFactory.StoneTileFloorSprite;
+            Color floorCol = woodFloor ? new Color(0.63f, 0.48f, 0.32f) : new Color(0.65f, 0.65f, 0.61f);
             CreateStaticBox("HouseShadow", center + new Vector2(0.35f, -0.35f), new Vector2(w + 1.2f, h + 1.2f), new Color(0f, 0f, 0f, 0.28f), -42, false, house.transform);
-            CreateStaticBox("Floor", center, new Vector2(w, h), floorCol, -40, false, house.transform);
-            Color carpetCol = woodFloor ? new Color(0.52f, 0.22f, 0.20f, 0.72f) : new Color(0.24f, 0.36f, 0.48f, 0.72f);
-            CreateStaticBox("Carpet", center, new Vector2(w * 0.42f, h * 0.42f), carpetCol, -39, false, house.transform);
+            CreateTiledBox("Floor", center, new Vector2(w, h), floorSprite, floorCol, -40, false, house.transform);
+
+            Color carpetBorderCol = woodFloor ? new Color(0.34f, 0.14f, 0.12f, 0.85f) : new Color(0.15f, 0.24f, 0.34f, 0.85f);
+            Color carpetCol = woodFloor ? new Color(0.62f, 0.26f, 0.23f, 0.86f) : new Color(0.28f, 0.42f, 0.56f, 0.86f);
+            CreateStaticBox("CarpetBorder", center, new Vector2(w * 0.42f + 0.26f, h * 0.42f + 0.26f), carpetBorderCol, -39, false, house.transform);
+            CreateTiledBox("Carpet", center, new Vector2(w * 0.42f, h * 0.42f), ProceduralAssetFactory.CarpetTileSprite, carpetCol, -38, false, house.transform);
 
             float wallThick = 0.55f;
-            Color wallColor = new Color(0.27f, 0.26f, 0.25f);
+            Color wallColor = woodFloor ? new Color(0.41f, 0.35f, 0.31f) : new Color(0.35f, 0.37f, 0.40f);
             float doorWidth = 2.4f;
             const float extWallHp = 440f;
             const float intWallHp = 300f;
 
-            CreateWallWithDoor(house.transform, new Vector2(center.x, rect.yMax), w, wallThick, true, doorWidth, wallColor, extWallHp, addDoor: true);
-            CreateWallWithWindow(house.transform, new Vector2(center.x, rect.yMin), w, wallThick, true, doorWidth, wallColor, extWallHp);
-            CreateWallWithDoor(house.transform, new Vector2(rect.xMin, center.y), h, wallThick, false, doorWidth, wallColor, extWallHp, addDoor: true);
+            CreateWallWithDoor(house.transform, new Vector2(center.x, rect.yMax), w, wallThick, true, doorWidth, wallColor, extWallHp, addDoor: true, wallStyle: WallStyle.Brick);
+            CreateWallWithWindow(house.transform, new Vector2(center.x, rect.yMin), w, wallThick, true, doorWidth, wallColor, extWallHp, WallStyle.Brick);
+            CreateWallWithDoor(house.transform, new Vector2(rect.xMin, center.y), h, wallThick, false, doorWidth, wallColor, extWallHp, addDoor: true, wallStyle: WallStyle.Brick);
             if (index % 3 != 0)
-                CreateWallWithWindow(house.transform, new Vector2(rect.xMax, center.y), h, wallThick, false, doorWidth, wallColor, extWallHp);
+                CreateWallWithWindow(house.transform, new Vector2(rect.xMax, center.y), h, wallThick, false, doorWidth, wallColor, extWallHp, WallStyle.Brick);
             else
-                CreateWallSegment(house.transform, new Vector2(rect.xMax, center.y), new Vector2(wallThick, h), wallColor, extWallHp);
+                CreateWallSegment(house.transform, new Vector2(rect.xMax, center.y), new Vector2(wallThick, h), wallColor, extWallHp, WallStyle.Brick);
+
+            // Architectural corner pillar caps so masonry wall intersections look cleanly mitered
+            Color cornerCol = Color.Lerp(wallColor, Color.black, 0.14f);
+            Vector2 cornerSz = new Vector2(wallThick * 1.14f, wallThick * 1.14f);
+            CreateTiledBox("HouseCornerNW", new Vector2(rect.xMin, rect.yMax), cornerSz, ProceduralAssetFactory.BrickWallTileSprite, cornerCol, 6, false, house.transform);
+            CreateTiledBox("HouseCornerNE", new Vector2(rect.xMax, rect.yMax), cornerSz, ProceduralAssetFactory.BrickWallTileSprite, cornerCol, 6, false, house.transform);
+            CreateTiledBox("HouseCornerSW", new Vector2(rect.xMin, rect.yMin), cornerSz, ProceduralAssetFactory.BrickWallTileSprite, cornerCol, 6, false, house.transform);
+            CreateTiledBox("HouseCornerSE", new Vector2(rect.xMax, rect.yMin), cornerSz, ProceduralAssetFactory.BrickWallTileSprite, cornerCol, 6, false, house.transform);
 
             // Varied interior room layout (2 rooms / 3-room zigzag / T-split / serpentine stubs)
             BuildHouseInterior(house.transform, rect, wallThick, intWallHp);
 
             // Entrance porches + occasional exterior crate for a lived-in look
-            Color porchCol = woodFloor ? new Color(0.40f, 0.30f, 0.20f, 0.9f) : new Color(0.36f, 0.36f, 0.35f, 0.9f);
-            CreateStaticBox("PorchTop", new Vector2(center.x, rect.yMax + 1.1f), new Vector2(doorWidth + 1.8f, 2.0f), porchCol, -41, false, house.transform);
-            CreateStaticBox("PorchLeft", new Vector2(rect.xMin - 1.1f, center.y), new Vector2(2.0f, doorWidth + 1.8f), porchCol, -41, false, house.transform);
+            Color porchCol = woodFloor ? new Color(0.47f, 0.35f, 0.23f, 0.94f) : new Color(0.43f, 0.43f, 0.42f, 0.94f);
+            CreateTiledBox("PorchTop", new Vector2(center.x, rect.yMax + 1.1f), new Vector2(doorWidth + 1.8f, 2.0f), floorSprite, porchCol, -41, false, house.transform);
+            CreateTiledBox("PorchLeft", new Vector2(rect.xMin - 1.1f, center.y), new Vector2(2.0f, doorWidth + 1.8f), floorSprite, porchCol, -41, false, house.transform);
             if (Random.value < 0.5f)
                 SpawnFurniture(house.transform, new Vector2(rect.xMax + 0.95f, rect.yMax - 1.6f), new Vector2(1.1f, 1.1f), new Color(0.46f, 0.33f, 0.18f), 65f);
             if (Random.value < 0.35f)
                 SpawnLampPost(new Vector2(rect.xMin - 1.0f, rect.yMax + 0.6f), 4.5f);
 
             // Interior Furniture (destructible cover)
-            SpawnFurniture(house.transform, new Vector2(rect.xMin + 2.1f, rect.yMax - 2.1f), new Vector2(2.1f, 1.2f), new Color(0.45f, 0.28f, 0.14f), 90f);
-            SpawnFurniture(house.transform, new Vector2(rect.xMax - 2.1f, rect.yMin + 2.0f), new Vector2(2.3f, 1.3f), new Color(0.68f, 0.25f, 0.25f), 110f);
+            SpawnFurniture(house.transform, new Vector2(rect.xMin + 2.1f, rect.yMax - 2.1f), new Vector2(2.1f, 1.2f), new Color(0.48f, 0.31f, 0.16f), 90f);
+            SpawnFurniture(house.transform, new Vector2(rect.xMax - 2.1f, rect.yMin + 2.0f), new Vector2(2.3f, 1.3f), new Color(0.72f, 0.28f, 0.27f), 110f);
             if (Random.value < 0.72f)
-                SpawnFurniture(house.transform, new Vector2(rect.xMax - 2.0f, rect.yMax - 2.0f), new Vector2(1.3f, 1.3f), new Color(0.52f, 0.38f, 0.20f), 80f);
+                SpawnFurniture(house.transform, new Vector2(rect.xMax - 2.0f, rect.yMax - 2.0f), new Vector2(1.3f, 1.3f), new Color(0.56f, 0.41f, 0.22f), 80f);
 
             // Interior Chest(s)
             SpawnChest(new Vector2(rect.xMin + 2.2f, rect.yMin + 2.2f));
@@ -2282,40 +2322,48 @@ namespace CircleRoyale
             float w = rect.width;
             float h = rect.height;
 
-            // Dark steel floor + subtle hazard border
+            // Riveted steel floor deck + industrial hazard stripe
             CreateStaticBox("BunkerShadow", center + new Vector2(0.45f, -0.45f), new Vector2(w + 1.4f, h + 1.4f), new Color(0f, 0f, 0f, 0.38f), -42, false, bunker.transform);
-            CreateStaticBox("BunkerFloor", center, new Vector2(w, h), new Color(0.22f, 0.24f, 0.26f), -40, false, bunker.transform);
-            CreateStaticBox("BunkerPlate", center, new Vector2(w * 0.56f, h * 0.56f), new Color(0.16f, 0.18f, 0.20f), -39, false, bunker.transform);
-            CreateStaticBox("BunkerStripe", center + new Vector2(0f, h * 0.25f), new Vector2(w * 0.50f, 0.30f), new Color(0.84f, 0.66f, 0.14f, 0.72f), -38, false, bunker.transform);
+            CreateTiledBox("BunkerFloor", center, new Vector2(w, h), ProceduralAssetFactory.MetalGrateFloorSprite, new Color(0.28f, 0.30f, 0.33f), -40, false, bunker.transform);
+            CreateTiledBox("BunkerPlate", center, new Vector2(w * 0.56f, h * 0.56f), ProceduralAssetFactory.MetalGrateFloorSprite, new Color(0.21f, 0.23f, 0.26f), -39, false, bunker.transform);
+            CreateTiledBox("BunkerStripe", center + new Vector2(0f, h * 0.25f), new Vector2(w * 0.50f, 0.38f), ProceduralAssetFactory.HazardStripeTileSprite, new Color(0.95f, 0.76f, 0.16f, 0.86f), -38, false, bunker.transform);
 
             float wallThick = 0.85f;
-            Color wallColor = new Color(0.18f, 0.20f, 0.22f);
+            Color wallColor = new Color(0.26f, 0.28f, 0.31f);
             float doorWidth = 2.4f;
             const float extWallHp = 780f;
             const float intWallHp = 480f;
 
-            // Thick reinforced bunker walls with blast doors (no fragile windows)
-            CreateWallWithDoor(bunker.transform, new Vector2(center.x, rect.yMax), w, wallThick, true, doorWidth, wallColor, extWallHp, addDoor: true);
-            CreateWallWithDoor(bunker.transform, new Vector2(center.x, rect.yMin), w, wallThick, true, doorWidth, wallColor, extWallHp, addDoor: true);
-            CreateWallSegment(bunker.transform, new Vector2(rect.xMin, center.y), new Vector2(wallThick, h), wallColor, extWallHp);
-            CreateWallSegment(bunker.transform, new Vector2(rect.xMax, center.y), new Vector2(wallThick, h), wallColor, extWallHp);
+            // Thick reinforced bunker walls with armored blast doors (no fragile windows)
+            CreateWallWithDoor(bunker.transform, new Vector2(center.x, rect.yMax), w, wallThick, true, doorWidth, wallColor, extWallHp, addDoor: true, wallStyle: WallStyle.Bunker, isBunkerDoor: true);
+            CreateWallWithDoor(bunker.transform, new Vector2(center.x, rect.yMin), w, wallThick, true, doorWidth, wallColor, extWallHp, addDoor: true, wallStyle: WallStyle.Bunker, isBunkerDoor: true);
+            CreateWallSegment(bunker.transform, new Vector2(rect.xMin, center.y), new Vector2(wallThick, h), wallColor, extWallHp, WallStyle.Bunker);
+            CreateWallSegment(bunker.transform, new Vector2(rect.xMax, center.y), new Vector2(wallThick, h), wallColor, extWallHp, WallStyle.Bunker);
+
+            // Reinforced armored corner caps
+            Color cornerCol = new Color(0.21f, 0.23f, 0.26f);
+            Vector2 cornerSz = new Vector2(wallThick * 1.12f, wallThick * 1.12f);
+            CreateTiledBox("BunkerCornerNW", new Vector2(rect.xMin, rect.yMax), cornerSz, ProceduralAssetFactory.BunkerWallTileSprite, cornerCol, 6, false, bunker.transform);
+            CreateTiledBox("BunkerCornerNE", new Vector2(rect.xMax, rect.yMax), cornerSz, ProceduralAssetFactory.BunkerWallTileSprite, cornerCol, 6, false, bunker.transform);
+            CreateTiledBox("BunkerCornerSW", new Vector2(rect.xMin, rect.yMin), cornerSz, ProceduralAssetFactory.BunkerWallTileSprite, cornerCol, 6, false, bunker.transform);
+            CreateTiledBox("BunkerCornerSE", new Vector2(rect.xMax, rect.yMin), cornerSz, ProceduralAssetFactory.BunkerWallTileSprite, cornerCol, 6, false, bunker.transform);
 
             // Interior steel bulkhead divider
             bool splitVertical = w >= h;
             if (splitVertical)
             {
                 float splitX = center.x + Random.Range(-0.8f, 0.8f);
-                CreateWallWithDoor(bunker.transform, new Vector2(splitX, center.y), h - wallThick, 0.52f, false, 2.3f, new Color(0.26f, 0.28f, 0.30f), intWallHp, addDoor: false);
+                CreateWallWithDoor(bunker.transform, new Vector2(splitX, center.y), h - wallThick, 0.52f, false, 2.3f, new Color(0.33f, 0.36f, 0.39f), intWallHp, addDoor: false, wallStyle: WallStyle.Bunker);
             }
             else
             {
                 float splitY = center.y + Random.Range(-0.8f, 0.8f);
-                CreateWallWithDoor(bunker.transform, new Vector2(center.x, splitY), w - wallThick, 0.52f, true, 2.3f, new Color(0.26f, 0.28f, 0.30f), intWallHp, addDoor: false);
+                CreateWallWithDoor(bunker.transform, new Vector2(center.x, splitY), w - wallThick, 0.52f, true, 2.3f, new Color(0.33f, 0.36f, 0.39f), intWallHp, addDoor: false, wallStyle: WallStyle.Bunker);
             }
 
             // Military steel crates & server/console racks
-            SpawnFurniture(bunker.transform, new Vector2(rect.xMin + 2.2f, rect.yMax - 2.2f), new Vector2(2.2f, 1.3f), new Color(0.28f, 0.34f, 0.28f), 165f);
-            SpawnFurniture(bunker.transform, new Vector2(rect.xMax - 2.2f, rect.yMin + 2.1f), new Vector2(2.2f, 1.3f), new Color(0.32f, 0.35f, 0.40f), 165f);
+            SpawnFurniture(bunker.transform, new Vector2(rect.xMin + 2.2f, rect.yMax - 2.2f), new Vector2(2.2f, 1.3f), new Color(0.31f, 0.38f, 0.31f), 165f);
+            SpawnFurniture(bunker.transform, new Vector2(rect.xMax - 2.2f, rect.yMin + 2.1f), new Vector2(2.2f, 1.3f), new Color(0.35f, 0.39f, 0.45f), 165f);
 
             // Guaranteed Bunker Chest + optional second high-tier chest
             SpawnChest(new Vector2(rect.xMin + 2.3f, rect.yMin + 2.3f));
@@ -2332,7 +2380,7 @@ namespace CircleRoyale
             Waypoints.Add(new Vector2(center.x, rect.yMin - 2.2f));
         }
 
-        private void CreateWallWithDoor(Transform parent, Vector2 center, float length, float thickness, bool horizontal, float doorWidth, Color color, float wallHp = 0f, bool addDoor = false)
+        private void CreateWallWithDoor(Transform parent, Vector2 center, float length, float thickness, bool horizontal, float doorWidth, Color color, float wallHp = 0f, bool addDoor = false, WallStyle wallStyle = WallStyle.Brick, bool isBunkerDoor = false)
         {
             float segLen = (length - doorWidth) * 0.5f;
             if (segLen <= 0.3f) return;
@@ -2340,22 +2388,22 @@ namespace CircleRoyale
             if (horizontal)
             {
                 float offset = (segLen + doorWidth) * 0.5f;
-                CreateWallSegment(parent, center + new Vector2(-offset, 0), new Vector2(segLen, thickness), color, wallHp);
-                CreateWallSegment(parent, center + new Vector2(offset, 0), new Vector2(segLen, thickness), color, wallHp);
+                CreateWallSegment(parent, center + new Vector2(-offset, 0), new Vector2(segLen, thickness), color, wallHp, wallStyle);
+                CreateWallSegment(parent, center + new Vector2(offset, 0), new Vector2(segLen, thickness), color, wallHp, wallStyle);
             }
             else
             {
                 float offset = (segLen + doorWidth) * 0.5f;
-                CreateWallSegment(parent, center + new Vector2(0, -offset), new Vector2(thickness, segLen), color, wallHp);
-                CreateWallSegment(parent, center + new Vector2(0, offset), new Vector2(thickness, segLen), color, wallHp);
+                CreateWallSegment(parent, center + new Vector2(0, -offset), new Vector2(thickness, segLen), color, wallHp, wallStyle);
+                CreateWallSegment(parent, center + new Vector2(0, offset), new Vector2(thickness, segLen), color, wallHp, wallStyle);
             }
 
             if (addDoor)
-                SpawnDoor(parent, center, doorWidth, horizontal);
+                SpawnDoor(parent, center, doorWidth, horizontal, isBunkerDoor);
         }
 
         // Wall with a doorway gap placed at an arbitrary offset along the wall (not necessarily centered)
-        private void CreateWallWithGap(Transform parent, Vector2 center, float length, float thickness, bool horizontal, float gapOffset, float gapWidth, Color color, float hp)
+        private void CreateWallWithGap(Transform parent, Vector2 center, float length, float thickness, bool horizontal, float gapOffset, float gapWidth, Color color, float hp, WallStyle wallStyle = WallStyle.Interior)
         {
             float half = length * 0.5f;
             float maxOff = Mathf.Max(0f, half - gapWidth * 0.5f - 0.6f);
@@ -2368,12 +2416,12 @@ namespace CircleRoyale
             if (len1 > 0.3f)
             {
                 float mid = (-half + gA) * 0.5f;
-                CreateWallSegment(parent, center + (horizontal ? new Vector2(mid, 0f) : new Vector2(0f, mid)), horizontal ? new Vector2(len1, thickness) : new Vector2(thickness, len1), color, hp);
+                CreateWallSegment(parent, center + (horizontal ? new Vector2(mid, 0f) : new Vector2(0f, mid)), horizontal ? new Vector2(len1, thickness) : new Vector2(thickness, len1), color, hp, wallStyle);
             }
             if (len2 > 0.3f)
             {
                 float mid = (gB + half) * 0.5f;
-                CreateWallSegment(parent, center + (horizontal ? new Vector2(mid, 0f) : new Vector2(0f, mid)), horizontal ? new Vector2(len2, thickness) : new Vector2(thickness, len2), color, hp);
+                CreateWallSegment(parent, center + (horizontal ? new Vector2(mid, 0f) : new Vector2(0f, mid)), horizontal ? new Vector2(len2, thickness) : new Vector2(thickness, len2), color, hp, wallStyle);
             }
         }
 
@@ -2382,7 +2430,7 @@ namespace CircleRoyale
             Vector2 c = rect.center;
             float w = rect.width;
             float h = rect.height;
-            Color col = new Color(0.38f, 0.36f, 0.34f);
+            Color col = new Color(0.47f, 0.44f, 0.41f);
             const float th = 0.42f;
             const float gap = 2.2f;
             bool alongX = w >= h;
@@ -2393,9 +2441,9 @@ namespace CircleRoyale
             void Part(float t, float gapFrac)
             {
                 if (alongX)
-                    CreateWallWithGap(parent, new Vector2(c.x + t * w, c.y), h - wallThick, th, false, gapFrac * h, gap, col, hp);
+                    CreateWallWithGap(parent, new Vector2(c.x + t * w, c.y), h - wallThick, th, false, gapFrac * h, gap, col, hp, WallStyle.Interior);
                 else
-                    CreateWallWithGap(parent, new Vector2(c.x, c.y + t * h), w - wallThick, th, true, gapFrac * w, gap, col, hp);
+                    CreateWallWithGap(parent, new Vector2(c.x, c.y + t * h), w - wallThick, th, true, gapFrac * w, gap, col, hp, WallStyle.Interior);
             }
 
             switch (layout)
@@ -2420,7 +2468,7 @@ namespace CircleRoyale
                         float far = t < 0f ? rect.xMax - wallThick * 0.5f : rect.xMin + wallThick * 0.5f;
                         float len = Mathf.Abs(far - x0) - th;
                         if (len > 3f)
-                            CreateWallWithGap(parent, new Vector2((x0 + far) * 0.5f, c.y + s2 * 0.24f * h), len, th, true, Random.Range(-0.15f, 0.15f) * len, gap, col, hp);
+                            CreateWallWithGap(parent, new Vector2((x0 + far) * 0.5f, c.y + s2 * 0.24f * h), len, th, true, Random.Range(-0.15f, 0.15f) * len, gap, col, hp, WallStyle.Interior);
                     }
                     else
                     {
@@ -2428,7 +2476,7 @@ namespace CircleRoyale
                         float far = t < 0f ? rect.yMax - wallThick * 0.5f : rect.yMin + wallThick * 0.5f;
                         float len = Mathf.Abs(far - y0) - th;
                         if (len > 3f)
-                            CreateWallWithGap(parent, new Vector2(c.x + s2 * 0.24f * w, (y0 + far) * 0.5f), len, th, false, Random.Range(-0.15f, 0.15f) * len, gap, col, hp);
+                            CreateWallWithGap(parent, new Vector2(c.x + s2 * 0.24f * w, (y0 + far) * 0.5f), len, th, false, Random.Range(-0.15f, 0.15f) * len, gap, col, hp, WallStyle.Interior);
                     }
                     break;
                 }
@@ -2438,60 +2486,74 @@ namespace CircleRoyale
                     if (alongX)
                     {
                         float len = h * 0.38f;
-                        CreateWallSegment(parent, new Vector2(c.x - 0.22f * w, rect.yMax - wallThick * 0.5f - len * 0.5f), new Vector2(th, len), col, hp);
-                        CreateWallSegment(parent, new Vector2(c.x + 0.22f * w, rect.yMin + wallThick * 0.5f + len * 0.5f), new Vector2(th, len), col, hp);
+                        CreateWallSegment(parent, new Vector2(c.x - 0.22f * w, rect.yMax - wallThick * 0.5f - len * 0.5f), new Vector2(th, len), col, hp, WallStyle.Interior);
+                        CreateWallSegment(parent, new Vector2(c.x + 0.22f * w, rect.yMin + wallThick * 0.5f + len * 0.5f), new Vector2(th, len), col, hp, WallStyle.Interior);
                     }
                     else
                     {
                         float len = w * 0.38f;
-                        CreateWallSegment(parent, new Vector2(rect.xMin + wallThick * 0.5f + len * 0.5f, c.y - 0.22f * h), new Vector2(len, th), col, hp);
-                        CreateWallSegment(parent, new Vector2(rect.xMax - wallThick * 0.5f - len * 0.5f, c.y + 0.22f * h), new Vector2(len, th), col, hp);
+                        CreateWallSegment(parent, new Vector2(rect.xMin + wallThick * 0.5f + len * 0.5f, c.y - 0.22f * h), new Vector2(len, th), col, hp, WallStyle.Interior);
+                        CreateWallSegment(parent, new Vector2(rect.xMax - wallThick * 0.5f - len * 0.5f, c.y + 0.22f * h), new Vector2(len, th), col, hp, WallStyle.Interior);
                     }
-                    CreateWallSegment(parent, c + new Vector2(sgn * 0.6f, 0f), new Vector2(1.1f, 1.1f), col, hp);
+                    CreateWallSegment(parent, c + new Vector2(sgn * 0.6f, 0f), new Vector2(1.1f, 1.1f), col, hp, WallStyle.Brick);
                     break;
                 }
             }
         }
 
-        private void CreateWallWithWindow(Transform parent, Vector2 center, float length, float thickness, bool horizontal, float winWidth, Color color, float wallHp)
+        private void CreateWallWithWindow(Transform parent, Vector2 center, float length, float thickness, bool horizontal, float winWidth, Color color, float wallHp, WallStyle wallStyle = WallStyle.Brick)
         {
             float segLen = (length - winWidth) * 0.5f;
             if (segLen <= 0.3f)
             {
-                CreateWallSegment(parent, center, horizontal ? new Vector2(length, thickness) : new Vector2(thickness, length), color, wallHp);
+                CreateWallSegment(parent, center, horizontal ? new Vector2(length, thickness) : new Vector2(thickness, length), color, wallHp, wallStyle);
                 return;
             }
 
             if (horizontal)
             {
                 float offset = (segLen + winWidth) * 0.5f;
-                CreateWallSegment(parent, center + new Vector2(-offset, 0), new Vector2(segLen, thickness), color, wallHp);
-                CreateWallSegment(parent, center + new Vector2(offset, 0), new Vector2(segLen, thickness), color, wallHp);
-                SpawnGlassWindow(parent, center, new Vector2(winWidth, thickness * 0.52f));
+                CreateWallSegment(parent, center + new Vector2(-offset, 0), new Vector2(segLen, thickness), color, wallHp, wallStyle);
+                CreateWallSegment(parent, center + new Vector2(offset, 0), new Vector2(segLen, thickness), color, wallHp, wallStyle);
+                SpawnGlassWindow(parent, center, new Vector2(winWidth, thickness * 0.54f));
             }
             else
             {
                 float offset = (segLen + winWidth) * 0.5f;
-                CreateWallSegment(parent, center + new Vector2(0, -offset), new Vector2(thickness, segLen), color, wallHp);
-                CreateWallSegment(parent, center + new Vector2(0, offset), new Vector2(thickness, segLen), color, wallHp);
-                SpawnGlassWindow(parent, center, new Vector2(thickness * 0.52f, winWidth));
+                CreateWallSegment(parent, center + new Vector2(0, -offset), new Vector2(thickness, segLen), color, wallHp, wallStyle);
+                CreateWallSegment(parent, center + new Vector2(0, offset), new Vector2(thickness, segLen), color, wallHp, wallStyle);
+                SpawnGlassWindow(parent, center, new Vector2(thickness * 0.54f, winWidth));
             }
         }
 
         private void SpawnGlassWindow(Transform parent, Vector2 pos, Vector2 size)
         {
-            GameObject win = CreateStaticBox("WindowGlass", pos, size, new Color(0.56f, 0.86f, 0.98f, 0.62f), 4, true, parent);
+            bool horiz = size.x >= size.y;
+            GameObject win = new GameObject("WindowGlass");
+            win.transform.SetParent(parent != null ? parent : _mapRoot);
+            win.transform.position = pos;
+            win.transform.localScale = Vector3.one;
             win.tag = "Obstacle";
             win.layer = GameLayers.RockLayer; // Fog of War sees straight through intact glass windows!
-            var dp = win.AddComponent<DestructibleProp>();
-            dp.Init(35f, win.GetComponent<SpriteRenderer>(), blocksLos: false, isGlass: true);
 
-            // Crisp dark window frame bar across the glass
-            bool horiz = size.x >= size.y;
-            CreateStaticBox("WinFrame", pos, horiz ? new Vector2(0.14f, size.y * 1.3f) : new Vector2(size.x * 1.3f, 0.14f), new Color(0.18f, 0.19f, 0.22f), 5, false, parent);
+            var sr = win.AddComponent<SpriteRenderer>();
+            sr.sprite = horiz ? ProceduralAssetFactory.WindowGlassSprite : ProceduralAssetFactory.WindowGlassVertSprite;
+            sr.drawMode = SpriteDrawMode.Sliced;
+            sr.size = size;
+            sr.color = new Color(0.64f, 0.90f, 1.0f, 0.88f);
+            sr.sortingOrder = 4;
+
+            var col = win.AddComponent<BoxCollider2D>();
+            col.size = size;
+
+            var dp = win.AddComponent<DestructibleProp>();
+            dp.Init(35f, sr, blocksLos: false, isGlass: true);
+
+            // Crisp dark window frame mullion across the glass
+            CreateStaticBox("WinFrame", pos, horiz ? new Vector2(0.14f, size.y * 1.28f) : new Vector2(size.x * 1.28f, 0.14f), new Color(0.18f, 0.19f, 0.22f), 5, false, parent);
         }
 
-        private void SpawnDoor(Transform parent, Vector2 center, float width, bool horizontal)
+        private void SpawnDoor(Transform parent, Vector2 center, float width, bool horizontal, bool isBunkerDoor = false)
         {
             GameObject doorRoot = new GameObject("Door");
             doorRoot.transform.SetParent(parent);
@@ -2502,9 +2564,9 @@ namespace CircleRoyale
             trig.radius = 1.45f;
 
             // Doorframe posts so doorways pop visually
-            Color frameCol = new Color(0.20f, 0.15f, 0.11f);
+            Color frameCol = isBunkerDoor ? new Color(0.16f, 0.18f, 0.22f) : new Color(0.22f, 0.16f, 0.11f);
             Vector2 postOffset = horizontal ? new Vector2(width * 0.5f, 0f) : new Vector2(0f, width * 0.5f);
-            Vector2 postSize = horizontal ? new Vector2(0.18f, 0.65f) : new Vector2(0.65f, 0.18f);
+            Vector2 postSize = horizontal ? new Vector2(0.20f, 0.68f) : new Vector2(0.68f, 0.20f);
             CreateStaticBox("DoorPostA", center - postOffset, postSize, frameCol, 6, false, doorRoot.transform);
             CreateStaticBox("DoorPostB", center + postOffset, postSize, frameCol, 6, false, doorRoot.transform);
 
@@ -2512,25 +2574,32 @@ namespace CircleRoyale
             hinge.transform.SetParent(doorRoot.transform);
             hinge.transform.localPosition = horizontal ? new Vector3(-width * 0.48f, 0f, 0f) : new Vector3(0f, -width * 0.48f, 0f);
 
+            Vector2 panelSize = horizontal ? new Vector2(width * 0.94f, 0.26f) : new Vector2(0.26f, width * 0.94f);
             GameObject panel = new GameObject("DoorPanel");
             panel.transform.SetParent(hinge.transform);
             panel.transform.localPosition = horizontal ? new Vector3(width * 0.48f, 0f, 0f) : new Vector3(0f, width * 0.48f, 0f);
-            panel.transform.localScale = horizontal ? new Vector3(width * 0.94f, 0.24f, 1f) : new Vector3(0.24f, width * 0.94f, 1f);
+            panel.transform.localScale = Vector3.one;
             panel.tag = "Obstacle";
 
             var sr = panel.AddComponent<SpriteRenderer>();
-            sr.sprite = ProceduralAssetFactory.SquareSprite;
-            sr.color = new Color(0.56f, 0.36f, 0.18f);
+            sr.sprite = isBunkerDoor
+                ? (horizontal ? ProceduralAssetFactory.BunkerDoorPanelSprite : ProceduralAssetFactory.BunkerDoorPanelVertSprite)
+                : (horizontal ? ProceduralAssetFactory.WoodDoorPanelSprite : ProceduralAssetFactory.WoodDoorPanelVertSprite);
+            sr.drawMode = SpriteDrawMode.Sliced;
+            sr.size = panelSize;
+            sr.color = isBunkerDoor ? new Color(0.46f, 0.51f, 0.58f) : new Color(0.66f, 0.43f, 0.23f);
             sr.sortingOrder = 6;
 
-            // Brass door handle
+            // Brass / steel door handle
             GameObject handle = new GameObject("DoorHandle");
             handle.transform.SetParent(panel.transform);
-            handle.transform.localPosition = horizontal ? new Vector3(0.32f, 0.35f, 0f) : new Vector3(0.35f, 0.32f, 0f);
-            handle.transform.localScale = new Vector3(0.14f, 0.40f, 1f);
+            handle.transform.localPosition = horizontal
+                ? new Vector3(panelSize.x * 0.34f, 0.09f, 0f)
+                : new Vector3(0.09f, panelSize.y * 0.34f, 0f);
+            handle.transform.localScale = horizontal ? new Vector3(0.28f, 0.11f, 1f) : new Vector3(0.11f, 0.28f, 1f);
             var hSr = handle.AddComponent<SpriteRenderer>();
             hSr.sprite = ProceduralAssetFactory.SquareSprite;
-            hSr.color = new Color(0.94f, 0.80f, 0.32f);
+            hSr.color = isBunkerDoor ? new Color(0.84f, 0.90f, 0.96f) : new Color(0.95f, 0.80f, 0.32f);
             hSr.sortingOrder = 7;
 
             // Floating [E] badge on closed doors
@@ -2548,16 +2617,25 @@ namespace CircleRoyale
             if (mr != null) mr.sortingOrder = 14;
 
             var solidCol = panel.AddComponent<BoxCollider2D>();
+            solidCol.size = panelSize;
             var dp = panel.AddComponent<DestructibleProp>();
-            dp.Init(130f, sr, true, breachable: true);
+            dp.Init(isBunkerDoor ? 190f : 130f, sr, true, breachable: true);
 
             var hd = doorRoot.AddComponent<HouseDoor>();
             hd.Init(hinge.transform, solidCol, badge);
         }
 
-        private void CreateWallSegment(Transform parent, Vector2 pos, Vector2 size, Color color, float destructibleHp = 0f)
+        private void CreateWallSegment(Transform parent, Vector2 pos, Vector2 size, Color color, float destructibleHp = 0f, WallStyle wallStyle = WallStyle.Brick)
         {
-            GameObject wall = CreateStaticBox("Wall", pos, size, color, 5, true, parent);
+            bool vertical = size.y > size.x * 1.1f;
+            Sprite wallSprite = wallStyle switch
+            {
+                WallStyle.Interior => vertical ? ProceduralAssetFactory.InteriorWallTileVertSprite : ProceduralAssetFactory.InteriorWallTileSprite,
+                WallStyle.Bunker => vertical ? ProceduralAssetFactory.BunkerWallTileVertSprite : ProceduralAssetFactory.BunkerWallTileSprite,
+                _ => vertical ? ProceduralAssetFactory.BrickWallTileVertSprite : ProceduralAssetFactory.BrickWallTileSprite
+            };
+
+            GameObject wall = CreateTiledBox("Wall", pos, size, wallSprite, color, 5, true, parent);
             wall.tag = "Wall";
             if (destructibleHp > 0f)
             {
@@ -2568,7 +2646,7 @@ namespace CircleRoyale
 
         private void SpawnFurniture(Transform parent, Vector2 pos, Vector2 size, Color color, float hp)
         {
-            GameObject prop = CreateStaticBox("Furniture", pos, size, color, -5, true, parent);
+            GameObject prop = CreateTiledBox("Furniture", pos, size, ProceduralAssetFactory.FurnitureCrateTileSprite, color, -5, true, parent);
             prop.tag = "Obstacle";
             var dp = prop.AddComponent<DestructibleProp>();
             dp.Init(hp, prop.GetComponent<SpriteRenderer>(), true);
@@ -2781,19 +2859,38 @@ namespace CircleRoyale
 
         private void CreateExtraChestsAndLooseLoot()
         {
-            for (int i = 0; i < extraWildChests; i++)
+            if (!disableChests)
             {
-                Vector2 pos = FindClearPoint(2.0f);
-                SpawnChest(pos);
+                for (int i = 0; i < extraWildChests; i++)
+                {
+                    Vector2 pos = FindClearPoint(2.0f);
+                    SpawnChest(pos);
+                }
+            }
+            else
+            {
+                // Guarantee every weapon category/model is represented at least once on the FFA map floor
+                var allWeapons = WeaponDatabase.Instance.weapons;
+                for (int i = 0; i < allWeapons.Count; i++)
+                {
+                    var w = allWeapons[i];
+                    if (w == null || w.id == "melee_knife") continue;
+                    Vector2 pos = FindClearPoint(1.0f);
+                    ItemRarity rar = WeaponDatabase.RollRarity(Random.value < 0.45f);
+                    int amt = w.maxStackCount > 1 ? Random.Range(1, w.maxStackCount + 1) : w.magazineSize;
+                    PickupItem.SpawnWeapon(pos, w, rar, amt);
+                }
             }
 
             for (int i = 0; i < looseLootCount; i++)
             {
                 Vector2 pos = FindClearPoint(1.2f);
                 float roll = Random.value;
-                if (roll < 0.44f)
-                    SpawnRandomLooseLoot(pos, false);
-                else if (roll < 0.84f)
+                float weaponChance = disableChests ? 0.68f : 0.44f;
+                float healEnd = disableChests ? 0.90f : 0.84f;
+                if (roll < weaponChance)
+                    SpawnRandomLooseLoot(pos, disableChests);
+                else if (roll < healEnd)
                     SpawnRandomLooseHeal(pos);
                 else
                     SpawnRandomLooseAmmo(pos);
@@ -2828,9 +2925,11 @@ namespace CircleRoyale
 
         public Vector2 FindClearPoint(float checkRadius)
         {
-            for (int i = 0; i < 60; i++)
+            float margin = Mathf.Min(10f, HalfSize * 0.14f);
+            for (int i = 0; i < 100; i++)
             {
-                Vector2 pos = new Vector2(Random.Range(-HalfSize + 10f, HalfSize - 10f), Random.Range(-HalfSize + 10f, HalfSize - 10f));
+                Vector2 pos = new Vector2(Random.Range(-HalfSize + margin, HalfSize - margin), Random.Range(-HalfSize + margin, HalfSize - margin));
+                if (!IsInsidePlayableMap(pos, 2.5f)) continue;
                 if (Physics2D.OverlapCircle(pos, checkRadius) == null)
                     return pos;
             }
@@ -2840,7 +2939,7 @@ namespace CircleRoyale
         public List<Vector2> GenerateBalancedSpawnPoints(int count)
         {
             List<Vector2> spawns = new List<Vector2>(count);
-            float margin = 14f;
+            float margin = denseFfaLayout ? 9f : 14f;
             float usable = Mathf.Max(40f, (HalfSize - margin) * 2f);
 
             // Stratified jittered grid guarantees even map-wide spread instead of random clustering
@@ -2865,7 +2964,9 @@ namespace CircleRoyale
                 (cells[i], cells[j]) = (cells[j], cells[i]);
             }
 
-            float minSpacing = Mathf.Clamp(Mathf.Sqrt((usable * usable) / Mathf.Max(1, count)) * 0.72f, 24f, 65f);
+            float minSpacing = denseFfaLayout
+                ? Mathf.Clamp(Mathf.Sqrt((usable * usable) / Mathf.Max(1, count)) * 0.65f, 12f, 36f)
+                : Mathf.Clamp(Mathf.Sqrt((usable * usable) / Mathf.Max(1, count)) * 0.72f, 24f, 65f);
 
             // Pass 1: pick one clear point per shuffled grid cell respecting minSpacing
             for (int i = 0; i < cells.Count && spawns.Count < count; i++)
@@ -2963,6 +3064,14 @@ namespace CircleRoyale
 
         private void SpawnChest(Vector2 pos)
         {
+            if (disableChests)
+            {
+                if (Physics2D.OverlapCircle(pos, 0.55f) != null) return;
+                SpawnRandomLooseLoot(pos, true);
+                if (Random.value < 0.55f)
+                    SpawnRandomLooseHeal(pos + new Vector2(0.5f, -0.35f));
+                return;
+            }
             if (Physics2D.OverlapCircle(pos, 0.7f) != null) return;
             GameObject go = new GameObject("LootChest");
             go.transform.SetParent(_mapRoot);
@@ -2973,8 +3082,8 @@ namespace CircleRoyale
 
         private void SpawnRandomLooseLoot(Vector2 pos, bool indoor)
         {
-            var weapon = WeaponDatabase.Instance.GetRandomWeapon(allowHighTier: indoor || Random.value < 0.45f);
-            var rarity = WeaponDatabase.RollRarity(indoor && Random.value < 0.35f);
+            var weapon = WeaponDatabase.Instance.GetRandomWeapon(allowHighTier: disableChests || indoor || Random.value < 0.45f, allowMelee: true);
+            var rarity = WeaponDatabase.RollRarity((disableChests || indoor) && Random.value < 0.42f);
             PickupItem.SpawnWeapon(pos, weapon, rarity, weapon.maxStackCount > 1 ? Random.Range(1, weapon.maxStackCount + 1) : weapon.magazineSize);
         }
 
@@ -2990,6 +3099,29 @@ namespace CircleRoyale
                 _ => 1
             };
             PickupItem.SpawnHeal(pos, heal, count);
+        }
+
+        private GameObject CreateTiledBox(string name, Vector2 pos, Vector2 size, Sprite sprite, Color color, int sortingOrder, bool addCollider, Transform parent = null)
+        {
+            GameObject go = new GameObject(name);
+            go.transform.SetParent(parent != null ? parent : _mapRoot);
+            go.transform.position = pos;
+            go.transform.localScale = Vector3.one;
+
+            var sr = go.AddComponent<SpriteRenderer>();
+            sr.sprite = sprite != null ? sprite : ProceduralAssetFactory.SquareSprite;
+            sr.drawMode = SpriteDrawMode.Tiled;
+            sr.tileMode = SpriteTileMode.Continuous;
+            sr.size = size;
+            sr.color = color;
+            sr.sortingOrder = sortingOrder;
+
+            if (addCollider)
+            {
+                var col = go.AddComponent<BoxCollider2D>();
+                col.size = size;
+            }
+            return go;
         }
 
         private GameObject CreateStaticBox(string name, Vector2 pos, Vector2 size, Color color, int sortingOrder, bool addCollider, Transform parent = null)

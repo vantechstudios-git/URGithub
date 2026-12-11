@@ -76,6 +76,21 @@ namespace CircleRoyale
             return id != null && _healMap.TryGetValue(id, out var h) ? h : null;
         }
 
+        public int GetHealIndex(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return -1;
+            for (int i = 0; i < healItems.Count; i++)
+            {
+                if (healItems[i] != null && healItems[i].id == id) return i;
+            }
+            return -1;
+        }
+
+        public HealItemDefinition GetHealByIndex(int index)
+        {
+            return index >= 0 && index < healItems.Count ? healItems[index] : null;
+        }
+
         public WeaponDefinition GetRandomWeapon(bool allowHighTier = true, bool allowMelee = true)
         {
             if (weapons.Count == 0) PopulateDefaults();
@@ -320,27 +335,27 @@ namespace CircleRoyale
             {
                 id = "ar_m4a1", displayName = "M4A1 Carbine", category = WeaponCategory.AssaultRifle,
                 fireMode = WeaponFireMode.FullAuto, ammoType = AmmoType.Medium,
-                baseDamage = 13.5f, fireRate = 7.8f, magazineSize = 30, reloadTime = 1.95f,
-                projectileSpeed = 48f, range = 28f, spreadDegrees = 2.8f, moveSpeedMultiplier = 0.96f,
-                noiseRadius = 28f, botPreferredMinRange = 5f, botPreferredMaxRange = 22f, dropWeight = 1.35f,
+                baseDamage = 15.5f, fireRate = 7.8f, magazineSize = 30, reloadTime = 1.95f,
+                projectileSpeed = 50f, range = 32f, spreadDegrees = 2.6f, moveSpeedMultiplier = 0.96f,
+                noiseRadius = 28f, botPreferredMinRange = 5f, botPreferredMaxRange = 25f, dropWeight = 1.35f,
                 bodyColor = new Color(0.24f, 0.25f, 0.27f), barrelLength = 0.78f, barrelWidth = 0.15f
             });
             weapons.Add(new WeaponDefinition
             {
                 id = "ar_ak74", displayName = "AK-74 Heavy", category = WeaponCategory.AssaultRifle,
                 fireMode = WeaponFireMode.FullAuto, ammoType = AmmoType.Medium,
-                baseDamage = 16.5f, fireRate = 6.2f, magazineSize = 30, reloadTime = 2.15f,
-                projectileSpeed = 47f, range = 27f, spreadDegrees = 3.6f, moveSpeedMultiplier = 0.95f,
-                noiseRadius = 31f, botPreferredMinRange = 5f, botPreferredMaxRange = 21f, dropWeight = 1.25f,
+                baseDamage = 19.0f, fireRate = 6.2f, magazineSize = 30, reloadTime = 2.15f,
+                projectileSpeed = 49f, range = 31f, spreadDegrees = 3.4f, moveSpeedMultiplier = 0.95f,
+                noiseRadius = 31f, botPreferredMinRange = 5f, botPreferredMaxRange = 24f, dropWeight = 1.25f,
                 bodyColor = new Color(0.46f, 0.29f, 0.17f), barrelLength = 0.80f, barrelWidth = 0.15f
             });
             weapons.Add(new WeaponDefinition
             {
                 id = "ar_scar", displayName = "SCAR-L Precision", category = WeaponCategory.AssaultRifle,
                 fireMode = WeaponFireMode.FullAuto, ammoType = AmmoType.Medium,
-                baseDamage = 15.5f, fireRate = 7.0f, magazineSize = 30, reloadTime = 1.85f,
-                projectileSpeed = 50f, range = 30f, spreadDegrees = 2.1f, moveSpeedMultiplier = 0.96f,
-                noiseRadius = 29f, botPreferredMinRange = 6f, botPreferredMaxRange = 24f, dropWeight = 0.95f,
+                baseDamage = 17.5f, fireRate = 7.0f, magazineSize = 30, reloadTime = 1.85f,
+                projectileSpeed = 52f, range = 34f, spreadDegrees = 2.0f, moveSpeedMultiplier = 0.96f,
+                noiseRadius = 29f, botPreferredMinRange = 6f, botPreferredMaxRange = 27f, dropWeight = 0.95f,
                 bodyColor = new Color(0.76f, 0.67f, 0.45f), barrelLength = 0.80f, barrelWidth = 0.15f
             });
             weapons.Add(new WeaponDefinition
@@ -348,9 +363,9 @@ namespace CircleRoyale
                 id = "ar_pulse", displayName = "Puls-Gewehr X-12", category = WeaponCategory.AssaultRifle,
                 fireMode = WeaponFireMode.FullAuto, ammoType = AmmoType.Medium,
                 specialEffect = WeaponSpecialEffect.PiercingLaser, pierceCount = 1,
-                baseDamage = 14.5f, fireRate = 6.8f, magazineSize = 28, reloadTime = 1.9f,
-                projectileSpeed = 72f, range = 33f, spreadDegrees = 1.6f, moveSpeedMultiplier = 0.97f,
-                noiseRadius = 25f, botPreferredMinRange = 6f, botPreferredMaxRange = 26f, dropWeight = 0.60f,
+                baseDamage = 16.5f, fireRate = 6.8f, magazineSize = 28, reloadTime = 1.9f,
+                projectileSpeed = 74f, range = 36f, spreadDegrees = 1.5f, moveSpeedMultiplier = 0.97f,
+                noiseRadius = 25f, botPreferredMinRange = 6f, botPreferredMaxRange = 28f, dropWeight = 0.60f,
                 bodyColor = new Color(0.24f, 0.30f, 0.38f), accentColor = new Color(0.28f, 0.95f, 1.0f),
                 barrelLength = 0.82f, barrelWidth = 0.15f
             });
@@ -358,10 +373,10 @@ namespace CircleRoyale
             {
                 id = "ar_inferno", displayName = "Inferno-Sturmgewehr", category = WeaponCategory.AssaultRifle,
                 fireMode = WeaponFireMode.FullAuto, ammoType = AmmoType.Medium,
-                specialEffect = WeaponSpecialEffect.Burn, specialPower = 6.5f,
-                baseDamage = 13.5f, fireRate = 6.6f, magazineSize = 28, reloadTime = 2.0f,
-                projectileSpeed = 48f, range = 28f, spreadDegrees = 2.9f, moveSpeedMultiplier = 0.96f,
-                noiseRadius = 29f, botPreferredMinRange = 5f, botPreferredMaxRange = 22f, dropWeight = 0.62f,
+                specialEffect = WeaponSpecialEffect.Burn, specialPower = 7.5f,
+                baseDamage = 15.0f, fireRate = 6.6f, magazineSize = 28, reloadTime = 2.0f,
+                projectileSpeed = 50f, range = 32f, spreadDegrees = 2.7f, moveSpeedMultiplier = 0.96f,
+                noiseRadius = 29f, botPreferredMinRange = 5f, botPreferredMaxRange = 25f, dropWeight = 0.62f,
                 bodyColor = new Color(0.42f, 0.18f, 0.14f), accentColor = new Color(1.0f, 0.48f, 0.12f),
                 barrelLength = 0.80f, barrelWidth = 0.15f
             });
@@ -446,18 +461,18 @@ namespace CircleRoyale
             {
                 id = "single_sks", displayName = "SKS Classic", category = WeaponCategory.SingleShotRifle,
                 fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.Medium,
-                baseDamage = 23f, fireRate = 4.0f, magazineSize = 12, reloadTime = 1.9f,
-                projectileSpeed = 54f, range = 33f, spreadDegrees = 1.5f, moveSpeedMultiplier = 0.96f,
-                noiseRadius = 29f, botPreferredMinRange = 8f, botPreferredMaxRange = 26f, dropWeight = 0.95f,
+                baseDamage = 26f, fireRate = 4.0f, magazineSize = 12, reloadTime = 1.9f,
+                projectileSpeed = 55f, range = 35f, spreadDegrees = 1.4f, moveSpeedMultiplier = 0.96f,
+                noiseRadius = 29f, botPreferredMinRange = 8f, botPreferredMaxRange = 28f, dropWeight = 0.95f,
                 bodyColor = new Color(0.50f, 0.33f, 0.20f), barrelLength = 0.84f, barrelWidth = 0.13f
             });
             weapons.Add(new WeaponDefinition
             {
                 id = "single_fal", displayName = "FAL Battle Rifle", category = WeaponCategory.SingleShotRifle,
                 fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.Medium,
-                baseDamage = 26f, fireRate = 3.5f, magazineSize = 16, reloadTime = 2.1f,
-                projectileSpeed = 55f, range = 34f, spreadDegrees = 1.7f, moveSpeedMultiplier = 0.95f,
-                noiseRadius = 31f, botPreferredMinRange = 8f, botPreferredMaxRange = 27f, dropWeight = 0.85f,
+                baseDamage = 29f, fireRate = 3.5f, magazineSize = 16, reloadTime = 2.1f,
+                projectileSpeed = 56f, range = 36f, spreadDegrees = 1.6f, moveSpeedMultiplier = 0.95f,
+                noiseRadius = 31f, botPreferredMinRange = 8f, botPreferredMaxRange = 29f, dropWeight = 0.85f,
                 bodyColor = new Color(0.25f, 0.26f, 0.26f), barrelLength = 0.86f, barrelWidth = 0.14f
             });
             weapons.Add(new WeaponDefinition
@@ -465,9 +480,9 @@ namespace CircleRoyale
                 id = "single_gauss", displayName = "Gauss-Karabiner", category = WeaponCategory.SingleShotRifle,
                 fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.Medium,
                 specialEffect = WeaponSpecialEffect.PiercingLaser, pierceCount = 2,
-                baseDamage = 29f, fireRate = 2.9f, magazineSize = 10, reloadTime = 2.0f,
-                projectileSpeed = 84f, range = 38f, spreadDegrees = 0.8f, moveSpeedMultiplier = 0.96f,
-                noiseRadius = 29f, botPreferredMinRange = 9f, botPreferredMaxRange = 29f, dropWeight = 0.55f,
+                baseDamage = 32f, fireRate = 2.9f, magazineSize = 10, reloadTime = 2.0f,
+                projectileSpeed = 84f, range = 40f, spreadDegrees = 0.8f, moveSpeedMultiplier = 0.96f,
+                noiseRadius = 29f, botPreferredMinRange = 9f, botPreferredMaxRange = 31f, dropWeight = 0.55f,
                 bodyColor = new Color(0.22f, 0.32f, 0.42f), accentColor = new Color(0.32f, 0.94f, 1.0f),
                 barrelLength = 0.88f, barrelWidth = 0.14f
             });
@@ -476,9 +491,9 @@ namespace CircleRoyale
                 id = "single_bloodmoon", displayName = "Blutmond-Repetierer", category = WeaponCategory.SingleShotRifle,
                 fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.Medium,
                 specialEffect = WeaponSpecialEffect.Lifesteal, specialPower = 0.32f,
-                baseDamage = 24f, fireRate = 3.6f, magazineSize = 12, reloadTime = 1.95f,
-                projectileSpeed = 56f, range = 33f, spreadDegrees = 1.2f, moveSpeedMultiplier = 0.97f,
-                noiseRadius = 27f, botPreferredMinRange = 8f, botPreferredMaxRange = 26f, dropWeight = 0.52f,
+                baseDamage = 27f, fireRate = 3.6f, magazineSize = 12, reloadTime = 1.95f,
+                projectileSpeed = 57f, range = 35f, spreadDegrees = 1.2f, moveSpeedMultiplier = 0.97f,
+                noiseRadius = 27f, botPreferredMinRange = 8f, botPreferredMaxRange = 28f, dropWeight = 0.52f,
                 bodyColor = new Color(0.38f, 0.14f, 0.18f), accentColor = new Color(0.96f, 0.22f, 0.36f),
                 barrelLength = 0.85f, barrelWidth = 0.13f
             });
@@ -488,7 +503,7 @@ namespace CircleRoyale
             {
                 id = "dmr_mk14", displayName = "Mk14 EBR", category = WeaponCategory.DMR,
                 fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.Heavy,
-                baseDamage = 31f, fireRate = 3.0f, magazineSize = 10, reloadTime = 2.2f,
+                baseDamage = 33f, fireRate = 3.0f, magazineSize = 10, reloadTime = 2.2f,
                 projectileSpeed = 62f, range = 40f, spreadDegrees = 0.9f, moveSpeedMultiplier = 0.93f,
                 noiseRadius = 33f, botPreferredMinRange = 11f, botPreferredMaxRange = 30f, dropWeight = 0.70f,
                 bodyColor = new Color(0.32f, 0.34f, 0.36f), barrelLength = 0.92f, barrelWidth = 0.14f
@@ -497,7 +512,7 @@ namespace CircleRoyale
             {
                 id = "dmr_sr25", displayName = "SR-25 Recon", category = WeaponCategory.DMR,
                 fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.Heavy,
-                baseDamage = 34f, fireRate = 2.5f, magazineSize = 10, reloadTime = 2.25f,
+                baseDamage = 36f, fireRate = 2.5f, magazineSize = 10, reloadTime = 2.25f,
                 projectileSpeed = 64f, range = 42f, spreadDegrees = 0.6f, moveSpeedMultiplier = 0.92f,
                 noiseRadius = 16f, botPreferredMinRange = 12f, botPreferredMaxRange = 32f, dropWeight = 0.60f,
                 bodyColor = new Color(0.22f, 0.25f, 0.22f), barrelLength = 0.96f, barrelWidth = 0.14f
@@ -507,7 +522,7 @@ namespace CircleRoyale
                 id = "dmr_glacier", displayName = "Gletscher-DMR", category = WeaponCategory.DMR,
                 fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.Heavy,
                 specialEffect = WeaponSpecialEffect.FrostSlow, specialPower = 0.42f,
-                baseDamage = 30f, fireRate = 2.8f, magazineSize = 10, reloadTime = 2.15f,
+                baseDamage = 32f, fireRate = 2.8f, magazineSize = 10, reloadTime = 2.15f,
                 projectileSpeed = 66f, range = 41f, spreadDegrees = 0.7f, moveSpeedMultiplier = 0.94f,
                 noiseRadius = 26f, botPreferredMinRange = 11f, botPreferredMaxRange = 31f, dropWeight = 0.48f,
                 bodyColor = new Color(0.30f, 0.56f, 0.74f), accentColor = new Color(0.55f, 0.96f, 1.0f),
@@ -518,7 +533,7 @@ namespace CircleRoyale
                 id = "dmr_stormcaller", displayName = "Stormcaller DMR", category = WeaponCategory.DMR,
                 fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.Heavy,
                 specialEffect = WeaponSpecialEffect.ChainLightning, specialPower = 2f,
-                baseDamage = 29f, fireRate = 2.6f, magazineSize = 10, reloadTime = 2.2f,
+                baseDamage = 31f, fireRate = 2.6f, magazineSize = 10, reloadTime = 2.2f,
                 projectileSpeed = 68f, range = 40f, spreadDegrees = 0.8f, moveSpeedMultiplier = 0.93f,
                 noiseRadius = 30f, botPreferredMinRange = 11f, botPreferredMaxRange = 30f, dropWeight = 0.44f,
                 bodyColor = new Color(0.24f, 0.26f, 0.38f), accentColor = new Color(0.45f, 0.88f, 1.0f),
@@ -981,6 +996,63 @@ namespace CircleRoyale
                 castTime = 4.2f, moveSpeedMultiplier = 0.42f, maxStackCount = 1, dropWeight = 0.24f,
                 iconColor = new Color(0.98f, 0.74f, 0.16f)
             });
+
+            // Assign class-tuned damage dropoff profiles
+            for (int i = 0; i < weapons.Count; i++)
+            {
+                var w = weapons[i];
+                switch (w.category)
+                {
+                    case WeaponCategory.AssaultRifle:
+                        w.damageDropoffStartRatio = 0.74f;
+                        w.minDamageAtMaxRange = 0.86f;
+                        break;
+                    case WeaponCategory.SingleShotRifle:
+                        w.damageDropoffStartRatio = 0.78f;
+                        w.minDamageAtMaxRange = 0.90f;
+                        break;
+                    case WeaponCategory.DMR:
+                        w.damageDropoffStartRatio = 0.82f;
+                        w.minDamageAtMaxRange = 0.92f;
+                        break;
+                    case WeaponCategory.SniperRifle:
+                        w.damageDropoffStartRatio = 0.88f;
+                        w.minDamageAtMaxRange = 0.95f;
+                        break;
+                    case WeaponCategory.LMG:
+                        w.damageDropoffStartRatio = 0.56f;
+                        w.minDamageAtMaxRange = 0.72f;
+                        break;
+                    case WeaponCategory.Minigun:
+                        w.damageDropoffStartRatio = 0.48f;
+                        w.minDamageAtMaxRange = 0.62f;
+                        break;
+                    case WeaponCategory.SMG:
+                        w.damageDropoffStartRatio = 0.45f;
+                        w.minDamageAtMaxRange = 0.54f;
+                        break;
+                    case WeaponCategory.AutoPistol:
+                        w.damageDropoffStartRatio = 0.44f;
+                        w.minDamageAtMaxRange = 0.54f;
+                        break;
+                    case WeaponCategory.Pistol:
+                        w.damageDropoffStartRatio = 0.50f;
+                        w.minDamageAtMaxRange = 0.62f;
+                        break;
+                    case WeaponCategory.HeavyPistol:
+                        w.damageDropoffStartRatio = 0.58f;
+                        w.minDamageAtMaxRange = 0.72f;
+                        break;
+                    case WeaponCategory.Shotgun:
+                        w.damageDropoffStartRatio = 0.42f;
+                        w.minDamageAtMaxRange = 0.46f;
+                        break;
+                    default:
+                        w.damageDropoffStartRatio = 1.0f;
+                        w.minDamageAtMaxRange = 1.0f;
+                        break;
+                }
+            }
 
             RebuildLookup();
         }

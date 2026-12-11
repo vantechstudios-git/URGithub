@@ -8,6 +8,7 @@ namespace CircleRoyale
         public static GameManager Instance { get; private set; }
 
         public const int TotalMatchPlayers = 72;
+        public const int FfaMatchPlayers = 24;
 
         public struct SquadPing
         {
@@ -21,6 +22,8 @@ namespace CircleRoyale
         public GameState State { get; private set; } = GameState.Lobby;
         public bool IsLobbyDemo { get; private set; }
         public bool IsShootingRange { get; private set; }
+        public bool IsFfaMode { get; private set; }
+        public bool SelectedFfaMode { get; private set; }
         public ProceduralMapGenerator MapGenerator { get; private set; }
         public StormZoneController StormZone { get; private set; }
         public FogOfWarController FogOfWar { get; private set; }
@@ -58,6 +61,7 @@ namespace CircleRoyale
         private Transform _matchRoot;
         private float _matchStartTime;
         private float _nextSupplyDropTimer;
+        private float _ffaLootCheckTimer;
         private bool _localEndScreenShown;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -125,16 +129,29 @@ namespace CircleRoyale
         public BotDifficulty SelectedDifficulty { get; private set; } = BotDifficulty.Normal;
         public TeamMode SelectedTeamMode { get; private set; } = TeamMode.Solo;
 
-        public void ReturnToLobby()
+        public void ReturnToLobby(bool disconnectIfClient = false)
         {
             if (_transitionCoroutine != null)
             {
                 StopCoroutine(_transitionCoroutine);
                 _transitionCoroutine = null;
             }
+#if UNITY_RELAY_ENABLED
+            if (!IsLobbyDemo && !IsShootingRange && State != GameState.Lobby)
+            {
+                if (NetSession != null && NetSession.Role == NetSessionRole.Host)
+                    RelayMatchSync.Instance?.BroadcastReturnToLobby();
+            }
+#endif
+            if (disconnectIfClient && NetSession != null && NetSession.Role == NetSessionRole.Client)
+                NetSession.Disconnect();
+
             StormZone.StopZone();
             FogOfWar?.SetFogActive(false);
             CleanupMatchObjects();
+            IsFfaMode = false;
+            MapGenerator.disableChests = false;
+            MapGenerator.denseFfaLayout = false;
             MapGenerator.ClearMap();
             State = GameState.Lobby;
             UI.ShowLobby();
@@ -143,17 +160,25 @@ namespace CircleRoyale
 
         public void RestartMatchInstant()
         {
+            if (NetSession != null && NetSession.Role == NetSessionRole.Client)
+            {
+                ReturnToLobby(disconnectIfClient: false);
+                return;
+            }
+            bool wasFfa = IsFfaMode;
             ReturnToLobby();
             StartMatch(
                 PlayerPrefs.GetString("CR_PlayerName", "Spieler"),
                 SelectedDifficulty,
-                SelectedTeamMode);
+                SelectedTeamMode,
+                wasFfa);
         }
 
         private void StartLobbyDemo()
         {
             CleanupMatchObjects();
             IsLobbyDemo = true;
+            IsFfaMode = false;
             AudioListener.volume = PlayerPrefs.GetFloat("CR_Volume", 1f); // SoundLibrary mutes demo SFX so Lobby music stays audible
             State = GameState.Generating;
 
@@ -163,6 +188,8 @@ namespace CircleRoyale
             MapGenerator.treeCount = 26;
             MapGenerator.extraWildChests = 5;
             MapGenerator.looseLootCount = 14;
+            MapGenerator.disableChests = false;
+            MapGenerator.denseFfaLayout = false;
             MapGenerator.GenerateMap();
             StormZone.StopZone();
             FogOfWar?.SetFogActive(false);
@@ -211,22 +238,25 @@ namespace CircleRoyale
         private int _syncedHumanTeamIndex = -1;
         private ulong[] _syncedClientIds;
 
-        public void StartMatch(string playerName, BotDifficulty difficulty = BotDifficulty.Normal, TeamMode teamMode = TeamMode.Solo)
+        public void StartMatch(string playerName, BotDifficulty difficulty = BotDifficulty.Normal, TeamMode teamMode = TeamMode.Solo, bool isFfa = false)
         {
             if (NetSession != null && NetSession.Role == NetSessionRole.Client) return;
             IsLobbyDemo = false;
             IsShootingRange = false;
+            IsFfaMode = isFfa;
+            SelectedFfaMode = isFfa;
             _localEndScreenShown = false;
             Music?.ResetMatchTracks();
             AudioListener.volume = PlayerPrefs.GetFloat("CR_Volume", 1f);
             SelectedDifficulty = difficulty;
-            SelectedTeamMode = teamMode;
+            SelectedTeamMode = isFfa ? TeamMode.Solo : teamMode;
             _syncedHumanTeamIndex = -1;
             _syncedClientIds = (NetSession != null && NetSession.Role == NetSessionRole.Host)
                 ? NetSession.ConnectedClientIds.ToArray()
                 : null;
             if (NetSession != null && NetSession.Role == NetSessionRole.Host)
             {
+                NetSession.RegisterLocalHostProfile(playerName);
                 int freshSeed = ((System.Guid.NewGuid().GetHashCode() & 0x7FFFFFFF) % 989999) + 10000;
                 NetSession.SetSyncedMapSeed(freshSeed);
             }
@@ -240,17 +270,19 @@ namespace CircleRoyale
             _transitionCoroutine = StartCoroutine(DropInTransitionRoutine(playerName));
         }
 
-        public void StartClientMatchFromSync(int mapSeed, BotDifficulty difficulty, TeamMode teamMode, int humanTeamIndex, ulong[] clientIds)
+        public void StartClientMatchFromSync(int mapSeed, BotDifficulty difficulty, TeamMode teamMode, int humanTeamIndex, ulong[] clientIds, bool isFfa = false)
         {
             if (NetSession == null || NetSession.Role != NetSessionRole.Client) return;
             IsLobbyDemo = false;
             IsShootingRange = false;
+            IsFfaMode = isFfa;
+            SelectedFfaMode = isFfa;
             _localEndScreenShown = false;
             Music?.ResetMatchTracks();
             NetSession.SetSyncedMapSeed(mapSeed);
             AudioListener.volume = PlayerPrefs.GetFloat("CR_Volume", 1f);
             SelectedDifficulty = difficulty;
-            SelectedTeamMode = teamMode;
+            SelectedTeamMode = isFfa ? TeamMode.Solo : teamMode;
             _syncedHumanTeamIndex = humanTeamIndex;
             _syncedClientIds = clientIds;
             Random.InitState(mapSeed);
@@ -278,36 +310,72 @@ namespace CircleRoyale
             Physics2D.SyncTransforms();
 
             _matchRoot = new GameObject("MatchEntities").transform;
-            MapGenerator.mapSize = 345f;
-            MapGenerator.rockCount = 95;
-            MapGenerator.treeCount = 255;
-            MapGenerator.extraWildChests = 22;
-            MapGenerator.looseLootCount = 140;
+            if (IsFfaMode)
+            {
+                MapGenerator.mapSize = 158f;
+                MapGenerator.rockCount = 34;
+                MapGenerator.treeCount = 72;
+                MapGenerator.extraWildChests = 0;
+                MapGenerator.looseLootCount = 120;
+                MapGenerator.disableChests = true;
+                MapGenerator.denseFfaLayout = true;
+            }
+            else
+            {
+                MapGenerator.mapSize = 345f;
+                MapGenerator.rockCount = 95;
+                MapGenerator.treeCount = 255;
+                MapGenerator.extraWildChests = 22;
+                MapGenerator.looseLootCount = 140;
+                MapGenerator.disableChests = false;
+                MapGenerator.denseFfaLayout = false;
+            }
+
             int seed = (NetSession != null && NetSession.Role != NetSessionRole.Offline) ? NetSession.SyncedMapSeed : -1;
             MapGenerator.GenerateMap(seed);
             LagComp?.ClearHistory();
-            StormZone.Initialize(MapGenerator.HalfSize);
+            if (IsFfaMode)
+                StormZone.StopZone();
+            else
+                StormZone.Initialize(MapGenerator.HalfSize);
             UI.Minimap.BakeStaticMap(MapGenerator);
 
-            const float dropDuration = 2.4f;
+            float dropDuration = IsFfaMode ? 0f : 2.4f;
             SpawnAll50Players(playerName, dropDuration);
 #if UNITY_RELAY_ENABLED
             if (NetSession != null && NetSession.Role == NetSessionRole.Host && RelayMatchSync.Instance != null)
-                RelayMatchSync.Instance.StartMatchClientRpc(seed, (int)SelectedDifficulty, (int)SelectedTeamMode, _syncedHumanTeamIndex, _syncedClientIds);
+                RelayMatchSync.Instance.StartMatchClientRpc(seed, (int)SelectedDifficulty, (int)SelectedTeamMode, _syncedHumanTeamIndex, _syncedClientIds, IsFfaMode);
 #endif
             FogOfWar.Initialize(LocalPlayer.transform);
             FogOfWar.SetFogActive(true);
-            FogOfWar.visionRadius = 4.5f;
-            FogOfWar.SetTargetVisionRadius(4.5f);
-
             _matchStartTime = Time.time;
-            UI.ShowGameplay(LocalPlayer);
 
             Vector2 spawnPos = LocalPlayer.transform.position;
+            Camera cam = Camera.main;
+            if (IsFfaMode)
+            {
+                FogOfWar.visionRadius = 18.5f;
+                FogOfWar.SetTargetVisionRadius(18.5f);
+                if (cam != null)
+                {
+                    cam.transform.position = new Vector3(spawnPos.x, spawnPos.y, -15f);
+                    cam.orthographicSize = 11.5f;
+                }
+                UI.ShowGameplay(LocalPlayer);
+                UI.PushKillFeed("FFA ENDLOS — Alle gegen alle! Schnapp dir Waffen vom Boden!");
+                _ffaLootCheckTimer = 2.0f;
+                State = GameState.Playing;
+                _transitionCoroutine = null;
+                yield break;
+            }
+
+            FogOfWar.visionRadius = 4.5f;
+            FogOfWar.SetTargetVisionRadius(4.5f);
+            UI.ShowGameplay(LocalPlayer);
+
             string zoneLabel = GetNearestPoiLabel(spawnPos);
             UI.ShowDropTransition(zoneLabel);
 
-            Camera cam = Camera.main;
             Vector3 startCamPos = new Vector3(spawnPos.x, spawnPos.y + 8f, -15f);
             Vector3 endCamPos = new Vector3(spawnPos.x, spawnPos.y, -15f);
             float startOrtho = 24f;
@@ -410,6 +478,8 @@ namespace CircleRoyale
             foreach (var fh in FindObjectsByType<FireHazardZone>(FindObjectsSortMode.None)) Destroy(fh.gameObject);
             foreach (var qp in FindObjectsByType<QuickParticle>(FindObjectsSortMode.None)) Destroy(qp.gameObject);
             foreach (var dp in FindObjectsByType<FloatingDamagePopup>(FindObjectsSortMode.None)) Destroy(dp.gameObject);
+            foreach (var er in FindObjectsByType<EliminationRingAnim>(FindObjectsSortMode.None)) Destroy(er.gameObject);
+            foreach (var ev in FindObjectsByType<ExplosionVfxRunner>(FindObjectsSortMode.None)) Destroy(ev.gameObject);
         }
 
         private void SpawnAll50Players(string playerName, float dropDuration = 1.05f)
@@ -417,14 +487,16 @@ namespace CircleRoyale
             if (NetSession != null && NetSession.Role != NetSessionRole.Offline)
                 Random.InitState(NetSession.SyncedMapSeed + 777);
 
-            int teamSize = Mathf.Max(1, (int)SelectedTeamMode);
-            int teamCount = SelectedTeamMode switch
-            {
-                TeamMode.Squad => 18,
-                TeamMode.Trio => 24,
-                TeamMode.Duo => 36,
-                _ => TotalMatchPlayers
-            };
+            int teamSize = IsFfaMode ? 1 : Mathf.Max(1, (int)SelectedTeamMode);
+            int teamCount = IsFfaMode
+                ? Mathf.Max(FfaMatchPlayers, _syncedClientIds != null ? _syncedClientIds.Length : 1)
+                : SelectedTeamMode switch
+                {
+                    TeamMode.Squad => 18,
+                    TeamMode.Trio => 24,
+                    TeamMode.Duo => 36,
+                    _ => TotalMatchPlayers
+                };
             int totalPlayers = teamCount * teamSize;
 
             List<Vector2> teamSpawns = MapGenerator.GenerateBalancedSpawnPoints(teamCount);
@@ -472,14 +544,36 @@ namespace CircleRoyale
                     bool isLocalHuman = isHumanSlot && slotOwnerId == myClientId;
                     bool isRemoteHuman = isHumanSlot && !isLocalHuman;
 
-                    string entityName = isLocalHuman ? playerName : (isRemoteHuman ? $"Mitspieler_{slotOwnerId}" : botNames[botNameIdx++]);
-                    Vector2 spawnPos = teamSize == 1
-                        ? teamSpawns[t]
-                        : teamSpawns[t] + Random.insideUnitCircle * 3.0f;
-
+                    string entityName = isLocalHuman ? playerName : botNames[botNameIdx];
+                    int remoteAccIdx = -1;
+                    int remoteRankedTier = -1;
                     Color color = t == humanTeamIndex
                         ? CosmeticShopSystem.GetSelectedPlayerColor()
                         : Color.HSVToRGB(Mathf.Repeat(0.11f + t * 0.61803398875f, 1f), 0.72f + (t % 3) * 0.08f, 0.88f - (t % 2) * 0.12f);
+
+                    if (isRemoteHuman)
+                    {
+                        if (NetSession != null && NetSession.TryGetClientProfile(slotOwnerId, out var prof))
+                        {
+                            entityName = string.IsNullOrWhiteSpace(prof.displayName) ? $"Mitspieler_{slotOwnerId}" : prof.displayName;
+                            int cIdx = Mathf.Clamp(prof.colorIndex, 0, CosmeticShopSystem.Colors.Length - 1);
+                            color = CosmeticShopSystem.Colors[cIdx].color;
+                            remoteAccIdx = prof.accessoryIndex;
+                            remoteRankedTier = prof.rankedTier;
+                        }
+                        else
+                        {
+                            entityName = $"Mitspieler_{slotOwnerId}";
+                        }
+                    }
+                    else if (!isLocalHuman)
+                    {
+                        botNameIdx++;
+                    }
+
+                    Vector2 spawnPos = teamSize == 1
+                        ? teamSpawns[t]
+                        : teamSpawns[t] + Random.insideUnitCircle * 3.0f;
 
                     GameObject go = new GameObject(isLocalHuman ? $"PLAYER_{entityName}" : (isRemoteHuman ? $"REMOTE_{entityName}" : $"BOT_{entityName}"));
                     go.transform.SetParent(_matchRoot);
@@ -496,7 +590,7 @@ namespace CircleRoyale
                     ce.CombatantIndex = AllCombatants.Count;
                     ce.NetworkOwnerClientId = slotOwnerId;
                     ce.IsRemoteHuman = isRemoteHuman;
-                    ce.Initialize(entityName, isLocalHuman, color, botDiff, dropDuration, t);
+                    ce.Initialize(entityName, isLocalHuman, color, botDiff, dropDuration, t, remoteAccIdx, remoteRankedTier);
                     if (isRemoteHuman && ce.Bot != null)
                         Destroy(ce.Bot); // Remote human player is controlled over network, not by Bot AI!
                     AllCombatants.Add(ce);
@@ -561,10 +655,14 @@ namespace CircleRoyale
             if (LocalPlayer != null && !LocalPlayer.IsAlive)
             {
                 int dir = InputAdapter.GetSpectateCycleDir();
-                if (dir != 0) CycleSpectateTarget(dir, aliveOnly: false);
+                if (dir != 0) CycleSpectateTarget(dir, aliveOnly: IsFfaMode);
 
                 if (SpectateTarget == null || !SpectateTarget.IsAlive)
+                {
                     SpectateTarget = GetFirstAliveTeammate(LocalPlayer) ?? LocalPlayer.LastKiller;
+                    if (IsFfaMode && (SpectateTarget == null || !SpectateTarget.IsAlive))
+                        CycleSpectateTarget(1, aliveOnly: true);
+                }
 
                 if (SpectateTarget != null && SpectateTarget.IsAlive)
                 {
@@ -582,6 +680,17 @@ namespace CircleRoyale
 
             if (IsShootingRange) return;
             if (NetSession != null && NetSession.Role == NetSessionRole.Client) return;
+
+            if (IsFfaMode)
+            {
+                _ffaLootCheckTimer -= Time.deltaTime;
+                if (_ffaLootCheckTimer <= 0f)
+                {
+                    _ffaLootCheckTimer = 2.0f;
+                    MaintainFfaGroundWeapons();
+                }
+                return;
+            }
 
             _nextSupplyDropTimer -= Time.deltaTime;
             if (_nextSupplyDropTimer <= 0f)
@@ -893,7 +1002,10 @@ namespace CircleRoyale
             State = victory ? GameState.Victory : GameState.Defeat;
             StormZone.StopZone();
             FogOfWar?.SetFogActive(false);
-            UI.ShowEndScreen(victory, placement, killerName, kills, damage, duration);
+            int sf = LocalPlayer != null ? LocalPlayer.ShotsFired : 0;
+            int sh = LocalPlayer != null ? LocalPlayer.ShotsHit : 0;
+            int co = LocalPlayer != null ? LocalPlayer.ChestsOpened : 0;
+            UI.ShowEndScreen(victory, placement, killerName, kills, damage, duration, sf, sh, co);
         }
 
         public void ReportElimination(CharacterEntity victim, CharacterEntity killer, bool stormDeath)
@@ -917,6 +1029,26 @@ namespace CircleRoyale
             }
 
             if (NetSession != null && NetSession.Role == NetSessionRole.Client) return;
+
+            if (IsFfaMode)
+            {
+                string ffaMsg = killer != null && killer != victim
+                    ? $"{killer.PlayerName} hat {victim.PlayerName} eliminiert"
+                    : $"{victim.PlayerName} eliminiert";
+                UI.PushKillFeed(ffaMsg);
+                if (victim.IsHumanPlayer)
+                    LocalRespawnSecondsLeft = 2.5f;
+#if UNITY_RELAY_ENABLED
+                if (NetSession != null && NetSession.Role == NetSessionRole.Host)
+                {
+                    RelayMatchSync.Instance?.BroadcastKillFeed(ffaMsg, AliveCount);
+                    if (victim.IsRemoteHuman)
+                        RelayMatchSync.Instance?.SendRespawnTimerToClient(victim.NetworkOwnerClientId, 2.5f);
+                }
+#endif
+                StartCoroutine(FfaRespawnRoutine(victim, 2.5f));
+                return;
+            }
 
             // In Duo/Trio/Squad: if no standing teammate remains, force-finish any crawled/downed teammates so the team wipes cleanly!
             if (SelectedTeamMode != TeamMode.Solo && !HasAliveTeammate(victim, excludeDowned: true))
@@ -1074,6 +1206,109 @@ namespace CircleRoyale
                 RelayMatchSync.Instance?.BroadcastKillFeed(backMsg, AliveCount);
             }
 #endif
+        }
+
+        private System.Collections.IEnumerator FfaRespawnRoutine(CharacterEntity victim, float delay)
+        {
+            yield return new WaitForSeconds(delay);
+            if (State != GameState.Playing || !IsFfaMode || victim == null) yield break;
+
+            Vector2 spawnPos = FindFfaRespawnPoint();
+            victim.RespawnAt(spawnPos, 0f);
+            if (victim == LocalPlayer)
+            {
+                SpectateTarget = null;
+                FogOfWar?.Initialize(LocalPlayer.transform);
+                if (Camera.main != null)
+                    Camera.main.transform.position = new Vector3(spawnPos.x, spawnPos.y, -15f);
+            }
+#if UNITY_RELAY_ENABLED
+            if (NetSession != null && NetSession.Role == NetSessionRole.Host)
+                RelayMatchSync.Instance?.BroadcastRespawn(victim.CombatantIndex, spawnPos);
+#endif
+        }
+
+        private Vector2 FindFfaRespawnPoint()
+        {
+            Vector2 best = MapGenerator.FindClearPoint(1.2f);
+            float bestMinDistSq = -1f;
+            for (int c = 0; c < 18; c++)
+            {
+                Vector2 cand = MapGenerator.FindClearPoint(1.2f);
+                float minDistSq = float.MaxValue;
+                for (int i = 0; i < AllCombatants.Count; i++)
+                {
+                    var other = AllCombatants[i];
+                    if (other == null || !other.IsAlive) continue;
+                    float dSq = ((Vector2)other.transform.position - cand).sqrMagnitude;
+                    if (dSq < minDistSq) minDistSq = dSq;
+                }
+                if (minDistSq > bestMinDistSq)
+                {
+                    bestMinDistSq = minDistSq;
+                    best = cand;
+                }
+            }
+            return best;
+        }
+
+        private void MaintainFfaGroundWeapons()
+        {
+            const int targetFloorWeapons = 56;
+            const int targetFloorHeals = 12;
+
+            var pickups = FindObjectsByType<PickupItem>(FindObjectsSortMode.None);
+            int weaponCount = 0;
+            int healCount = 0;
+            for (int i = 0; i < pickups.Length; i++)
+            {
+                var p = pickups[i];
+                if (p == null) continue;
+                if (p.kind == PickupKind.Weapon) weaponCount++;
+                else if (p.kind == PickupKind.Heal) healCount++;
+            }
+
+            bool spawnedAny = false;
+            int neededWeapons = Mathf.Clamp(targetFloorWeapons - weaponCount, 0, 8);
+            for (int i = 0; i < neededWeapons; i++)
+            {
+                Vector2 pos = MapGenerator.FindClearPoint(1.1f);
+                var w = WeaponDatabase.Instance.GetRandomWeapon(allowHighTier: true, allowMelee: true);
+                if (w == null) continue;
+                var rar = WeaponDatabase.RollRarity(Random.value < 0.42f);
+                int amt = w.maxStackCount > 1 ? Random.Range(1, w.maxStackCount + 1) : w.magazineSize;
+                PickupItem.SpawnWeapon(pos, w, rar, amt);
+                spawnedAny = true;
+#if UNITY_RELAY_ENABLED
+                if (NetSession != null && NetSession.Role == NetSessionRole.Host)
+                    RelayMatchSync.Instance?.ReportItemDropped(pos, (int)PickupKind.Weapon, w.id, (int)rar, amt, (int)AmmoType.None);
+#endif
+            }
+
+            int neededHeals = Mathf.Clamp(targetFloorHeals - healCount, 0, 3);
+            for (int i = 0; i < neededHeals; i++)
+            {
+                Vector2 pos = MapGenerator.FindClearPoint(1.0f);
+                var h = WeaponDatabase.Instance.GetRandomHeal();
+                if (h == null) continue;
+                int count = h.healType switch
+                {
+                    HealType.Bandage => 3,
+                    HealType.MiniShield => 2,
+                    HealType.ChugSplash => 2,
+                    HealType.MedMist => 2,
+                    _ => 1
+                };
+                PickupItem.SpawnHeal(pos, h, count);
+                spawnedAny = true;
+#if UNITY_RELAY_ENABLED
+                if (NetSession != null && NetSession.Role == NetSessionRole.Host)
+                    RelayMatchSync.Instance?.ReportItemDropped(pos, (int)PickupKind.Heal, h.id, (int)h.rarity, count, (int)AmmoType.None);
+#endif
+            }
+
+            if (spawnedAny)
+                Physics2D.SyncTransforms();
         }
 
         private void RecordCareerStats(bool victory, int kills)
