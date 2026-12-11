@@ -1,0 +1,3014 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace CircleRoyale
+{
+    public enum PoiType
+    {
+        City,
+        Village,
+        Campsite,
+        ForestGrove,
+        MilitaryBase,
+        IndustrialYard,
+        AncientRuins,
+        TrainStation,
+        ResearchLab,
+        BunkerComplex,
+        Outpost,
+        CrystalMine,
+        UndergroundMarket,
+        PowerPlant,
+        SubwayHub,
+        BotanicalVault,
+        ScrapFortress
+    }
+
+    public enum BiomeType
+    {
+        MossCavern,
+        CrystalGrotto,
+        AshBasalt,
+        MushroomHollow,
+        SandstoneRuin
+    }
+
+    public class PoiZone
+    {
+        public string name;
+        public PoiType type;
+        public Vector2 center;
+        public float radius;
+    }
+
+    public struct RoadSegment
+    {
+        public Vector2 a;
+        public Vector2 b;
+        public float width;
+    }
+
+    public class ProceduralMapGenerator : MonoBehaviour
+    {
+        [Header("Map Dimensions")]
+        public float mapSize = 345f;
+        public int rockCount = 95;
+        public int treeCount = 255;
+        public int extraWildChests = 48;
+        public int looseLootCount = 260;
+
+        public float HalfSize => mapSize * 0.5f;
+
+        public List<PoiZone> Pois { get; } = new List<PoiZone>();
+        public List<Rect> PlazaRects { get; } = new List<Rect>();
+        public List<Rect> HouseBounds { get; } = new List<Rect>();
+        public List<Rect> CaveWallRects { get; } = new List<Rect>();
+        public List<RoadSegment> RoadSegments { get; } = new List<RoadSegment>();
+        public List<Vector2> TreePositions { get; } = new List<Vector2>();
+        public List<Vector2> Waypoints { get; } = new List<Vector2>();
+
+        private struct TreeCanopyEntry
+        {
+            public Vector2 pos;
+            public SpriteRenderer sr;
+            public float alpha;
+        }
+
+        private struct BiomeSite
+        {
+            public Vector2 center;
+            public BiomeType type;
+        }
+
+        private Transform _mapRoot;
+        private readonly List<TreeCanopyEntry> _treeCanopies = new List<TreeCanopyEntry>();
+        private readonly List<BiomeSite> _biomes = new List<BiomeSite>();
+        private float _biomeNoiseOffset;
+        private float _cavePhaseA;
+        private float _cavePhaseB;
+        private Texture2D _biomeGroundTex;
+        private Sprite _biomeGroundSprite;
+
+        public void ClearMap()
+        {
+            if (_mapRoot != null) Destroy(_mapRoot.gameObject);
+            if (_biomeGroundSprite != null) { Destroy(_biomeGroundSprite); _biomeGroundSprite = null; }
+            if (_biomeGroundTex != null) { Destroy(_biomeGroundTex); _biomeGroundTex = null; }
+            Pois.Clear();
+            PlazaRects.Clear();
+            HouseBounds.Clear();
+            CaveWallRects.Clear();
+            RoadSegments.Clear();
+            TreePositions.Clear();
+            Waypoints.Clear();
+            _treeCanopies.Clear();
+            _biomes.Clear();
+        }
+
+        public void GenerateMap(int seed = -1)
+        {
+            Physics2D.autoSyncTransforms = true;
+
+            if (seed >= 0) Random.InitState(seed);
+            ClearMap();
+            _mapRoot = new GameObject("GeneratedMap").transform;
+            _mapRoot.SetParent(transform);
+
+            GenerateBiomes();
+            CreateGroundAndBorders();
+            GeneratePois();
+            BuildAllPois();
+            CreateInteriorCaveWalls();
+            ConnectPoisWithRoads();
+            CreateWildernessHouses();
+            CreateIntermediateLandmarks();
+            CreateRocks();
+            CreateTrees();
+            CreateFillerDetails();
+            CreateExtraChestsAndLooseLoot();
+            BuildNavigationWaypoints();
+
+            Physics2D.SyncTransforms();
+            Physics2D.autoSyncTransforms = false;
+        }
+
+        private Vector2 _lastCanopyCheckPos = new Vector2(99999f, 99999f);
+        private bool _anyCanopyAnimating;
+
+        private void Update()
+        {
+            if (_treeCanopies.Count == 0) return;
+            var gm = GameManager.Instance;
+            if (gm == null || gm.LocalPlayer == null) return;
+
+            Vector2 playerPos = gm.LocalPlayer.transform.position;
+            if (!_anyCanopyAnimating && (playerPos - _lastCanopyCheckPos).sqrMagnitude < 0.04f)
+                return;
+
+            _lastCanopyCheckPos = playerPos;
+            _anyCanopyAnimating = false;
+            const float fadeDistSq = 2.6f * 2.6f;
+            float step = Time.deltaTime * 5f;
+
+            for (int i = 0; i < _treeCanopies.Count; i++)
+            {
+                var entry = _treeCanopies[i];
+                if (entry.sr == null) continue;
+
+                float dSq = (playerPos - entry.pos).sqrMagnitude;
+                float targetAlpha = dSq < fadeDistSq ? 0.32f : 1.0f;
+                if (Mathf.Abs(entry.alpha - targetAlpha) > 0.005f)
+                {
+                    _anyCanopyAnimating = true;
+                    entry.alpha = Mathf.MoveTowards(entry.alpha, targetAlpha, step);
+                    Color c = entry.sr.color;
+                    c.a = entry.alpha;
+                    entry.sr.color = c;
+                    _treeCanopies[i] = entry;
+                }
+            }
+        }
+
+        private void GenerateBiomes()
+        {
+            _biomes.Clear();
+            _biomeNoiseOffset = Random.Range(10f, 500f);
+            _cavePhaseA = Random.Range(0f, Mathf.PI * 2f);
+            _cavePhaseB = Random.Range(0f, Mathf.PI * 2f);
+
+            // Place 7 organic Voronoi biome centers across the map (covering all 5 biome types)
+            BiomeType[] pool =
+            {
+                BiomeType.MossCavern,
+                BiomeType.CrystalGrotto,
+                BiomeType.AshBasalt,
+                BiomeType.MushroomHollow,
+                BiomeType.SandstoneRuin,
+                BiomeType.MossCavern,
+                BiomeType.CrystalGrotto
+            };
+
+            // Shuffle pool deterministically
+            for (int i = pool.Length - 1; i > 0; i--)
+            {
+                int j = Random.Range(0, i + 1);
+                (pool[i], pool[j]) = (pool[j], pool[i]);
+            }
+
+            float spread = HalfSize * 0.72f;
+            for (int i = 0; i < pool.Length; i++)
+            {
+                Vector2 candidate = Vector2.zero;
+                for (int tries = 0; tries < 25; tries++)
+                {
+                    candidate = new Vector2(Random.Range(-spread, spread), Random.Range(-spread, spread));
+                    bool ok = true;
+                    for (int k = 0; k < _biomes.Count; k++)
+                    {
+                        if (Vector2.Distance(_biomes[k].center, candidate) < HalfSize * 0.44f)
+                        {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if (ok) break;
+                }
+                _biomes.Add(new BiomeSite { center = candidate, type = pool[i] });
+            }
+        }
+
+        public BiomeType GetBiomeAt(Vector2 pos)
+        {
+            if (_biomes.Count == 0) return BiomeType.MossCavern;
+            float nx = (Mathf.PerlinNoise(pos.x * 0.024f + _biomeNoiseOffset, pos.y * 0.024f + _biomeNoiseOffset) - 0.5f) * 26f;
+            float ny = (Mathf.PerlinNoise(pos.x * 0.024f + _biomeNoiseOffset + 71f, pos.y * 0.024f + _biomeNoiseOffset + 37f) - 0.5f) * 26f;
+            Vector2 warped = pos + new Vector2(nx, ny);
+
+            int best = 0;
+            float bestDistSq = float.MaxValue;
+            for (int i = 0; i < _biomes.Count; i++)
+            {
+                float dSq = (warped - _biomes[i].center).sqrMagnitude;
+                if (dSq < bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    best = i;
+                }
+            }
+            return _biomes[best].type;
+        }
+
+        public Color GetBiomeGroundColor(BiomeType b)
+        {
+            return b switch
+            {
+                BiomeType.MossCavern => new Color(0.20f, 0.34f, 0.19f),
+                BiomeType.CrystalGrotto => new Color(0.16f, 0.19f, 0.30f),
+                BiomeType.AshBasalt => new Color(0.21f, 0.18f, 0.17f),
+                BiomeType.MushroomHollow => new Color(0.14f, 0.29f, 0.27f),
+                BiomeType.SandstoneRuin => new Color(0.45f, 0.37f, 0.24f),
+                _ => new Color(0.20f, 0.34f, 0.19f)
+            };
+        }
+
+        public Color32 GetBiomeMinimapColor(Vector2 worldPos)
+        {
+            Color c = GetBiomeGroundColor(GetBiomeAt(worldPos));
+            return new Color32(
+                (byte)Mathf.Clamp(Mathf.RoundToInt(c.r * 255f), 0, 255),
+                (byte)Mathf.Clamp(Mathf.RoundToInt(c.g * 255f), 0, 255),
+                (byte)Mathf.Clamp(Mathf.RoundToInt(c.b * 255f), 0, 255),
+                255);
+        }
+
+        private float GetCaveRadiusAtAngle(float theta, float baseRadius)
+        {
+            float cos = Mathf.Abs(Mathf.Cos(theta));
+            float sin = Mathf.Abs(Mathf.Sin(theta));
+            float squircleScale = Mathf.Pow(Mathf.Pow(cos, 2.5f) + Mathf.Pow(sin, 2.5f), -1f / 2.5f);
+            float caveWobble = 0.89f
+                + 0.085f * Mathf.Sin(theta * 5f + _cavePhaseA)
+                + 0.055f * Mathf.Cos(theta * 9f + _cavePhaseB)
+                + 0.030f * Mathf.Sin(theta * 14f - _cavePhaseA);
+            return baseRadius * squircleScale * caveWobble;
+        }
+
+        public bool IsInsidePlayableMap(Vector2 pos, float margin = 0f)
+        {
+            float r = Mathf.Max(20f, HalfSize - margin);
+            if (pos.sqrMagnitude < 1f) return true;
+            float theta = Mathf.Atan2(pos.y, pos.x);
+            return pos.magnitude <= GetCaveRadiusAtAngle(theta, r);
+        }
+
+        private Vector2 GetCavePerimeterPoint(float theta, float radius)
+        {
+            float r = GetCaveRadiusAtAngle(theta, radius);
+            return new Vector2(Mathf.Cos(theta) * r, Mathf.Sin(theta) * r);
+        }
+
+        private void CreateGroundAndBorders()
+        {
+            // Seamless 128x128 bilinear biome terrain texture (1 draw call, zero CPU overhead)
+            const int texRes = 128;
+            _biomeGroundTex = new Texture2D(texRes, texRes, TextureFormat.RGBA32, false);
+            _biomeGroundTex.filterMode = FilterMode.Bilinear;
+            _biomeGroundTex.wrapMode = TextureWrapMode.Clamp;
+            Color32[] pixels = new Color32[texRes * texRes];
+            float totalSpan = mapSize + 50f;
+            float halfSpan = totalSpan * 0.5f;
+
+            for (int y = 0; y < texRes; y++)
+            {
+                float wy = Mathf.Lerp(-halfSpan, halfSpan, y / (float)(texRes - 1));
+                for (int x = 0; x < texRes; x++)
+                {
+                    float wx = Mathf.Lerp(-halfSpan, halfSpan, x / (float)(texRes - 1));
+                    Vector2 wPos = new Vector2(wx, wy);
+                    if (!IsInsidePlayableMap(wPos, -2f))
+                    {
+                        pixels[y * texRes + x] = new Color(0.06f, 0.06f, 0.08f, 1f);
+                        continue;
+                    }
+                    Color baseCol = GetBiomeGroundColor(GetBiomeAt(wPos));
+                    float grain = (Mathf.PerlinNoise(wx * 0.14f + 12f, wy * 0.14f + 19f) - 0.5f) * 0.07f;
+                    Color finalCol = new Color(
+                        Mathf.Clamp01(baseCol.r + grain),
+                        Mathf.Clamp01(baseCol.g + grain),
+                        Mathf.Clamp01(baseCol.b + grain),
+                        1f);
+                    pixels[y * texRes + x] = finalCol;
+                }
+            }
+            _biomeGroundTex.SetPixels32(pixels);
+            _biomeGroundTex.Apply();
+            _biomeGroundSprite = Sprite.Create(_biomeGroundTex, new Rect(0, 0, texRes, texRes), new Vector2(0.5f, 0.5f), texRes / totalSpan);
+
+            GameObject biomeGround = new GameObject("BiomeGround");
+            biomeGround.transform.SetParent(_mapRoot);
+            var bsr = biomeGround.AddComponent<SpriteRenderer>();
+            bsr.sprite = _biomeGroundSprite;
+            bsr.sortingOrder = -51;
+
+            // Subtle grass/stone micro-detail overlay
+            GameObject ground = new GameObject("GroundDetail");
+            ground.transform.SetParent(_mapRoot);
+            var sr = ground.AddComponent<SpriteRenderer>();
+            sr.sprite = ProceduralAssetFactory.GrassTileSprite;
+            sr.drawMode = SpriteDrawMode.Tiled;
+            sr.size = new Vector2(mapSize + 50f, mapSize + 50f);
+            sr.color = new Color(1f, 1f, 1f, 0.22f);
+            sr.sortingOrder = -50;
+
+            // Biome-tinted atmosphere patches (crystal pools, ember vents, moss patches)
+            for (int i = 0; i < 65; i++)
+            {
+                GameObject patch = new GameObject("BiomePatch");
+                patch.transform.SetParent(_mapRoot);
+                float x = Random.Range(-HalfSize + 12f, HalfSize - 12f);
+                float y = Random.Range(-HalfSize + 12f, HalfSize - 12f);
+                float w = Random.Range(14f, 36f);
+                float h = Random.Range(14f, 36f);
+                patch.transform.position = new Vector3(x, y, 0f);
+                patch.transform.localScale = new Vector3(w, h, 1f);
+                patch.transform.rotation = Quaternion.Euler(0, 0, Random.Range(0f, 180f));
+                var psr = patch.AddComponent<SpriteRenderer>();
+                psr.sprite = ProceduralAssetFactory.SoftGlowSprite;
+                BiomeType b = GetBiomeAt(new Vector2(x, y));
+                psr.color = b switch
+                {
+                    BiomeType.CrystalGrotto => i % 2 == 0 ? new Color(0.24f, 0.58f, 0.92f, 0.24f) : new Color(0.68f, 0.28f, 0.86f, 0.20f),
+                    BiomeType.AshBasalt => i % 2 == 0 ? new Color(0.88f, 0.34f, 0.12f, 0.20f) : new Color(0.10f, 0.09f, 0.10f, 0.36f),
+                    BiomeType.MushroomHollow => i % 2 == 0 ? new Color(0.18f, 0.78f, 0.66f, 0.22f) : new Color(0.45f, 0.30f, 0.78f, 0.18f),
+                    BiomeType.SandstoneRuin => i % 2 == 0 ? new Color(0.62f, 0.50f, 0.30f, 0.30f) : new Color(0.36f, 0.29f, 0.18f, 0.26f),
+                    _ => i % 2 == 0 ? new Color(0.22f, 0.46f, 0.20f, 0.32f) : new Color(0.34f, 0.55f, 0.25f, 0.26f)
+                };
+                psr.sortingOrder = -49;
+            }
+
+            // Organic Jagged Cavern Perimeter Walls (72 overlapping rock segments + inner cliff outcrops)
+            const int segCount = 72;
+            Color caveColA = new Color(0.11f, 0.11f, 0.14f);
+            Color caveColB = new Color(0.15f, 0.14f, 0.18f);
+            for (int i = 0; i < segCount; i++)
+            {
+                float t0 = (i / (float)segCount) * Mathf.PI * 2f;
+                float t1 = ((i + 1) / (float)segCount) * Mathf.PI * 2f;
+                Vector2 p0 = GetCavePerimeterPoint(t0, HalfSize + 4.5f);
+                Vector2 p1 = GetCavePerimeterPoint(t1, HalfSize + 4.5f);
+                Vector2 mid = (p0 + p1) * 0.5f;
+                Vector2 delta = p1 - p0;
+                float segLen = delta.magnitude + 7.5f;
+                float angle = Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg;
+
+                GameObject wall = CreateStaticBox($"CaveBorder_{i}", mid, new Vector2(segLen, 14f), i % 2 == 0 ? caveColA : caveColB, 5, true);
+                wall.transform.rotation = Quaternion.Euler(0f, 0f, angle);
+                wall.tag = "Wall";
+
+                // Rugged multi-scale rock protrusions along the inner cavern edge
+                Vector2 inward = -mid.normalized;
+                Vector2 rockPos = mid + inward * Random.Range(5.0f, 7.6f);
+                GameObject outcrop = new GameObject($"CaveOutcrop_{i}");
+                outcrop.transform.SetParent(_mapRoot);
+                outcrop.transform.position = rockPos;
+                float rScale = Random.Range(2.4f, 4.2f);
+                outcrop.transform.localScale = new Vector3(rScale, rScale, 1f);
+                outcrop.transform.rotation = Quaternion.Euler(0f, 0f, Random.Range(0f, 360f));
+                outcrop.tag = "Wall";
+                var rsr = outcrop.AddComponent<SpriteRenderer>();
+                rsr.sprite = ProceduralAssetFactory.RockSprite;
+                rsr.color = i % 2 == 0 ? new Color(0.22f, 0.22f, 0.27f) : new Color(0.17f, 0.18f, 0.22f);
+                rsr.sortingOrder = 6;
+                outcrop.AddComponent<CircleCollider2D>().radius = 0.85f;
+            }
+
+            // Outer safety bounds
+            float wallThickness = 6f;
+            float offset = HalfSize + 14f;
+            CreateStaticBox("BorderTop", new Vector2(0, offset), new Vector2(mapSize + 36f, wallThickness), caveColA, -10, true);
+            CreateStaticBox("BorderBottom", new Vector2(0, -offset), new Vector2(mapSize + 36f, wallThickness), caveColA, -10, true);
+            CreateStaticBox("BorderLeft", new Vector2(-offset, 0), new Vector2(wallThickness, mapSize + 28f), caveColA, -10, true);
+            CreateStaticBox("BorderRight", new Vector2(offset, 0), new Vector2(wallThickness, mapSize + 28f), caveColA, -10, true);
+        }
+
+        private void CreateInteriorCaveWalls()
+        {
+            // Scatter 6-10 large, multi-lobed cavern rock massifs that create real corridors & chokepoints
+            int targetWalls = Random.Range(6, 11);
+            int created = 0;
+            int tries = 0;
+            Color baseCol = new Color(0.15f, 0.15f, 0.19f);
+            Color capColA = new Color(0.24f, 0.24f, 0.30f);
+            Color capColB = new Color(0.19f, 0.20f, 0.25f);
+
+            while (created < targetWalls && tries < 420)
+            {
+                tries++;
+                Vector2 center = new Vector2(Random.Range(-HalfSize + 28f, HalfSize - 28f), Random.Range(-HalfSize + 28f, HalfSize - 28f));
+                if (!IsInsidePlayableMap(center, 18f) || IsInsideSettlementPlaza(center)) continue;
+
+                Rect coreCheck = new Rect(center.x - 10f, center.y - 10f, 20f, 20f);
+                if (OverlapsAnyHouse(coreCheck, 7.0f) || OverlapsAnyPlaza(coreCheck, 5.5f)) continue;
+
+                int branches = Random.Range(2, 4);
+                var pendingRects = new List<Rect>();
+
+                for (int b = 0; b < branches; b++)
+                {
+                    float branchAngle = (b / (float)branches) * Mathf.PI * 2f + Random.Range(-0.45f, 0.45f);
+                    int segs = Random.Range(3, 6);
+                    Vector2 cursor = center;
+
+                    for (int s = 0; s < segs; s++)
+                    {
+                        if (!IsInsidePlayableMap(cursor, 12f) || IsInsideSettlementPlaza(cursor))
+                            break;
+
+                        float segW = Random.Range(9.5f, 15.0f);
+                        float segH = Random.Range(7.0f, 10.5f);
+                        Rect segRect = new Rect(cursor.x - segW * 0.50f, cursor.y - segW * 0.50f, segW, segW);
+
+                        // Check against POIs/houses/OTHER massifs, but NOT against segments of this same massif!
+                        if (OverlapsAnyHouse(segRect, 4.5f) || OverlapsAnyPlaza(segRect, 4.5f))
+                            break;
+
+                        GameObject ridge = CreateStaticBox($"InteriorCaveWall_{created}_{b}_{s}", cursor, new Vector2(segW, segH), baseCol, 5, true);
+                        ridge.transform.rotation = Quaternion.Euler(0f, 0f, branchAngle * Mathf.Rad2Deg);
+                        ridge.tag = "Wall";
+
+                        for (int c = 0; c < 2; c++)
+                        {
+                            Vector2 capOff = new Vector2(Mathf.Cos(branchAngle), Mathf.Sin(branchAngle)) * ((c == 0 ? -0.22f : 0.22f) * segW);
+                            GameObject cap = new GameObject("CaveCap");
+                            cap.transform.SetParent(_mapRoot);
+                            cap.transform.position = cursor + capOff;
+                            cap.transform.localScale = new Vector3(segH * 0.82f, segH * 0.82f, 1f);
+                            cap.transform.rotation = Quaternion.Euler(0f, 0f, Random.Range(0f, 360f));
+                            var csr = cap.AddComponent<SpriteRenderer>();
+                            csr.sprite = ProceduralAssetFactory.RockSprite;
+                            csr.color = c == 0 ? capColA : capColB;
+                            csr.sortingOrder = 6;
+                        }
+
+                        pendingRects.Add(segRect);
+                        branchAngle += Random.Range(-0.48f, 0.48f);
+                        cursor += new Vector2(Mathf.Cos(branchAngle), Mathf.Sin(branchAngle)) * (segW * 0.68f);
+                    }
+                }
+
+                if (pendingRects.Count > 0)
+                {
+                    HouseBounds.AddRange(pendingRects);
+                    CaveWallRects.AddRange(pendingRects);
+                    created++;
+                }
+            }
+
+            // Add 3-4 intentional Cavern Chokepoints (opposing rock wings with a 7.5m pass between them)
+            int chokes = 0;
+            int chokeTries = 0;
+            int targetChokes = Random.Range(3, 5);
+            while (chokes < targetChokes && chokeTries < 160)
+            {
+                chokeTries++;
+                Vector2 pos = new Vector2(Random.Range(-HalfSize + 36f, HalfSize - 36f), Random.Range(-HalfSize + 36f, HalfSize - 36f));
+                if (!IsInsidePlayableMap(pos, 26f) || IsInsideSettlementPlaza(pos)) continue;
+                Rect chkRect = new Rect(pos.x - 16f, pos.y - 16f, 32f, 32f);
+                if (OverlapsAnyHouse(chkRect, 5f) || OverlapsAnyPlaza(chkRect, 5f)) continue;
+
+                float ang = Random.Range(0f, Mathf.PI);
+                Vector2 perp = new Vector2(Mathf.Cos(ang), Mathf.Sin(ang));
+                float gapHalf = Random.Range(3.6f, 4.4f); // 7.2m - 8.8m natural pass
+
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    for (int seg = 0; seg < 2; seg++)
+                    {
+                        float w = 11f;
+                        float h = 7.5f;
+                        Vector2 segPos = pos + perp * (side * (gapHalf + w * 0.5f + seg * 7.5f));
+                        if (!IsInsidePlayableMap(segPos, 10f)) continue;
+                        Rect r = new Rect(segPos.x - w * 0.5f, segPos.y - w * 0.5f, w, w);
+                        if (OverlapsAnyHouse(r, 3.5f) || OverlapsAnyPlaza(r, 3.5f)) continue;
+
+                        GameObject wing = CreateStaticBox($"CaveChoke_{chokes}_{side}_{seg}", segPos, new Vector2(w, h), baseCol, 5, true);
+                        wing.transform.rotation = Quaternion.Euler(0f, 0f, ang * Mathf.Rad2Deg);
+                        wing.tag = "Wall";
+
+                        GameObject cap = new GameObject("CaveCap");
+                        cap.transform.SetParent(_mapRoot);
+                        cap.transform.position = segPos;
+                        cap.transform.localScale = new Vector3(h * 0.85f, h * 0.85f, 1f);
+                        cap.transform.rotation = Quaternion.Euler(0f, 0f, Random.Range(0f, 360f));
+                        var csr = cap.AddComponent<SpriteRenderer>();
+                        csr.sprite = ProceduralAssetFactory.RockSprite;
+                        csr.color = capColA;
+                        csr.sortingOrder = 6;
+
+                        HouseBounds.Add(r);
+                        CaveWallRects.Add(r);
+                    }
+                }
+                Waypoints.Add(pos);
+                chokes++;
+            }
+        }
+
+        private void GeneratePois()
+        {
+            string[] cityNames = { "Neo Kreisstadt", "Stahlburg", "Zentral-Plaza", "Metropolia", "Tiefenstadt", "Schieferheim", "Kristall-Metro", "Basalt-Viertel", "Dunkelmark", "Kesselstadt" };
+            string[] villageNames = { "Mühlenbach", "Eichenbrück", "Sonnental", "Kiesberg", "Altdorf", "Bachheim" };
+            string[] campNames = { "Silbersee-Camp", "Lagerfeuer-Bucht", "Waldrast" };
+            string[] groveNames = { "Flüsterwald", "Mooslichtung", "Jäger-Dickicht", "Hirschgrund" };
+            string[] militaryNames = { "Eisenwall-Basis", "Sektor-7 Bunker", "Taktik-Depot" };
+            string[] industrialNames = { "Rostwerk", "Kraftwerk Süd", "Stahlhof" };
+            string[] ruinsNames = { "Sonnen-Ruine", "Stein-Zitadelle", "Altes Heiligtum" };
+            string[] trainNames = { "Güterbahnhof", "Nord-Bahnhof", "Gleiswerk" };
+            string[] labNames = { "Bio-Labor", "Alpha-Forschung", "Cryo-Sektor" };
+            string[] bunkerNames = { "Bunker Alpha", "Tiefe Festung", "Stahl-Bunker" };
+            string[] outpostNames = { "Nord-Stützpunkt", "Wachposten Ost", "Feld-Kommando", "Späher-Bastion" };
+            string[] mineNames = { "Saphir-Schacht", "Tiefe Ader", "Quarz-Grube" };
+            string[] marketNames = { "Schatten-Basar", "Schwarzmarkt", "Händler-Halle" };
+            string[] powerNames = { "Magma-Turbine", "Reaktor Nord", "Geothermie-Werk" };
+            string[] subwayNames = { "Metro-Knoten", "Alte U-Bahn", "Schacht-Station" };
+            string[] vaultNames = { "Sporen-Kuppel", "Grün-Gewölbe", "Flora-Sektor" };
+            string[] scrapNames = { "Rost-Zitadelle", "Schrott-Bastion", "Eisen-Ring" };
+
+            // Core cities & settlements always present, plus a randomized selection of specialized POIs so every match feels unique!
+            PlacePoiGroup(Random.Range(2, 4), PoiType.City, 34f, cityNames, 34f, 22f);
+            PlacePoiGroup(Random.Range(1, 3), PoiType.MilitaryBase, 25f, militaryNames, 28f, 18f);
+            PlacePoiGroup(Random.Range(1, 3), PoiType.BunkerComplex, 23f, bunkerNames, 26f, 17f);
+            PlacePoiGroup(Random.Range(2, 4), PoiType.Outpost, 20f, outpostNames, 24f, 16f);
+            PlacePoiGroup(Random.Range(2, 4), PoiType.Village, 23f, villageNames, 26f, 16f);
+
+            // Shuffle specialized POIs and pick 7-10 of them per match
+            var specPool = new List<(PoiType type, float rad, string[] names, float edge, float spacing)>
+            {
+                (PoiType.CrystalMine, 24f, mineNames, 26f, 16f),
+                (PoiType.UndergroundMarket, 24f, marketNames, 26f, 16f),
+                (PoiType.PowerPlant, 25f, powerNames, 28f, 17f),
+                (PoiType.SubwayHub, 25f, subwayNames, 28f, 17f),
+                (PoiType.BotanicalVault, 22f, vaultNames, 24f, 15f),
+                (PoiType.ScrapFortress, 23f, scrapNames, 26f, 16f),
+                (PoiType.IndustrialYard, 26f, industrialNames, 28f, 18f),
+                (PoiType.TrainStation, 25f, trainNames, 28f, 18f),
+                (PoiType.ResearchLab, 24f, labNames, 26f, 17f),
+                (PoiType.Campsite, 19f, campNames, 24f, 15f),
+                (PoiType.ForestGrove, 22f, groveNames, 24f, 15f),
+                (PoiType.AncientRuins, 20f, ruinsNames, 24f, 15f)
+            };
+            for (int i = specPool.Count - 1; i > 0; i--)
+            {
+                int j = Random.Range(0, i + 1);
+                (specPool[i], specPool[j]) = (specPool[j], specPool[i]);
+            }
+            int pickCount = Random.Range(8, 12);
+            for (int i = 0; i < pickCount && i < specPool.Count; i++)
+            {
+                var s = specPool[i];
+                int cnt = Random.Range(1, 3);
+                PlacePoiGroup(cnt, s.type, s.rad, s.names, s.edge, s.spacing);
+            }
+        }
+
+        private void PlacePoiGroup(int count, PoiType type, float radius, string[] namePool, float edgeMargin, float extraSpacing)
+        {
+            int idxOffset = Random.Range(0, namePool.Length);
+            for (int n = 0; n < count; n++)
+            {
+                bool placed = false;
+                for (int tries = 0; tries < 80; tries++)
+                {
+                    Vector2 candidate = new Vector2(
+                        Random.Range(-HalfSize + edgeMargin, HalfSize - edgeMargin),
+                        Random.Range(-HalfSize + edgeMargin, HalfSize - edgeMargin)
+                    );
+                    if (!IsInsidePlayableMap(candidate, radius + 14f)) continue;
+
+                    bool overlap = false;
+                    foreach (var p in Pois)
+                    {
+                        float minDist = p.radius + radius + extraSpacing;
+                        if (Vector2.Distance(p.center, candidate) < minDist)
+                        {
+                            overlap = true;
+                            break;
+                        }
+                    }
+                    if (!overlap)
+                    {
+                        Pois.Add(new PoiZone
+                        {
+                            name = namePool[(idxOffset + n) % namePool.Length],
+                            type = type,
+                            center = candidate,
+                            radius = radius
+                        });
+                        placed = true;
+                        break;
+                    }
+                }
+                if (!placed && Pois.Count == 0)
+                {
+                    Pois.Add(new PoiZone { name = namePool[0], type = type, center = Vector2.zero, radius = radius });
+                }
+            }
+        }
+
+        private void ConnectPoisWithRoads()
+        {
+            List<PoiZone> settlements = new List<PoiZone>();
+            foreach (var p in Pois)
+            {
+                if (p.type == PoiType.City || p.type == PoiType.Village || p.type == PoiType.Campsite ||
+                    p.type == PoiType.MilitaryBase || p.type == PoiType.IndustrialYard ||
+                    p.type == PoiType.TrainStation || p.type == PoiType.ResearchLab ||
+                    p.type == PoiType.BunkerComplex || p.type == PoiType.Outpost ||
+                    p.type == PoiType.CrystalMine || p.type == PoiType.UndergroundMarket ||
+                    p.type == PoiType.PowerPlant || p.type == PoiType.SubwayHub ||
+                    p.type == PoiType.ScrapFortress)
+                    settlements.Add(p);
+            }
+            int n = settlements.Count;
+            if (n < 2) return;
+
+            // Prim's Minimum Spanning Tree for a clean, natural, non-cluttered road network
+            bool[] inTree = new bool[n];
+            inTree[0] = true;
+            for (int edges = 0; edges < n - 1; edges++)
+            {
+                int bestA = -1, bestB = -1;
+                float bestDistSq = float.MaxValue;
+                for (int i = 0; i < n; i++)
+                {
+                    if (!inTree[i]) continue;
+                    for (int j = 0; j < n; j++)
+                    {
+                        if (inTree[j]) continue;
+                        float dSq = (settlements[i].center - settlements[j].center).sqrMagnitude;
+                        if (dSq < bestDistSq)
+                        {
+                            bestDistSq = dSq;
+                            bestA = i;
+                            bestB = j;
+                        }
+                    }
+                }
+                if (bestA >= 0 && bestB >= 0)
+                {
+                    inTree[bestB] = true;
+                    RouteRoadAroundCaves(settlements[bestA].center, settlements[bestB].center, 3.3f);
+                }
+            }
+        }
+
+        private void RouteRoadAroundCaves(Vector2 a, Vector2 b, float width)
+        {
+            if (IsRoadSegmentClear(a, b))
+            {
+                AddRoadSegment(a, b, width);
+                return;
+            }
+
+            Vector2 mid = (a + b) * 0.5f;
+            Vector2 dir = (b - a).normalized;
+            Vector2 perp = new Vector2(-dir.y, dir.x);
+            float[] offsets = { 16f, -16f, 28f, -28f, 42f, -42f };
+
+            for (int i = 0; i < offsets.Length; i++)
+            {
+                Vector2 wp = mid + perp * offsets[i];
+                if (!IsInsidePlayableMap(wp, 10f) || IsPointBlockedByCaveWall(wp, 3.5f)) continue;
+                if (IsRoadSegmentClear(a, wp) && IsRoadSegmentClear(wp, b))
+                {
+                    AddRoadSegment(a, wp, width);
+                    AddRoadSegment(wp, b, width);
+                    Waypoints.Add(wp);
+                    return;
+                }
+            }
+
+            // Fallback: pick whichever half-way offset is clearest
+            Vector2 bestWp = mid;
+            for (int i = 0; i < offsets.Length; i++)
+            {
+                Vector2 wp = mid + perp * offsets[i];
+                if (IsInsidePlayableMap(wp, 10f) && !IsPointBlockedByCaveWall(wp, 3.5f))
+                {
+                    bestWp = wp;
+                    break;
+                }
+            }
+            AddRoadSegment(a, bestWp, width);
+            AddRoadSegment(bestWp, b, width);
+        }
+
+        private bool IsRoadSegmentClear(Vector2 a, Vector2 b)
+        {
+            int steps = Mathf.Max(4, Mathf.CeilToInt(Vector2.Distance(a, b) / 4.5f));
+            for (int s = 1; s < steps; s++)
+            {
+                Vector2 p = Vector2.Lerp(a, b, s / (float)steps);
+                if (!IsInsidePlayableMap(p, 7f) || IsPointBlockedByCaveWall(p, 3.2f))
+                    return false;
+            }
+            return true;
+        }
+
+        private bool IsPointBlockedByCaveWall(Vector2 pos, float pad)
+        {
+            for (int i = 0; i < CaveWallRects.Count; i++)
+            {
+                var r = CaveWallRects[i];
+                if (pos.x >= r.xMin - pad && pos.x <= r.xMax + pad && pos.y >= r.yMin - pad && pos.y <= r.yMax + pad)
+                    return true;
+            }
+            return false;
+        }
+
+        private bool OverlapsAnyPlaza(Rect candidate, float padding)
+        {
+            Rect padded = new Rect(candidate.x - padding, candidate.y - padding, candidate.width + padding * 2f, candidate.height + padding * 2f);
+            for (int i = 0; i < PlazaRects.Count; i++)
+            {
+                if (PlazaRects[i].Overlaps(padded)) return true;
+            }
+            return false;
+        }
+
+        private void AddRoadSegment(Vector2 a, Vector2 b, float width)
+        {
+            RoadSegments.Add(new RoadSegment { a = a, b = b, width = width });
+
+            Vector2 delta = b - a;
+            float len = delta.magnitude;
+            if (len < 1f) return;
+
+            GameObject roadShoulder = new GameObject("RoadShoulder");
+            roadShoulder.transform.SetParent(_mapRoot);
+            roadShoulder.transform.position = (a + b) * 0.5f;
+            roadShoulder.transform.rotation = Quaternion.Euler(0, 0, Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg);
+            roadShoulder.transform.localScale = new Vector3(len, width + 0.65f, 1f);
+            var ssr = roadShoulder.AddComponent<SpriteRenderer>();
+            ssr.sprite = ProceduralAssetFactory.SquareSprite;
+            ssr.color = new Color(0.28f, 0.25f, 0.19f, 0.62f);
+            ssr.sortingOrder = -47;
+
+            GameObject road = new GameObject("Road");
+            road.transform.SetParent(_mapRoot);
+            road.transform.position = (a + b) * 0.5f;
+            road.transform.rotation = roadShoulder.transform.rotation;
+            road.transform.localScale = new Vector3(len, width, 1f);
+            var sr = road.AddComponent<SpriteRenderer>();
+            sr.sprite = ProceduralAssetFactory.SquareSprite;
+            sr.color = new Color(0.45f, 0.40f, 0.32f, 0.88f);
+            sr.sortingOrder = -46;
+        }
+
+        private void BuildAllPois()
+        {
+            foreach (var poi in Pois)
+            {
+                switch (poi.type)
+                {
+                    case PoiType.City:
+                        BuildCityPoi(poi);
+                        break;
+                    case PoiType.Village:
+                        BuildVillagePoi(poi);
+                        break;
+                    case PoiType.Campsite:
+                        BuildCampsitePoi(poi);
+                        break;
+                    case PoiType.ForestGrove:
+                        BuildForestGrovePoi(poi);
+                        break;
+                    case PoiType.MilitaryBase:
+                        BuildMilitaryBasePoi(poi);
+                        break;
+                    case PoiType.IndustrialYard:
+                        BuildIndustrialYardPoi(poi);
+                        break;
+                    case PoiType.AncientRuins:
+                        BuildAncientRuinsPoi(poi);
+                        break;
+                    case PoiType.TrainStation:
+                        BuildTrainStationPoi(poi);
+                        break;
+                    case PoiType.ResearchLab:
+                        BuildResearchLabPoi(poi);
+                        break;
+                    case PoiType.BunkerComplex:
+                        BuildBunkerPoi(poi);
+                        break;
+                    case PoiType.Outpost:
+                        BuildOutpostPoi(poi);
+                        break;
+                    case PoiType.CrystalMine:
+                        BuildCrystalMinePoi(poi);
+                        break;
+                    case PoiType.UndergroundMarket:
+                        BuildUndergroundMarketPoi(poi);
+                        break;
+                    case PoiType.PowerPlant:
+                        BuildPowerPlantPoi(poi);
+                        break;
+                    case PoiType.SubwayHub:
+                        BuildSubwayHubPoi(poi);
+                        break;
+                    case PoiType.BotanicalVault:
+                        BuildBotanicalVaultPoi(poi);
+                        break;
+                    case PoiType.ScrapFortress:
+                        BuildScrapFortressPoi(poi);
+                        break;
+                }
+                Waypoints.Add(poi.center);
+            }
+        }
+
+        private void BuildCityPoi(PoiZone poi)
+        {
+            Vector2 c = poi.center;
+            float plazaSize = 56f;
+            PlazaRects.Add(new Rect(c.x - plazaSize * 0.5f, c.y - plazaSize * 0.5f, plazaSize, plazaSize));
+
+            int layout = Random.Range(0, 5);
+            CreateStaticBox($"CityGround_{poi.name}", c, new Vector2(plazaSize, plazaSize), new Color(0.28f, 0.30f, 0.33f), -44, false);
+
+            Vector2[] offsets;
+            if (layout == 0)
+            {
+                // Archetype 0: Kreuz-Metropole
+                CreateStaticBox("StreetH", c, new Vector2(plazaSize + 4f, 6.2f), new Color(0.22f, 0.23f, 0.26f), -43, false);
+                CreateStaticBox("StreetV", c, new Vector2(6.2f, plazaSize + 4f), new Color(0.22f, 0.23f, 0.26f), -43, false);
+                offsets = new[]
+                {
+                    new Vector2(-17f, 16f), new Vector2(17f, 16f),
+                    new Vector2(-17f, -16f), new Vector2(17f, -16f),
+                    new Vector2(-18f, 31f), new Vector2(18f, -31f)
+                };
+            }
+            else if (layout == 1)
+            {
+                // Archetype 1: Ring-Boulevard mit zentralem Rondell
+                CreateStaticBox("BoulevardRing", c, new Vector2(36f, 36f), new Color(0.23f, 0.24f, 0.27f), -43, false);
+                CreateStaticBox("CentralPark", c, new Vector2(16f, 16f), new Color(0.22f, 0.38f, 0.22f), -42, false);
+                offsets = new[]
+                {
+                    new Vector2(-21f, 0f), new Vector2(21f, 0f),
+                    new Vector2(0f, 21f), new Vector2(0f, -21f),
+                    new Vector2(-19f, 19f), new Vector2(19f, -19f)
+                };
+            }
+            else if (layout == 2)
+            {
+                // Archetype 2: Zwillings-Avenue (2 parallele Hauptstraßen)
+                CreateStaticBox("AveTop", c + new Vector2(0f, 10f), new Vector2(plazaSize + 4f, 5.5f), new Color(0.22f, 0.23f, 0.26f), -43, false);
+                CreateStaticBox("AveBot", c + new Vector2(0f, -10f), new Vector2(plazaSize + 4f, 5.5f), new Color(0.22f, 0.23f, 0.26f), -43, false);
+                offsets = new[]
+                {
+                    new Vector2(-16f, 22f), new Vector2(12f, 22f),
+                    new Vector2(-12f, 0f), new Vector2(12f, 0f),
+                    new Vector2(-14f, -22f), new Vector2(16f, -22f)
+                };
+            }
+            else if (layout == 3)
+            {
+                // Archetype 3: Zitadellen-Viertel (großer Mittelplatz + 5 Häuser im Kreis)
+                CreateStaticBox("CitadelCourt", c, new Vector2(22f, 22f), new Color(0.20f, 0.22f, 0.26f), -43, false);
+                SpawnChest(c);
+                offsets = new[]
+                {
+                    new Vector2(-19f, 18f), new Vector2(19f, 18f),
+                    new Vector2(-19f, -18f), new Vector2(19f, -18f),
+                    new Vector2(0f, 24f)
+                };
+            }
+            else
+            {
+                // Archetype 4: Nord-Süd-Basarviertel (asymmetrischer Markt + Seitengassen)
+                CreateStaticBox("MarketLane", c, new Vector2(8f, plazaSize + 2f), new Color(0.25f, 0.24f, 0.22f), -43, false);
+                SpawnChest(c + new Vector2(0f, 3f));
+                offsets = new[]
+                {
+                    new Vector2(-15f, 18f), new Vector2(15f, 12f),
+                    new Vector2(-15f, 0f), new Vector2(15f, -6f),
+                    new Vector2(-15f, -19f), new Vector2(15f, -22f)
+                };
+            }
+
+            for (int i = 0; i < offsets.Length; i++)
+            {
+                float w = Random.Range(12.5f, 16.5f);
+                float h = Random.Range(10.5f, 14.5f);
+                Vector2 hc = c + offsets[i];
+                Rect r = new Rect(hc.x - w * 0.5f, hc.y - h * 0.5f, w, h);
+                if (!OverlapsAnyHouse(r, 2.5f))
+                {
+                    HouseBounds.Add(r);
+                    if (i == 0)
+                        BuildBunkerBuilding(r, HouseBounds.Count, highTierLoot: true);
+                    else
+                        BuildHouse(r, HouseBounds.Count, highTierLoot: true);
+                }
+            }
+
+            DecorateCityStreets(c, plazaSize);
+
+            // Central City Plaza Kisten & Barriers
+            SpawnChest(c + new Vector2(3.5f, 3.5f));
+            SpawnChest(c + new Vector2(-4.2f, -3.5f));
+            SpawnFurniture(_mapRoot, c + new Vector2(0f, 5.5f), new Vector2(3.2f, 0.9f), new Color(0.46f, 0.48f, 0.52f), 140f);
+            SpawnFurniture(_mapRoot, c + new Vector2(0f, -5.5f), new Vector2(3.2f, 0.9f), new Color(0.46f, 0.48f, 0.52f), 140f);
+
+            for (int i = 0; i < 5; i++)
+                SpawnRandomLooseLoot(c + Random.insideUnitCircle * 18f, true);
+        }
+
+        // Street furniture: lamps along the plaza edge, jersey-barrier chokes, kiosks, planters and bench pairs
+        private void DecorateCityStreets(Vector2 c, float plazaSize)
+        {
+            float e = plazaSize * 0.5f - 2.5f;
+            Vector2[] lampSpots =
+            {
+                new Vector2(-e, -e), new Vector2(e, -e), new Vector2(-e, e), new Vector2(e, e),
+                new Vector2(0f, -e), new Vector2(0f, e), new Vector2(-e, 0f), new Vector2(e, 0f)
+            };
+            for (int i = 0; i < lampSpots.Length; i++)
+            {
+                Vector2 lp = c + lampSpots[i];
+                if (!IsInsideAnyHouse(lp, 1.8f) && Physics2D.OverlapCircle(lp, 0.9f) == null)
+                    SpawnLampPost(lp, 6f);
+            }
+
+            int props = Random.Range(7, 11);
+            for (int i = 0; i < props; i++)
+            {
+                Vector2 pos = c + new Vector2(Random.Range(-e + 3f, e - 3f), Random.Range(-e + 3f, e - 3f));
+                if (IsInsideAnyHouse(pos, 2.2f) || Physics2D.OverlapCircle(pos, 2.0f) != null) continue;
+
+                int type = Random.Range(0, 4);
+                if (type == 0)
+                {
+                    // Jersey barrier pair forming a choke
+                    bool horiz = Random.value < 0.5f;
+                    Vector2 sz = horiz ? new Vector2(2.8f, 0.85f) : new Vector2(0.85f, 2.8f);
+                    Vector2 off = horiz ? new Vector2(3.6f, 0f) : new Vector2(0f, 3.6f);
+                    SpawnFurniture(_mapRoot, pos - off * 0.5f, sz, new Color(0.56f, 0.57f, 0.60f), 170f);
+                    SpawnFurniture(_mapRoot, pos + off * 0.5f, sz, new Color(0.56f, 0.57f, 0.60f), 170f);
+                }
+                else if (type == 1)
+                {
+                    // Kiosk: three walls and a roof tint
+                    Color kc = new Color(0.36f, 0.40f, 0.46f);
+                    CreateStaticBox("KioskFloor", pos, new Vector2(3.8f, 3.2f), new Color(0.30f, 0.32f, 0.36f), -41, false);
+                    CreateWallSegment(_mapRoot, pos + new Vector2(0f, 1.6f), new Vector2(3.8f, 0.4f), kc, 200f);
+                    CreateWallSegment(_mapRoot, pos + new Vector2(-1.9f, 0f), new Vector2(0.4f, 3.2f), kc, 200f);
+                    CreateWallSegment(_mapRoot, pos + new Vector2(1.9f, 0f), new Vector2(0.4f, 3.2f), kc, 200f);
+                    if (Random.value < 0.5f) SpawnChest(pos);
+                }
+                else if (type == 2)
+                {
+                    // Planter box with greenery
+                    SpawnFurniture(_mapRoot, pos, new Vector2(2.6f, 1.3f), new Color(0.26f, 0.42f, 0.24f), 110f);
+                    GroundDecor("PlanterLeaf", pos, new Vector2(1.8f, 0.7f), ProceduralAssetFactory.CircleSprite, new Color(0.34f, 0.62f, 0.30f), -4);
+                }
+                else
+                {
+                    // Bench pair
+                    SpawnFurniture(_mapRoot, pos + new Vector2(-1.1f, 0f), new Vector2(1.8f, 0.6f), new Color(0.44f, 0.30f, 0.18f), 70f);
+                    SpawnFurniture(_mapRoot, pos + new Vector2(1.1f, 0f), new Vector2(1.8f, 0.6f), new Color(0.44f, 0.30f, 0.18f), 70f);
+                }
+            }
+        }
+
+        private void BuildVillagePoi(PoiZone poi)
+        {
+            Vector2 c = poi.center;
+            float size = 34f;
+            PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
+
+            int layout = Random.Range(0, 3);
+            CreateStaticBox($"VillageGround_{poi.name}", c, new Vector2(size, size), new Color(0.48f, 0.43f, 0.35f, 0.85f), -44, false);
+
+            Vector2[] slots;
+            if (layout == 0)
+            {
+                // Archetype 0: Klassischer Dorfplatz
+                slots = new[]
+                {
+                    new Vector2(-11f, 10f), new Vector2(11f, 10f),
+                    new Vector2(-11f, -10f), new Vector2(11f, -10f)
+                };
+            }
+            else if (layout == 1)
+            {
+                // Archetype 1: Straßendorf
+                CreateStaticBox("VillageMainSt", c, new Vector2(size + 6f, 4.6f), new Color(0.42f, 0.37f, 0.29f), -43, false);
+                slots = new[]
+                {
+                    new Vector2(-11f, 9.5f), new Vector2(4f, 9.5f),
+                    new Vector2(-4f, -9.5f), new Vector2(11f, -9.5f)
+                };
+            }
+            else
+            {
+                // Archetype 2: Runddorf (kreisförmig um den Dorfanger)
+                CreateStaticBox("VillageGreen", c, new Vector2(12f, 12f), new Color(0.28f, 0.46f, 0.24f), -43, false);
+                slots = new[]
+                {
+                    new Vector2(0f, 13.5f), new Vector2(13.5f, 0f),
+                    new Vector2(0f, -13.5f), new Vector2(-13.5f, 0f)
+                };
+            }
+
+            int count = Random.Range(3, 5);
+            for (int i = 0; i < count; i++)
+            {
+                float w = Random.Range(10.0f, 13.0f);
+                float h = Random.Range(9.0f, 12.0f);
+                Vector2 hc = c + slots[i] + Random.insideUnitCircle * 1.1f;
+                Rect r = new Rect(hc.x - w * 0.5f, hc.y - h * 0.5f, w, h);
+                if (!OverlapsAnyHouse(r, 2.2f))
+                {
+                    HouseBounds.Add(r);
+                    BuildHouse(r, HouseBounds.Count, highTierLoot: false);
+                }
+            }
+
+            // Village Well / Monument + Plaza Chest
+            GameObject well = new GameObject("VillageWell");
+            well.transform.SetParent(_mapRoot);
+            well.transform.position = c;
+            well.transform.localScale = new Vector3(1.5f, 1.5f, 1f);
+            well.tag = "Wall";
+            var wsr = well.AddComponent<SpriteRenderer>();
+            wsr.sprite = ProceduralAssetFactory.RockSprite;
+            wsr.color = new Color(0.55f, 0.57f, 0.60f);
+            wsr.sortingOrder = 2;
+            well.AddComponent<CircleCollider2D>().radius = 0.9f;
+
+            SpawnChest(c + new Vector2(2.2f, 0f));
+            SpawnRandomLooseHeal(c + new Vector2(-2.4f, 1.5f));
+            SpawnRandomLooseAmmo(c + new Vector2(0f, -2.5f));
+        }
+
+        private void BuildCampsitePoi(PoiZone poi)
+        {
+            Vector2 c = poi.center;
+            float size = 26f;
+            PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
+
+            // Warm sandy/dirt campsite clearing
+            CreateStaticBox($"CampGround_{poi.name}", c, new Vector2(size, size), new Color(0.52f, 0.44f, 0.30f, 0.90f), -44, false);
+
+            // Central Campfire + Glow
+            GameObject fire = new GameObject("Campfire");
+            fire.transform.SetParent(_mapRoot);
+            fire.transform.position = c;
+            fire.transform.localScale = new Vector3(1.5f, 1.5f, 1f);
+            var fsr = fire.AddComponent<SpriteRenderer>();
+            fsr.sprite = ProceduralAssetFactory.CampfireSprite;
+            fsr.sortingOrder = 1;
+
+            GameObject fglow = new GameObject("FireGlow");
+            fglow.transform.SetParent(fire.transform);
+            fglow.transform.localPosition = Vector3.zero;
+            fglow.transform.localScale = new Vector3(3.4f, 3.4f, 1f);
+            var gsr = fglow.AddComponent<SpriteRenderer>();
+            gsr.sprite = ProceduralAssetFactory.SoftGlowSprite;
+            gsr.color = new Color(1f, 0.55f, 0.15f, 0.32f);
+            gsr.sortingOrder = -2;
+
+            // 4 Colorful Tents arranged around campfire
+            Color[] tentColors =
+            {
+                new Color(0.76f, 0.28f, 0.22f),
+                new Color(0.24f, 0.52f, 0.78f),
+                new Color(0.84f, 0.62f, 0.20f),
+                new Color(0.28f, 0.58f, 0.34f)
+            };
+            Vector2[] tentDirs = { new Vector2(1, 1), new Vector2(-1, 1), new Vector2(-1, -1), new Vector2(1, -1) };
+
+            for (int i = 0; i < 4; i++)
+            {
+                Vector2 tCenter = c + tentDirs[i].normalized * 7.8f;
+                Rect tentRect = new Rect(tCenter.x - 2.3f, tCenter.y - 2.0f, 4.6f, 4.0f);
+                HouseBounds.Add(tentRect);
+
+                // Tent floor tarp
+                CreateStaticBox("TentFloor", tCenter, new Vector2(4.4f, 3.8f), Color.Lerp(tentColors[i], Color.black, 0.35f), -40, false);
+                // 3 destructible tent sides (open side faces campfire!)
+                SpawnFurniture(_mapRoot, tCenter + new Vector2(0, tentDirs[i].y > 0 ? 1.9f : -1.9f), new Vector2(4.4f, 0.38f), tentColors[i], 65f);
+                SpawnFurniture(_mapRoot, tCenter + new Vector2(tentDirs[i].x > 0 ? 2.1f : -2.1f, 0), new Vector2(0.38f, 3.8f), tentColors[i], 65f);
+
+                if (i % 2 == 0)
+                    SpawnChest(tCenter);
+                else
+                {
+                    SpawnRandomLooseLoot(tCenter, true);
+                    SpawnRandomLooseHeal(tCenter + new Vector2(0.7f, -0.5f));
+                }
+            }
+
+            // Picnic benches & extra ammo/crates around fire
+            SpawnChest(c + new Vector2(0, 3.0f));
+            SpawnFurniture(_mapRoot, c + new Vector2(-3.2f, 0f), new Vector2(0.9f, 2.2f), new Color(0.46f, 0.29f, 0.14f), 70f);
+            SpawnRandomLooseAmmo(c + new Vector2(2.6f, -1.8f));
+
+            // Ring of pine trees around campsite
+            for (int i = 0; i < 12; i++)
+            {
+                float ang = i * (Mathf.PI * 2f / 12f) + Random.Range(-0.15f, 0.15f);
+                Vector2 tPos = c + new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * Random.Range(14.5f, 18.5f);
+                SpawnTree(tPos, variant: 1); // Pine trees!
+            }
+        }
+
+        private void BuildForestGrovePoi(PoiZone poi)
+        {
+            Vector2 c = poi.center;
+            float size = 24f;
+            PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
+
+            // Mossy forest glade patch
+            CreateStaticBox($"GroveMoss_{poi.name}", c, new Vector2(size, size), new Color(0.20f, 0.40f, 0.19f, 0.85f), -44, false);
+
+            // Central Hunter Cabin / Ruin
+            float w = 10.5f, h = 9.5f;
+            Rect cabin = new Rect(c.x - w * 0.5f, c.y - h * 0.5f, w, h);
+            if (!OverlapsAnyHouse(cabin, 2f))
+            {
+                HouseBounds.Add(cabin);
+                BuildHouse(cabin, HouseBounds.Count, highTierLoot: true);
+            }
+
+            // Extra outdoor chest & loose loot among rocks
+            SpawnChest(c + new Vector2(7.2f, -4.5f));
+            SpawnRandomLooseHeal(c + new Vector2(-7.0f, 4.5f));
+
+            // Dense varied forest ring around glade
+            for (int i = 0; i < 16; i++)
+            {
+                float ang = i * (Mathf.PI * 2f / 16f) + Random.Range(-0.12f, 0.12f);
+                Vector2 tPos = c + new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * Random.Range(11.5f, 19.5f);
+                if (!IsInsideAnyHouse(tPos, 2.0f))
+                    SpawnTree(tPos, variant: Random.Range(0, 4));
+            }
+        }
+
+        private void CreateWildernessHouses()
+        {
+            // Scatter lone cabins, field bunkers, and mini-camps outside POIs for extra map richness
+            int target = HouseBounds.Count + 10;
+            int tries = 0;
+            while (HouseBounds.Count < target && tries < 180)
+            {
+                tries++;
+                float w = Random.Range(10.5f, 14f);
+                float h = Random.Range(9.5f, 13f);
+                float x = Random.Range(-HalfSize + w, HalfSize - w);
+                float y = Random.Range(-HalfSize + h, HalfSize - h);
+                Rect candidate = new Rect(x - w * 0.5f, y - h * 0.5f, w, h);
+                if (!IsInsidePlayableMap(candidate.center, 16f) || OverlapsAnyHouse(candidate, 6f) || IsNearAnyRoad(candidate.center, 6f)) continue;
+
+                float roll = Random.value;
+                if (roll < 0.35f)
+                {
+                    HouseBounds.Add(candidate);
+                    BuildBunkerBuilding(candidate, HouseBounds.Count, highTierLoot: true);
+                }
+                else if (roll < 0.60f)
+                {
+                    BuildWildernessCamp(candidate);
+                }
+                else
+                {
+                    HouseBounds.Add(candidate);
+                    BuildHouse(candidate, HouseBounds.Count, highTierLoot: false);
+                }
+            }
+        }
+
+        private void BuildWildernessCamp(Rect area)
+        {
+            Vector2 c = area.center;
+            HouseBounds.Add(area);
+            CreateStaticBox("WildCampGround", c, new Vector2(area.width, area.height), new Color(0.46f, 0.39f, 0.27f, 0.85f), -44, false);
+
+            GameObject fire = new GameObject("WildCampfire");
+            fire.transform.SetParent(_mapRoot);
+            fire.transform.position = c;
+            fire.transform.localScale = new Vector3(1.25f, 1.25f, 1f);
+            var fsr = fire.AddComponent<SpriteRenderer>();
+            fsr.sprite = ProceduralAssetFactory.CampfireSprite;
+            fsr.sortingOrder = 1;
+
+            GameObject fglow = new GameObject("WildFireGlow");
+            fglow.transform.SetParent(fire.transform);
+            fglow.transform.localPosition = Vector3.zero;
+            fglow.transform.localScale = new Vector3(2.6f, 2.6f, 1f);
+            var gsr = fglow.AddComponent<SpriteRenderer>();
+            gsr.sprite = ProceduralAssetFactory.SoftGlowSprite;
+            gsr.color = new Color(1f, 0.55f, 0.15f, 0.28f);
+            gsr.sortingOrder = -2;
+
+            Color[] tentCols = { new Color(0.32f, 0.46f, 0.28f), new Color(0.68f, 0.44f, 0.22f) };
+            Vector2[] tentPos = { c + new Vector2(-3.1f, 2.4f), c + new Vector2(3.1f, -2.4f) };
+            for (int i = 0; i < 2; i++)
+            {
+                Vector2 tc = tentPos[i];
+                CreateStaticBox("WildTentFloor", tc, new Vector2(3.4f, 3.0f), Color.Lerp(tentCols[i], Color.black, 0.35f), -40, false);
+                SpawnFurniture(_mapRoot, tc + new Vector2(0f, i == 0 ? 1.4f : -1.4f), new Vector2(3.4f, 0.35f), tentCols[i], 65f);
+                SpawnFurniture(_mapRoot, tc + new Vector2(i == 0 ? -1.6f : 1.6f, 0f), new Vector2(0.35f, 3.0f), tentCols[i], 65f);
+            }
+
+            SpawnChest(c + new Vector2(2.4f, 2.0f));
+            SpawnRandomLooseHeal(c + new Vector2(-2.2f, -2.0f));
+            SpawnRandomLooseAmmo(c + new Vector2(0f, -2.4f));
+            Waypoints.Add(c);
+        }
+
+        private void BuildMilitaryBasePoi(PoiZone poi)
+        {
+            Vector2 c = poi.center;
+            float size = 40f;
+            PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
+
+            // Olive-grey military concrete pad
+            CreateStaticBox($"MilitaryGround_{poi.name}", c, new Vector2(size, size), new Color(0.29f, 0.32f, 0.27f), -44, false);
+
+            // Perimeter walls with wide gates on all 4 sides
+            float half = size * 0.5f;
+            Color fenceCol = new Color(0.24f, 0.27f, 0.22f);
+            CreateWallWithDoor(_mapRoot, c + new Vector2(0f, half), size, 0.6f, true, 7.5f, fenceCol);
+            CreateWallWithDoor(_mapRoot, c + new Vector2(0f, -half), size, 0.6f, true, 7.5f, fenceCol);
+            CreateWallWithDoor(_mapRoot, c + new Vector2(-half, 0f), size, 0.6f, false, 7.5f, fenceCol);
+            CreateWallWithDoor(_mapRoot, c + new Vector2(half, 0f), size, 0.6f, false, 7.5f, fenceCol);
+
+            // 2 Military Barracks / Bunkers (high-tier loot)
+            Vector2[] bunkerOffsets = { new Vector2(-10.5f, 9.5f), new Vector2(10.5f, -9.5f) };
+            for (int i = 0; i < bunkerOffsets.Length; i++)
+            {
+                Vector2 hc = c + bunkerOffsets[i];
+                Rect r = new Rect(hc.x - 6.5f, hc.y - 5.5f, 13f, 11f);
+                if (!OverlapsAnyHouse(r, 2f))
+                {
+                    HouseBounds.Add(r);
+                    BuildBunkerBuilding(r, HouseBounds.Count, highTierLoot: true);
+                }
+            }
+
+            // Central Helipad / Tactical Zone + 'H' Marking + Sandbag Cover + High-Tier Chests
+            CreateStaticBox("Helipad", c, new Vector2(10f, 10f), new Color(0.22f, 0.24f, 0.25f), -42, false);
+            CreateStaticBox("HeliH_L", c + new Vector2(-1.6f, 0f), new Vector2(0.55f, 4.2f), new Color(0.90f, 0.82f, 0.26f, 0.85f), -41, false);
+            CreateStaticBox("HeliH_R", c + new Vector2(1.6f, 0f), new Vector2(0.55f, 4.2f), new Color(0.90f, 0.82f, 0.26f, 0.85f), -41, false);
+            CreateStaticBox("HeliH_M", c, new Vector2(3.2f, 0.55f), new Color(0.90f, 0.82f, 0.26f, 0.85f), -41, false);
+            SpawnFurniture(_mapRoot, c + new Vector2(0f, 6.2f), new Vector2(4.2f, 0.85f), new Color(0.55f, 0.50f, 0.36f), 160f);
+            SpawnFurniture(_mapRoot, c + new Vector2(0f, -6.2f), new Vector2(4.2f, 0.85f), new Color(0.55f, 0.50f, 0.36f), 160f);
+            SpawnFurniture(_mapRoot, c + new Vector2(-9f, -9f), new Vector2(2.4f, 2.4f), new Color(0.32f, 0.40f, 0.26f), 140f);
+            SpawnChest(c + new Vector2(2.2f, 2.2f));
+            SpawnChest(c + new Vector2(-2.5f, -2.2f));
+            SpawnRandomLooseAmmo(c + new Vector2(4.5f, -3.5f));
+            SpawnRandomLooseLoot(c + new Vector2(-4.5f, 3.5f), true);
+            SpawnExplosiveBarrel(_mapRoot, c + new Vector2(7.5f, 6.5f));
+            SpawnExplosiveBarrel(_mapRoot, c + new Vector2(-7.5f, -6.5f));
+        }
+
+        private void BuildBunkerPoi(PoiZone poi)
+        {
+            Vector2 c = poi.center;
+            float size = 36f;
+            PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
+
+            // Reinforced concrete compound pad
+            CreateStaticBox($"BunkerCompound_{poi.name}", c, new Vector2(size, size), new Color(0.21f, 0.22f, 0.24f), -44, false);
+            CreateStaticBox("BunkerHazardStrip", c, new Vector2(size - 2f, size - 2f), new Color(0.16f, 0.17f, 0.19f), -43, false);
+
+            // Outer blast perimeter with 4 narrow armored entries
+            float half = size * 0.5f;
+            Color wallCol = new Color(0.28f, 0.30f, 0.32f);
+            CreateWallWithDoor(_mapRoot, c + new Vector2(0f, half), size, 0.75f, true, 5.5f, wallCol, 650f);
+            CreateWallWithDoor(_mapRoot, c + new Vector2(0f, -half), size, 0.75f, true, 5.5f, wallCol, 650f);
+            CreateWallWithDoor(_mapRoot, c + new Vector2(-half, 0f), size, 0.75f, false, 5.5f, wallCol, 650f);
+            CreateWallWithDoor(_mapRoot, c + new Vector2(half, 0f), size, 0.75f, false, 5.5f, wallCol, 650f);
+
+            // Central Command Bunker + 2 flanking guard bunkers
+            Rect mainBunker = new Rect(c.x - 7.5f, c.y - 6.0f, 15f, 12f);
+            if (!OverlapsAnyHouse(mainBunker, 1.5f))
+            {
+                HouseBounds.Add(mainBunker);
+                BuildBunkerBuilding(mainBunker, HouseBounds.Count, highTierLoot: true);
+            }
+
+            Vector2[] guardCenters = { c + new Vector2(-11.5f, 10.5f), c + new Vector2(11.5f, -10.5f) };
+            for (int i = 0; i < guardCenters.Length; i++)
+            {
+                Rect guard = new Rect(guardCenters[i].x - 4.8f, guardCenters[i].y - 4.2f, 9.6f, 8.4f);
+                if (!OverlapsAnyHouse(guard, 1.5f))
+                {
+                    HouseBounds.Add(guard);
+                    BuildBunkerBuilding(guard, HouseBounds.Count, highTierLoot: true);
+                }
+            }
+
+            // Sandbag defensive arcs & courtyard crates
+            SpawnFurniture(_mapRoot, c + new Vector2(11f, 10f), new Vector2(3.6f, 0.9f), new Color(0.50f, 0.46f, 0.33f), 190f);
+            SpawnFurniture(_mapRoot, c + new Vector2(-11f, -10f), new Vector2(3.6f, 0.9f), new Color(0.50f, 0.46f, 0.33f), 190f);
+            SpawnChest(c + new Vector2(11f, 12f));
+            SpawnRandomLooseLoot(c + new Vector2(-11f, -12f), true);
+            SpawnRandomLooseAmmo(c + new Vector2(0f, 11f));
+            SpawnExplosiveBarrel(_mapRoot, c + new Vector2(12.5f, 6.5f));
+            SpawnExplosiveBarrel(_mapRoot, c + new Vector2(-12.5f, -6.5f));
+        }
+
+        private void BuildOutpostPoi(PoiZone poi)
+        {
+            Vector2 c = poi.center;
+            float size = 32f;
+            PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
+
+            // Packed dirt & gravel tactical outpost pad
+            CreateStaticBox($"OutpostGround_{poi.name}", c, new Vector2(size, size), new Color(0.36f, 0.34f, 0.27f), -44, false);
+
+            // Fortified timber/steel outpost walls with gates
+            float half = size * 0.5f;
+            Color wallCol = new Color(0.30f, 0.28f, 0.23f);
+            CreateWallWithDoor(_mapRoot, c + new Vector2(0f, half), size, 0.55f, true, 6.0f, wallCol, 380f);
+            CreateWallWithDoor(_mapRoot, c + new Vector2(0f, -half), size, 0.55f, true, 6.0f, wallCol, 380f);
+            CreateWallWithDoor(_mapRoot, c + new Vector2(-half, 0f), size, 0.55f, false, 6.0f, wallCol, 380f);
+            CreateWallWithDoor(_mapRoot, c + new Vector2(half, 0f), size, 0.55f, false, 6.0f, wallCol, 380f);
+
+            // Main Outpost Bunker
+            Rect bunker = new Rect(c.x - 6.0f, c.y + 1.5f, 12f, 9.5f);
+            if (!OverlapsAnyHouse(bunker, 1.5f))
+            {
+                HouseBounds.Add(bunker);
+                BuildBunkerBuilding(bunker, HouseBounds.Count, highTierLoot: true);
+            }
+
+            // Campfire + supply crates in lower yard
+            GameObject fire = new GameObject("OutpostFire");
+            fire.transform.SetParent(_mapRoot);
+            fire.transform.position = c + new Vector2(-5.5f, -6.5f);
+            fire.transform.localScale = new Vector3(1.3f, 1.3f, 1f);
+            var fsr = fire.AddComponent<SpriteRenderer>();
+            fsr.sprite = ProceduralAssetFactory.CampfireSprite;
+            fsr.sortingOrder = 1;
+
+            SpawnFurniture(_mapRoot, c + new Vector2(6.5f, -6.5f), new Vector2(2.6f, 1.4f), new Color(0.36f, 0.42f, 0.32f), 140f);
+            SpawnFurniture(_mapRoot, c + new Vector2(-9.5f, -2.5f), new Vector2(1.6f, 1.6f), new Color(0.52f, 0.40f, 0.22f), 95f);
+            SpawnChest(c + new Vector2(6.5f, -9.2f));
+            SpawnRandomLooseLoot(c + new Vector2(-5.5f, -9.2f), true);
+            SpawnRandomLooseHeal(c + new Vector2(0f, -6.5f));
+            SpawnRandomLooseAmmo(c + new Vector2(9.2f, -3.5f));
+            SpawnExplosiveBarrel(_mapRoot, c + new Vector2(-9.5f, 4.5f));
+        }
+
+        private void BuildIndustrialYardPoi(PoiZone poi)
+        {
+            Vector2 c = poi.center;
+            float size = 42f;
+            PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
+
+            CreateStaticBox($"IndustrialGround_{poi.name}", c, new Vector2(size, size), new Color(0.25f, 0.25f, 0.27f), -44, false);
+
+            // 2 Factory Warehouses
+            Vector2[] hallOffsets = { new Vector2(-11f, -10f), new Vector2(11f, 10f) };
+            for (int i = 0; i < hallOffsets.Length; i++)
+            {
+                Vector2 hc = c + hallOffsets[i];
+                Rect r = new Rect(hc.x - 7f, hc.y - 5.5f, 14f, 11f);
+                if (!OverlapsAnyHouse(r, 2f))
+                {
+                    HouseBounds.Add(r);
+                    BuildBunkerBuilding(r, HouseBounds.Count, highTierLoot: true);
+                }
+            }
+
+            // Shipping Containers (destructible steel cover)
+            Color[] containerCols =
+            {
+                new Color(0.72f, 0.28f, 0.22f),
+                new Color(0.22f, 0.48f, 0.68f),
+                new Color(0.78f, 0.56f, 0.18f),
+                new Color(0.26f, 0.54f, 0.38f)
+            };
+            SpawnFurniture(_mapRoot, c + new Vector2(-10f, 9f), new Vector2(5.2f, 2.2f), containerCols[0], 190f);
+            SpawnFurniture(_mapRoot, c + new Vector2(-10f, 12.2f), new Vector2(5.2f, 2.2f), containerCols[1], 190f);
+            SpawnFurniture(_mapRoot, c + new Vector2(10f, -9f), new Vector2(2.2f, 5.2f), containerCols[2], 190f);
+            SpawnFurniture(_mapRoot, c + new Vector2(13.2f, -9f), new Vector2(2.2f, 5.2f), containerCols[3], 190f);
+
+            SpawnChest(c);
+            SpawnChest(c + new Vector2(-6.5f, 10.6f));
+            for (int i = 0; i < 3; i++)
+                SpawnRandomLooseLoot(c + Random.insideUnitCircle * 12f, true);
+        }
+
+        private void BuildAncientRuinsPoi(PoiZone poi)
+        {
+            Vector2 c = poi.center;
+            float size = 30f;
+            PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
+
+            CreateStaticBox($"RuinsGround_{poi.name}", c, new Vector2(size, size), new Color(0.36f, 0.40f, 0.35f, 0.90f), -44, false);
+            CreateStaticBox("RuinsAltar", c, new Vector2(7.5f, 7.5f), new Color(0.48f, 0.50f, 0.47f), -42, false);
+
+            // Broken stone ruin walls & pillars for tactical peek fights
+            Color stoneCol = new Color(0.45f, 0.47f, 0.44f);
+            CreateWallSegment(_mapRoot, c + new Vector2(-8f, 8f), new Vector2(6.5f, 0.7f), stoneCol);
+            CreateWallSegment(_mapRoot, c + new Vector2(-11f, 5f), new Vector2(0.7f, 5.5f), stoneCol);
+            CreateWallSegment(_mapRoot, c + new Vector2(8f, -8f), new Vector2(6.5f, 0.7f), stoneCol);
+            CreateWallSegment(_mapRoot, c + new Vector2(11f, -5f), new Vector2(0.7f, 5.5f), stoneCol);
+            CreateWallSegment(_mapRoot, c + new Vector2(8f, 8f), new Vector2(1.8f, 1.8f), stoneCol);
+            CreateWallSegment(_mapRoot, c + new Vector2(-8f, -8f), new Vector2(1.8f, 1.8f), stoneCol);
+
+            SpawnChest(c + new Vector2(1.8f, 0f));
+            SpawnChest(c + new Vector2(-1.8f, 0f));
+            SpawnRandomLooseHeal(c + new Vector2(0f, 3.2f));
+            SpawnRandomLooseLoot(c + new Vector2(0f, -3.2f), true);
+        }
+
+        private void BuildTrainStationPoi(PoiZone poi)
+        {
+            Vector2 c = poi.center;
+            float size = 40f;
+            PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
+
+            CreateStaticBox($"TrainGround_{poi.name}", c, new Vector2(size, size), new Color(0.30f, 0.28f, 0.26f), -44, false);
+            // Gravel track bed, wooden sleepers & twin steel rails
+            CreateStaticBox("TrackBed", c, new Vector2(size + 14f, 7.5f), new Color(0.22f, 0.20f, 0.19f), -43, false);
+            for (float tx = -(size + 12f) * 0.5f; tx <= (size + 12f) * 0.5f; tx += 2.6f)
+                CreateStaticBox("Tie", c + new Vector2(tx, 0f), new Vector2(0.45f, 4.2f), new Color(0.32f, 0.23f, 0.15f), -42, false);
+            CreateStaticBox("RailTop", c + new Vector2(0f, 1.6f), new Vector2(size + 14f, 0.35f), new Color(0.58f, 0.60f, 0.64f), -41, false);
+            CreateStaticBox("RailBot", c + new Vector2(0f, -1.6f), new Vector2(size + 14f, 0.35f), new Color(0.58f, 0.60f, 0.64f), -41, false);
+
+            // Station ticket hall on north side
+            Rect station = new Rect(c.x - 8f, c.y + 7.5f, 16f, 10.5f);
+            if (!OverlapsAnyHouse(station, 2f))
+            {
+                HouseBounds.Add(station);
+                BuildHouse(station, HouseBounds.Count, highTierLoot: true);
+            }
+
+            // Freight train cars (destructible steel cover)
+            SpawnFurniture(_mapRoot, c + new Vector2(-10f, 0f), new Vector2(8.5f, 2.8f), new Color(0.68f, 0.26f, 0.20f), 200f);
+            SpawnFurniture(_mapRoot, c + new Vector2(2f, 0f), new Vector2(8.5f, 2.8f), new Color(0.22f, 0.44f, 0.64f), 200f);
+            SpawnFurniture(_mapRoot, c + new Vector2(13f, 0f), new Vector2(6.5f, 2.8f), new Color(0.62f, 0.52f, 0.22f), 180f);
+
+            SpawnChest(c + new Vector2(-4.5f, -5.5f));
+            SpawnChest(c + new Vector2(7.5f, -5.5f));
+            SpawnRandomLooseLoot(c + new Vector2(0f, -6.0f), true);
+            SpawnRandomLooseAmmo(c + new Vector2(-12f, -5.5f));
+        }
+
+        private void BuildResearchLabPoi(PoiZone poi)
+        {
+            Vector2 c = poi.center;
+            float size = 38f;
+            PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
+
+            // Clean futuristic lab concrete
+            CreateStaticBox($"LabGround_{poi.name}", c, new Vector2(size, size), new Color(0.32f, 0.37f, 0.42f), -44, false);
+            CreateStaticBox("LabReactorPad", c, new Vector2(11f, 11f), new Color(0.18f, 0.46f, 0.62f, 0.85f), -42, false);
+            var coreGlow = new GameObject("LabCoreGlow");
+            coreGlow.transform.SetParent(_mapRoot);
+            coreGlow.transform.position = c;
+            coreGlow.transform.localScale = new Vector3(7f, 7f, 1f);
+            var cgSr = coreGlow.AddComponent<SpriteRenderer>();
+            cgSr.sprite = ProceduralAssetFactory.SoftGlowSprite;
+            cgSr.color = new Color(0.35f, 0.90f, 1.0f, 0.45f);
+            cgSr.sortingOrder = -41;
+
+            // Two symmetrical Lab Wings
+            Rect leftWing = new Rect(c.x - 16f, c.y - 6f, 11f, 12f);
+            Rect rightWing = new Rect(c.x + 5f, c.y - 6f, 11f, 12f);
+            if (!OverlapsAnyHouse(leftWing, 1.5f))
+            {
+                HouseBounds.Add(leftWing);
+                BuildHouse(leftWing, HouseBounds.Count, highTierLoot: true);
+            }
+            if (!OverlapsAnyHouse(rightWing, 1.5f))
+            {
+                HouseBounds.Add(rightWing);
+                BuildHouse(rightWing, HouseBounds.Count, highTierLoot: true);
+            }
+
+            SpawnFurniture(_mapRoot, c + new Vector2(0f, 8.5f), new Vector2(3.6f, 1.0f), new Color(0.45f, 0.72f, 0.85f), 150f);
+            SpawnFurniture(_mapRoot, c + new Vector2(0f, -8.5f), new Vector2(3.6f, 1.0f), new Color(0.45f, 0.72f, 0.85f), 150f);
+            SpawnChest(c + new Vector2(0f, 2.2f));
+            SpawnChest(c + new Vector2(0f, -2.2f));
+            SpawnRandomLooseHeal(c + new Vector2(2.6f, 0f));
+            SpawnRandomLooseLoot(c + new Vector2(-2.6f, 0f), true);
+        }
+
+        private void BuildCrystalMinePoi(PoiZone poi)
+        {
+            Vector2 c = poi.center;
+            float size = 36f;
+            PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
+            CreateStaticBox($"MineGround_{poi.name}", c, new Vector2(size, size), new Color(0.18f, 0.20f, 0.26f), -44, false);
+            CreateStaticBox("MineRail", c, new Vector2(size + 8f, 3.2f), new Color(0.32f, 0.30f, 0.28f), -43, false);
+
+            // Glowing crystal formations + miners' bunker
+            for (int i = 0; i < 4; i++)
+            {
+                Vector2 cp = c + new Vector2(i < 2 ? -11f : 11f, i % 2 == 0 ? 10f : -10f);
+                CreateStaticBox($"CrystalCluster_{i}", cp, new Vector2(2.4f, 2.4f), i % 2 == 0 ? new Color(0.26f, 0.86f, 1f) : new Color(0.76f, 0.36f, 0.98f), 4, true);
+            }
+            Rect mineBunker = new Rect(c.x - 5.5f, c.y + 4.5f, 11f, 9.5f);
+            if (!OverlapsAnyHouse(mineBunker, 1.5f)) { HouseBounds.Add(mineBunker); BuildBunkerBuilding(mineBunker, HouseBounds.Count, true); }
+            SpawnChest(c + new Vector2(-3f, -5f));
+            SpawnChest(c + new Vector2(4f, -5f));
+            SpawnRandomLooseLoot(c, true);
+        }
+
+        private void BuildUndergroundMarketPoi(PoiZone poi)
+        {
+            Vector2 c = poi.center;
+            float size = 36f;
+            PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
+            CreateStaticBox($"MarketGround_{poi.name}", c, new Vector2(size, size), new Color(0.32f, 0.27f, 0.22f), -44, false);
+
+            Color[] stallCols = { new Color(0.82f, 0.32f, 0.26f), new Color(0.26f, 0.58f, 0.82f), new Color(0.88f, 0.68f, 0.22f), new Color(0.36f, 0.68f, 0.38f) };
+            Vector2[] stallPos = { new Vector2(-10f, 9f), new Vector2(10f, 9f), new Vector2(-10f, -9f), new Vector2(10f, -9f) };
+            for (int i = 0; i < 4; i++)
+            {
+                Vector2 sp = c + stallPos[i];
+                CreateStaticBox($"StallFloor_{i}", sp, new Vector2(6.5f, 4.5f), new Color(0.24f, 0.20f, 0.16f), -41, false);
+                SpawnFurniture(_mapRoot, sp + new Vector2(0f, 1.8f), new Vector2(6.2f, 0.9f), stallCols[i], 90f);
+                if (i % 2 == 0) SpawnChest(sp);
+                else SpawnRandomLooseLoot(sp, true);
+            }
+            SpawnChest(c);
+            SpawnRandomLooseHeal(c + new Vector2(2.5f, 0f));
+        }
+
+        private void BuildPowerPlantPoi(PoiZone poi)
+        {
+            Vector2 c = poi.center;
+            float size = 38f;
+            PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
+            CreateStaticBox($"PowerGround_{poi.name}", c, new Vector2(size, size), new Color(0.24f, 0.23f, 0.24f), -44, false);
+            CreateStaticBox("TurbineCore", c, new Vector2(8f, 8f), new Color(0.92f, 0.42f, 0.14f, 0.85f), -42, false);
+
+            Rect ctrlRoom = new Rect(c.x - 15f, c.y - 5.5f, 10f, 11f);
+            if (!OverlapsAnyHouse(ctrlRoom, 1.5f)) { HouseBounds.Add(ctrlRoom); BuildBunkerBuilding(ctrlRoom, HouseBounds.Count, true); }
+            SpawnFurniture(_mapRoot, c + new Vector2(9f, 7f), new Vector2(5.5f, 2.2f), new Color(0.56f, 0.32f, 0.18f), 180f);
+            SpawnFurniture(_mapRoot, c + new Vector2(9f, -7f), new Vector2(5.5f, 2.2f), new Color(0.56f, 0.32f, 0.18f), 180f);
+            SpawnExplosiveBarrel(_mapRoot, c + new Vector2(4.5f, 4.5f));
+            SpawnExplosiveBarrel(_mapRoot, c + new Vector2(-4.5f, -4.5f));
+            SpawnChest(c + new Vector2(8f, 0f));
+            SpawnChest(c + new Vector2(-4f, 8f));
+        }
+
+        private void BuildSubwayHubPoi(PoiZone poi)
+        {
+            Vector2 c = poi.center;
+            float size = 38f;
+            PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
+            CreateStaticBox($"SubwayGround_{poi.name}", c, new Vector2(size, size), new Color(0.23f, 0.25f, 0.28f), -44, false);
+            CreateStaticBox("SubwayTrackN", c + new Vector2(0f, 8f), new Vector2(size + 8f, 4.2f), new Color(0.14f, 0.15f, 0.17f), -43, false);
+            CreateStaticBox("SubwayTrackS", c + new Vector2(0f, -8f), new Vector2(size + 8f, 4.2f), new Color(0.14f, 0.15f, 0.17f), -43, false);
+
+            Rect ticketHall = new Rect(c.x - 6f, c.y - 4.5f, 12f, 9f);
+            if (!OverlapsAnyHouse(ticketHall, 1.5f)) { HouseBounds.Add(ticketHall); BuildHouse(ticketHall, HouseBounds.Count, true); }
+            SpawnChest(c + new Vector2(-12f, 0f));
+            SpawnChest(c + new Vector2(12f, 0f));
+            SpawnRandomLooseAmmo(c + new Vector2(0f, 12f));
+        }
+
+        private void BuildBotanicalVaultPoi(PoiZone poi)
+        {
+            Vector2 c = poi.center;
+            float size = 32f;
+            PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
+            CreateStaticBox($"VaultGround_{poi.name}", c, new Vector2(size, size), new Color(0.16f, 0.34f, 0.24f), -44, false);
+            CreateStaticBox("VaultFountain", c, new Vector2(6f, 6f), new Color(0.24f, 0.66f, 0.72f), -42, false);
+
+            for (int i = 0; i < 6; i++)
+            {
+                float a = i * (Mathf.PI * 2f / 6f);
+                Vector2 bp = c + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * 10.5f;
+                SpawnStealthBush(bp, BiomeType.MushroomHollow);
+            }
+            SpawnChest(c + new Vector2(3.5f, 3.5f));
+            SpawnRandomLooseHeal(c + new Vector2(-3.5f, -3.5f));
+            SpawnRandomLooseLoot(c + new Vector2(3.5f, -3.5f), true);
+        }
+
+        private void BuildScrapFortressPoi(PoiZone poi)
+        {
+            Vector2 c = poi.center;
+            float size = 34f;
+            PlazaRects.Add(new Rect(c.x - size * 0.5f, c.y - size * 0.5f, size, size));
+            CreateStaticBox($"ScrapGround_{poi.name}", c, new Vector2(size, size), new Color(0.28f, 0.25f, 0.22f), -44, false);
+
+            float half = size * 0.5f;
+            Color scrapCol = new Color(0.42f, 0.32f, 0.24f);
+            CreateWallWithDoor(_mapRoot, c + new Vector2(0f, half), size, 0.7f, true, 6.5f, scrapCol, 340f);
+            CreateWallWithDoor(_mapRoot, c + new Vector2(0f, -half), size, 0.7f, true, 6.5f, scrapCol, 340f);
+            CreateWallWithDoor(_mapRoot, c + new Vector2(-half, 0f), size, 0.7f, false, 6.5f, scrapCol, 340f);
+            CreateWallWithDoor(_mapRoot, c + new Vector2(half, 0f), size, 0.7f, false, 6.5f, scrapCol, 340f);
+
+            Rect keep = new Rect(c.x - 5.5f, c.y - 5.0f, 11f, 10f);
+            if (!OverlapsAnyHouse(keep, 1.5f)) { HouseBounds.Add(keep); BuildBunkerBuilding(keep, HouseBounds.Count, true); }
+            SpawnExplosiveBarrel(_mapRoot, c + new Vector2(10f, 10f));
+            SpawnExplosiveBarrel(_mapRoot, c + new Vector2(-10f, -10f));
+            SpawnChest(c + new Vector2(-10f, 10f));
+            SpawnChest(c + new Vector2(10f, -10f));
+        }
+
+        private void CreateIntermediateLandmarks()
+        {
+            // 1. Roadside Checkpoints (oriented along their road, with boom gate, guard booth & sandbags)
+            foreach (var seg in RoadSegments)
+            {
+                float len = Vector2.Distance(seg.a, seg.b);
+                if (len < 40f) continue;
+
+                Vector2 mid = (seg.a + seg.b) * 0.5f;
+                if (IsInsideSettlementPlaza(mid) || IsInsideAnyPlazaRect(mid, 6f) || IsInsideAnyHouse(mid, 5f)) continue;
+
+                BuildRoadCheckpoint(mid, (seg.b - seg.a).normalized);
+                HouseBounds.Add(new Rect(mid.x - 6f, mid.y - 6f, 12f, 12f));
+                Waypoints.Add(mid);
+            }
+
+            // 2. Seven distinct wilderness mini-POI archetypes, shuffled so every match mixes them differently
+            int[] order = { 0, 1, 2, 3, 4, 5, 6 };
+            for (int i = order.Length - 1; i > 0; i--)
+            {
+                int j = Random.Range(0, i + 1);
+                (order[i], order[j]) = (order[j], order[i]);
+            }
+
+            int target = Random.Range(14, 19);
+            for (int i = 0; i < target; i++)
+            {
+                int kind = order[i % order.Length];
+                Vector2 pos = FindClearLandmarkPoint(kind == 3 || kind == 4 ? 8.5f : 7.5f);
+                if (pos == Vector2.zero) continue;
+
+                switch (kind)
+                {
+                    case 0: BuildWatchtowerMini(pos); break;
+                    case 1: BuildConvoyMini(pos); break;
+                    case 2: BuildMinerCampMini(pos); break;
+                    case 3: BuildShrineMini(pos); break;
+                    case 4: BuildMushroomRingMini(pos); break;
+                    case 5: BuildSentryNestMini(pos); break;
+                    default: BuildDrillRigMini(pos); break;
+                }
+                HouseBounds.Add(new Rect(pos.x - 5.5f, pos.y - 5.5f, 11f, 11f));
+                Waypoints.Add(pos);
+            }
+        }
+
+        // ============================ MINI-POI BUILDERS ============================
+
+        private void BuildRoadCheckpoint(Vector2 mid, Vector2 dir)
+        {
+            bool horiz = Mathf.Abs(dir.x) >= Mathf.Abs(dir.y);
+            // Maps (along road, across road) into world axes; works for positions and sizes alike
+            Vector2 P(float along, float across) => horiz ? new Vector2(along, across) : new Vector2(across, along);
+
+            Color bag = new Color(0.54f, 0.49f, 0.36f);
+            Color steel = new Color(0.22f, 0.24f, 0.28f);
+
+            CreateStaticBox("CheckpointPad", mid, P(11f, 10f), new Color(0.34f, 0.33f, 0.31f, 0.88f), -44, false);
+            CreateStaticBox("CheckpointLine", mid, P(0.35f, 9f), new Color(0.82f, 0.76f, 0.30f, 0.65f), -43, false);
+
+            // Boom gate: two posts with a striped raised bar (road stays passable)
+            CreateWallSegment(_mapRoot, mid + P(0f, 2.5f), new Vector2(0.7f, 0.7f), steel, 220f);
+            CreateWallSegment(_mapRoot, mid + P(0f, -2.5f), new Vector2(0.7f, 0.7f), steel, 220f);
+            for (int s = 0; s < 6; s++)
+            {
+                Color stripe = s % 2 == 0 ? new Color(0.92f, 0.22f, 0.20f) : new Color(0.96f, 0.96f, 0.96f);
+                GroundDecor("BoomStripe", mid + P(0f, -2.1f + s * 0.84f), P(0.28f, 0.84f), ProceduralAssetFactory.SquareSprite, stripe, 7);
+            }
+
+            // Guard booth (3 walls, door faces road)
+            Vector2 booth = mid + P(-2.4f, 5.2f);
+            CreateStaticBox("BoothFloor", booth, P(3.6f, 3.2f), new Color(0.40f, 0.36f, 0.30f), -41, false);
+            Color boothWall = new Color(0.30f, 0.30f, 0.34f);
+            CreateWallSegment(_mapRoot, booth + P(0f, 1.6f), P(3.6f, 0.4f), boothWall, 210f);
+            CreateWallSegment(_mapRoot, booth + P(-1.8f, 0f), P(0.4f, 3.2f), boothWall, 210f);
+            CreateWallSegment(_mapRoot, booth + P(1.8f, 0f), P(0.4f, 3.2f), boothWall, 210f);
+            SpawnChest(booth);
+
+            // Sandbag nests flanking the gate + lamp
+            SpawnFurniture(_mapRoot, mid + P(3.6f, -3.8f), P(2.8f, 0.95f), bag, 130f);
+            SpawnFurniture(_mapRoot, mid + P(-3.6f, -3.8f), P(2.8f, 0.95f), bag, 130f);
+            SpawnLampPost(mid + P(4.2f, 3.0f), 5.5f);
+            SpawnRandomLooseAmmo(mid + P(2.4f, -2.8f));
+        }
+
+        private void BuildWatchtowerMini(Vector2 p)
+        {
+            Color wood = new Color(0.30f, 0.22f, 0.14f);
+            CreateStaticBox("TowerShadow", p + new Vector2(0.5f, -0.5f), new Vector2(8f, 8f), new Color(0f, 0f, 0f, 0.28f), -42, false);
+            CreateStaticBox("TowerFloor", p, new Vector2(6.4f, 6.4f), new Color(0.50f, 0.37f, 0.22f), -41, false);
+            for (int i = -2; i <= 2; i++)
+                CreateStaticBox("Plank", p + new Vector2(i * 1.2f, 0f), new Vector2(0.08f, 6.4f), new Color(0.30f, 0.21f, 0.12f, 0.8f), -40, false);
+
+            const float s = 3.0f;
+            CreateWallSegment(_mapRoot, p + new Vector2(-s, s), new Vector2(0.9f, 0.9f), wood, 180f);
+            CreateWallSegment(_mapRoot, p + new Vector2(s, s), new Vector2(0.9f, 0.9f), wood, 180f);
+            CreateWallSegment(_mapRoot, p + new Vector2(-s, -s), new Vector2(0.9f, 0.9f), wood, 180f);
+            CreateWallSegment(_mapRoot, p + new Vector2(s, -s), new Vector2(0.9f, 0.9f), wood, 180f);
+            CreateWallSegment(_mapRoot, p + new Vector2(0f, s), new Vector2(5.2f, 0.3f), wood, 90f);
+            CreateWallSegment(_mapRoot, p + new Vector2(-s, 0f), new Vector2(0.3f, 5.2f), wood, 90f);
+            CreateWallSegment(_mapRoot, p + new Vector2(s, 0f), new Vector2(0.3f, 5.2f), wood, 90f);
+
+            // Stairs on the open south side
+            for (int k = 0; k < 3; k++)
+                CreateStaticBox("Step", p + new Vector2(0f, -s - 0.7f - k * 0.55f), new Vector2(2.4f - k * 0.3f, 0.45f), new Color(0.42f, 0.30f, 0.18f), -40, false);
+
+            Color bag = new Color(0.54f, 0.49f, 0.36f);
+            SpawnFurniture(_mapRoot, p + new Vector2(-4.7f, -2.4f), new Vector2(2.4f, 0.9f), bag, 130f);
+            SpawnFurniture(_mapRoot, p + new Vector2(4.7f, -2.4f), new Vector2(2.4f, 0.9f), bag, 130f);
+            SpawnLampPost(p + new Vector2(4.6f, 3.6f), 5.5f);
+            SpawnChest(p + new Vector2(0.6f, 0.9f));
+            SpawnRandomLooseLoot(p + new Vector2(-1.2f, -0.6f), true);
+        }
+
+        private void BuildConvoyMini(Vector2 p)
+        {
+            CreateStaticBox("SupplyStopPad", p, new Vector2(10.5f, 9f), new Color(0.43f, 0.38f, 0.29f, 0.82f), -44, false);
+            CreateStaticBox("TyreMarks", p + new Vector2(-0.5f, -3.6f), new Vector2(9f, 0.35f), new Color(0.14f, 0.12f, 0.10f, 0.6f), -43, false);
+
+            // Wrecked truck: cargo bed, cab, tarp and wheels
+            SpawnFurniture(_mapRoot, p + new Vector2(-2.2f, 0.8f), new Vector2(5.6f, 2.7f), new Color(0.34f, 0.40f, 0.33f), 170f);
+            SpawnFurniture(_mapRoot, p + new Vector2(1.7f, 0.8f), new Vector2(2.3f, 2.7f), new Color(0.58f, 0.28f, 0.20f), 150f);
+            GroundDecor("Tarp", p + new Vector2(-2.2f, 0.8f), new Vector2(4.6f, 1.9f), ProceduralAssetFactory.SquareSprite, new Color(0.46f, 0.52f, 0.40f, 0.9f), -4);
+            float[] wheelX = { -3.8f, -0.8f, 1.2f, 2.3f };
+            for (int i = 0; i < wheelX.Length; i++)
+            {
+                GroundDecor("Wheel", p + new Vector2(wheelX[i], -0.75f), new Vector2(0.9f, 0.5f), ProceduralAssetFactory.SquareSprite, new Color(0.08f, 0.08f, 0.09f), -6);
+                GroundDecor("Wheel", p + new Vector2(wheelX[i], 2.35f), new Vector2(0.9f, 0.5f), ProceduralAssetFactory.SquareSprite, new Color(0.08f, 0.08f, 0.09f), -6);
+            }
+
+            SpawnFurniture(_mapRoot, p + new Vector2(4.0f, -2.7f), new Vector2(1.6f, 1.6f), new Color(0.56f, 0.39f, 0.19f), 75f);
+            SpawnFurniture(_mapRoot, p + new Vector2(-4.4f, -2.8f), new Vector2(1.3f, 1.3f), new Color(0.50f, 0.34f, 0.17f), 70f);
+            if (Random.value < 0.4f) SpawnExplosiveBarrel(_mapRoot, p + new Vector2(4.4f, 2.8f));
+            else SpawnCampfireVisual(p + new Vector2(4.4f, 2.8f), 0.9f);
+            SpawnChest(p + new Vector2(0.2f, -2.2f));
+            SpawnRandomLooseHeal(p + new Vector2(-1.5f, -3.0f));
+        }
+
+        private void BuildMinerCampMini(Vector2 p)
+        {
+            CreateStaticBox("CampDirt", p, new Vector2(10.5f, 9.5f), new Color(0.34f, 0.27f, 0.18f, 0.84f), -44, false);
+
+            // Rail line with sleepers + loaded ore cart
+            for (int i = -4; i <= 4; i++)
+                CreateStaticBox("Sleeper", p + new Vector2(i * 1.1f, -2.6f), new Vector2(0.32f, 1.5f), new Color(0.30f, 0.21f, 0.12f), -42, false);
+            CreateStaticBox("RailA", p + new Vector2(0f, -2.25f), new Vector2(9.6f, 0.13f), new Color(0.58f, 0.60f, 0.64f), -41, false);
+            CreateStaticBox("RailB", p + new Vector2(0f, -2.95f), new Vector2(9.6f, 0.13f), new Color(0.58f, 0.60f, 0.64f), -41, false);
+            SpawnFurniture(_mapRoot, p + new Vector2(1.8f, -2.6f), new Vector2(2.4f, 1.5f), new Color(0.46f, 0.30f, 0.20f), 110f);
+            Color ore = BiomeCrystalColor(GetBiomeAt(p));
+            for (int i = 0; i < 3; i++)
+                GroundDecor("Ore", p + new Vector2(1.2f + i * 0.6f, -2.6f + Random.Range(-0.3f, 0.3f)), new Vector2(0.5f, 0.5f), ProceduralAssetFactory.CircleSprite, ore, -3);
+
+            // Canvas tent
+            Color canvas = new Color(0.72f, 0.62f, 0.42f);
+            CreateStaticBox("TentFloor", p + new Vector2(-3.2f, 2.2f), new Vector2(4.2f, 3.4f), new Color(0.40f, 0.34f, 0.24f), -41, false);
+            SpawnFurniture(_mapRoot, p + new Vector2(-3.2f, 3.9f), new Vector2(4.2f, 0.35f), canvas, 70f);
+            SpawnFurniture(_mapRoot, p + new Vector2(-5.3f, 2.2f), new Vector2(0.35f, 3.4f), canvas, 70f);
+            SpawnChest(p + new Vector2(-3.4f, 2.0f));
+
+            SpawnCampfireVisual(p + new Vector2(1.2f, 2.4f), 1.0f);
+            SpawnLampPost(p + new Vector2(4.4f, 3.4f), 5f);
+            SpawnFurniture(_mapRoot, p + new Vector2(4.2f, -0.2f), new Vector2(1.5f, 1.5f), new Color(0.52f, 0.36f, 0.19f), 75f);
+            SpawnFurniture(_mapRoot, p + new Vector2(4.3f, 1.3f), new Vector2(1.2f, 1.2f), new Color(0.46f, 0.32f, 0.17f), 65f);
+            SpawnRandomLooseLoot(p + new Vector2(-0.8f, 0.4f), true);
+        }
+
+        private void BuildShrineMini(Vector2 p)
+        {
+            Color glow = BiomeCrystalColor(GetBiomeAt(p));
+            GroundDecor("ShrineFloor", p, new Vector2(10f, 10f), ProceduralAssetFactory.CircleSprite, new Color(0.16f, 0.17f, 0.21f, 0.92f), -44);
+            GroundDecor("ShrineRuneOuter", p, new Vector2(9.2f, 9.2f), ProceduralAssetFactory.CircleOutlineSprite, new Color(glow.r, glow.g, glow.b, 0.55f), -43);
+            GroundDecor("ShrineRuneInner", p, new Vector2(5.6f, 5.6f), ProceduralAssetFactory.CircleOutlineSprite, new Color(glow.r, glow.g, glow.b, 0.45f), -43);
+            GroundGlow(p, 13f, new Color(glow.r, glow.g, glow.b, 0.30f));
+
+            // Glowing crystal heart
+            for (int i = 0; i < 3; i++)
+                GroundDecor("ShrineCrystal", p + new Vector2((i - 1) * 0.35f, 0f), new Vector2(0.38f, 1.0f + i % 2 * 0.4f), ProceduralAssetFactory.SquareSprite, glow, 4, (i - 1) * 24f);
+
+            // Ring of 6 standing stones with gaps
+            Color stoneCol = BiomeRockColor(GetBiomeAt(p));
+            for (int i = 0; i < 6; i++)
+            {
+                float a = i * Mathf.PI * 2f / 6f + 0.3f;
+                SpawnCaveRock(p + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * 3.9f, Random.Range(0.75f, 0.95f), stoneCol);
+            }
+            SpawnChest(p + new Vector2(1.7f, -0.5f));
+            SpawnRandomLooseHeal(p + new Vector2(-1.7f, -0.6f));
+        }
+
+        private void BuildMushroomRingMini(Vector2 p)
+        {
+            GroundGlow(p, 12f, new Color(0.30f, 0.90f, 0.74f, 0.20f));
+            Color[] caps =
+            {
+                new Color(0.32f, 0.86f, 0.74f), new Color(0.62f, 0.42f, 0.92f), new Color(0.88f, 0.46f, 0.72f)
+            };
+            for (int i = 0; i < 9; i++)
+            {
+                float a = i * Mathf.PI * 2f / 9f;
+                Vector2 mp = p + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * 4.4f;
+                if (i % 3 == 0) SpawnStealthBush(mp, BiomeType.MushroomHollow);
+                else SpawnGiantMushroom(mp, Random.Range(1.5f, 2.3f), caps[i % caps.Length]);
+            }
+            SpawnChest(p + new Vector2(0.6f, 0.2f));
+            SpawnRandomLooseHeal(p + new Vector2(-1.4f, -0.8f));
+            SpawnRandomLooseAmmo(p + new Vector2(1.4f, -1.4f));
+        }
+
+        private void BuildSentryNestMini(Vector2 p)
+        {
+            Color bag = new Color(0.54f, 0.49f, 0.36f);
+            CreateStaticBox("NestGravel", p, new Vector2(9f, 8f), new Color(0.30f, 0.29f, 0.28f, 0.85f), -44, false);
+            SpawnFurniture(_mapRoot, p + new Vector2(0f, 2.6f), new Vector2(5.6f, 0.95f), bag, 150f);
+            SpawnFurniture(_mapRoot, p + new Vector2(-2.8f, 0.8f), new Vector2(0.95f, 3.4f), bag, 150f);
+            SpawnFurniture(_mapRoot, p + new Vector2(2.8f, 0.8f), new Vector2(0.95f, 3.4f), bag, 150f);
+            CreateStaticBox("AmmoMat", p + new Vector2(0f, 0.9f), new Vector2(2.6f, 2.2f), new Color(0.22f, 0.30f, 0.20f, 0.8f), -42, false);
+            SpawnChest(p + new Vector2(0f, 1.1f));
+            SpawnRandomLooseAmmo(p + new Vector2(1.2f, -0.2f));
+            SpawnExplosiveBarrel(_mapRoot, p + new Vector2(4.4f, -0.8f));
+            SpawnExplosiveBarrel(_mapRoot, p + new Vector2(-4.4f, -0.2f));
+        }
+
+        private void BuildDrillRigMini(Vector2 p)
+        {
+            CreateStaticBox("RigPad", p, new Vector2(11.5f, 10f), new Color(0.20f, 0.21f, 0.24f, 0.92f), -44, false);
+            CreateStaticBox("RigHazard", p + new Vector2(0f, -4.4f), new Vector2(11f, 0.5f), new Color(0.84f, 0.66f, 0.14f, 0.75f), -43, false);
+
+            SpawnFurniture(_mapRoot, p + new Vector2(0f, 0.6f), new Vector2(4.6f, 3.0f), new Color(0.78f, 0.62f, 0.18f), 260f);
+            GroundDecor("DrillHead", p + new Vector2(0f, -1.6f), new Vector2(1.5f, 1.2f), ProceduralAssetFactory.SquareSprite, new Color(0.34f, 0.35f, 0.38f), -3);
+            GroundDecor("DrillBit", p + new Vector2(0f, -2.6f), new Vector2(0.7f, 1.0f), ProceduralAssetFactory.SquareSprite, new Color(0.22f, 0.23f, 0.26f), -3);
+            GroundDecor("PipeA", p + new Vector2(0f, -3.4f), new Vector2(8.5f, 0.25f), ProceduralAssetFactory.SquareSprite, new Color(0.36f, 0.30f, 0.26f), -41);
+            SpawnFurniture(_mapRoot, p + new Vector2(-3.9f, 1.9f), new Vector2(1.6f, 1.6f), new Color(0.40f, 0.42f, 0.46f), 130f);
+            SpawnExplosiveBarrel(_mapRoot, p + new Vector2(4.1f, 2.5f));
+            SpawnExplosiveBarrel(_mapRoot, p + new Vector2(4.7f, 1.2f));
+            SpawnLampPost(p + new Vector2(-4.6f, -2.8f), 5.5f);
+            SpawnChest(p + new Vector2(3.6f, -2.0f));
+            SpawnRandomLooseLoot(p + new Vector2(-3.0f, -1.6f), true);
+        }
+
+        // ============================ DECOR / PROP HELPERS ============================
+
+        private bool IsInsideAnyPlazaRect(Vector2 pos, float pad)
+        {
+            for (int i = 0; i < PlazaRects.Count; i++)
+            {
+                var r = PlazaRects[i];
+                if (pos.x >= r.xMin - pad && pos.x <= r.xMax + pad && pos.y >= r.yMin - pad && pos.y <= r.yMax + pad)
+                    return true;
+            }
+            return false;
+        }
+
+        private GameObject GroundDecor(string name, Vector2 pos, Vector2 scale, Sprite sprite, Color col, int order, float rotZ = 0f)
+        {
+            GameObject go = new GameObject(name);
+            go.transform.SetParent(_mapRoot);
+            go.transform.position = pos;
+            go.transform.localScale = new Vector3(scale.x, scale.y, 1f);
+            go.transform.rotation = Quaternion.Euler(0f, 0f, rotZ);
+            var sr = go.AddComponent<SpriteRenderer>();
+            sr.sprite = sprite;
+            sr.color = col;
+            sr.sortingOrder = order;
+            return go;
+        }
+
+        private void GroundGlow(Vector2 pos, float size, Color col)
+        {
+            GroundDecor("GroundGlow", pos, new Vector2(size, size), ProceduralAssetFactory.SoftGlowSprite, col, -35);
+        }
+
+        private void SpawnLampPost(Vector2 pos, float glowSize = 5.5f)
+        {
+            GameObject lamp = new GameObject("LampPost");
+            lamp.transform.SetParent(_mapRoot);
+            lamp.transform.position = pos;
+            lamp.transform.localScale = new Vector3(0.55f, 0.55f, 1f);
+            lamp.tag = "Wall";
+            lamp.layer = GameLayers.RockLayer;
+            var sr = lamp.AddComponent<SpriteRenderer>();
+            sr.sprite = ProceduralAssetFactory.CircleSprite;
+            sr.color = new Color(0.14f, 0.14f, 0.17f);
+            sr.sortingOrder = 4;
+            lamp.AddComponent<CircleCollider2D>().radius = 0.45f;
+
+            GameObject bulb = new GameObject("Bulb");
+            bulb.transform.SetParent(lamp.transform, false);
+            bulb.transform.localScale = new Vector3(0.55f, 0.55f, 1f);
+            var bsr = bulb.AddComponent<SpriteRenderer>();
+            bsr.sprite = ProceduralAssetFactory.CircleSprite;
+            bsr.color = new Color(1f, 0.86f, 0.42f);
+            bsr.sortingOrder = 5;
+
+            GameObject glow = new GameObject("LampGlow");
+            glow.transform.SetParent(lamp.transform, false);
+            glow.transform.localScale = new Vector3(glowSize / 0.55f, glowSize / 0.55f, 1f);
+            var gsr = glow.AddComponent<SpriteRenderer>();
+            gsr.sprite = ProceduralAssetFactory.SoftGlowSprite;
+            gsr.color = new Color(1f, 0.72f, 0.28f, 0.28f);
+            gsr.sortingOrder = -34;
+        }
+
+        private void SpawnCampfireVisual(Vector2 pos, float scale)
+        {
+            GameObject fire = new GameObject("Campfire");
+            fire.transform.SetParent(_mapRoot);
+            fire.transform.position = pos;
+            fire.transform.localScale = new Vector3(scale, scale, 1f);
+            var fsr = fire.AddComponent<SpriteRenderer>();
+            fsr.sprite = ProceduralAssetFactory.CampfireSprite;
+            fsr.sortingOrder = 1;
+
+            GameObject glow = new GameObject("FireGlow");
+            glow.transform.SetParent(fire.transform, false);
+            glow.transform.localScale = new Vector3(3.4f, 3.4f, 1f);
+            var gsr = glow.AddComponent<SpriteRenderer>();
+            gsr.sprite = ProceduralAssetFactory.SoftGlowSprite;
+            gsr.color = new Color(1f, 0.55f, 0.15f, 0.32f);
+            gsr.sortingOrder = -2;
+        }
+
+        private GameObject SpawnCaveRock(Vector2 pos, float scale, Color col)
+        {
+            GameObject rock = new GameObject("CaveRock");
+            rock.transform.SetParent(_mapRoot);
+            rock.transform.position = pos;
+            rock.transform.localScale = new Vector3(scale, scale, 1f);
+            rock.transform.rotation = Quaternion.Euler(0f, 0f, Random.Range(0f, 360f));
+            rock.tag = "Wall";
+            rock.layer = GameLayers.RockLayer;
+            var sr = rock.AddComponent<SpriteRenderer>();
+            sr.sprite = ProceduralAssetFactory.RockSprite;
+            sr.color = col;
+            sr.sortingOrder = 2;
+            rock.AddComponent<CircleCollider2D>().radius = 0.9f;
+            return rock;
+        }
+
+        private void SpawnGiantMushroom(Vector2 pos, float scale, Color cap)
+        {
+            GameObject m = new GameObject("GiantMushroom");
+            m.transform.SetParent(_mapRoot);
+            m.transform.position = pos;
+            m.tag = "Wall";
+            m.layer = GameLayers.RockLayer;
+            m.AddComponent<CircleCollider2D>().radius = scale * 0.30f;
+
+            GroundDecor("MushroomGlow", pos, new Vector2(scale * 2.6f, scale * 2.6f), ProceduralAssetFactory.SoftGlowSprite, new Color(cap.r, cap.g, cap.b, 0.30f), -35);
+            var capGo = GroundDecor("MushroomCap", pos, new Vector2(scale, scale), ProceduralAssetFactory.CircleSprite, cap, 4);
+            capGo.transform.SetParent(m.transform, true);
+            for (int i = 0; i < 3; i++)
+            {
+                var spot = GroundDecor("MushroomSpot", pos + Random.insideUnitCircle * scale * 0.25f, new Vector2(scale * 0.2f, scale * 0.2f), ProceduralAssetFactory.CircleSprite, new Color(1f, 1f, 1f, 0.7f), 5);
+                spot.transform.SetParent(m.transform, true);
+            }
+        }
+
+        private static Color BiomeCrystalColor(BiomeType b)
+        {
+            switch (b)
+            {
+                case BiomeType.CrystalGrotto: return Random.value < 0.5f ? new Color(0.30f, 0.78f, 1f) : new Color(0.74f, 0.38f, 0.98f);
+                case BiomeType.AshBasalt: return Random.value < 0.5f ? new Color(1f, 0.48f, 0.16f) : new Color(0.96f, 0.30f, 0.20f);
+                case BiomeType.MushroomHollow: return new Color(0.28f, 0.92f, 0.76f);
+                case BiomeType.SandstoneRuin: return new Color(0.98f, 0.78f, 0.34f);
+                default: return new Color(0.42f, 0.92f, 0.58f);
+            }
+        }
+
+        private static Color BiomeRockColor(BiomeType b)
+        {
+            switch (b)
+            {
+                case BiomeType.CrystalGrotto: return new Color(0.22f, 0.25f, 0.36f);
+                case BiomeType.AshBasalt: return new Color(0.21f, 0.18f, 0.19f);
+                case BiomeType.MushroomHollow: return new Color(0.22f, 0.30f, 0.32f);
+                case BiomeType.SandstoneRuin: return new Color(0.50f, 0.42f, 0.30f);
+                default: return new Color(0.28f, 0.31f, 0.28f);
+            }
+        }
+
+        // ============================ FREE-SPACE FILLER ELEMENTS ============================
+
+        private void CreateFillerDetails()
+        {
+            // Weights per filler kind: 0 stalagmites, 1 crystals, 2 mushrooms, 3 rubble/bones, 4 crates, 5 mine cart,
+            // 6 lantern, 7 ruined wall, 8 glowing puddle, 9 barrels
+            float[] moss = { 3f, 1.5f, 2.5f, 1.5f, 1f, 0.8f, 1f, 1f, 1.5f, 0.8f };
+            float[] crystal = { 3f, 4f, 1f, 1f, 0.6f, 0.6f, 0.8f, 0.8f, 1.5f, 0.5f };
+            float[] ash = { 4f, 1.5f, 0.3f, 2.5f, 1.2f, 1.2f, 1.2f, 1.5f, 1f, 1.5f };
+            float[] mush = { 2f, 1f, 4.5f, 1f, 0.6f, 0.5f, 1f, 0.6f, 2.5f, 0.5f };
+            float[] sand = { 2.5f, 1f, 0.3f, 3f, 1.2f, 1f, 0.8f, 3f, 0.5f, 1f };
+
+            const float cell = 12.5f;
+            int placed = 0;
+            for (float gx = -HalfSize + 10f; gx < HalfSize - 10f; gx += cell)
+            {
+                for (float gy = -HalfSize + 10f; gy < HalfSize - 10f; gy += cell)
+                {
+                    if (Random.value > 0.52f) continue;
+                    Vector2 p = new Vector2(gx + Random.Range(0f, cell), gy + Random.Range(0f, cell));
+                    if (!IsInsidePlayableMap(p, 11f)) continue;
+                    if (IsInsideAnyHouse(p, 2.8f) || IsInsideSettlementPlaza(p) || IsInsideAnyPlazaRect(p, 1.5f) || IsNearAnyRoad(p, 2.4f)) continue;
+                    if (Physics2D.OverlapCircle(p, 1.5f) != null) continue;
+
+                    BiomeType biome = GetBiomeAt(p);
+                    float[] w = biome switch
+                    {
+                        BiomeType.CrystalGrotto => crystal,
+                        BiomeType.AshBasalt => ash,
+                        BiomeType.MushroomHollow => mush,
+                        BiomeType.SandstoneRuin => sand,
+                        _ => moss
+                    };
+
+                    float total = 0f;
+                    for (int i = 0; i < w.Length; i++) total += w[i];
+                    float roll = Random.value * total;
+                    int kind = 0;
+                    for (int i = 0; i < w.Length; i++)
+                    {
+                        roll -= w[i];
+                        if (roll <= 0f) { kind = i; break; }
+                    }
+
+                    SpawnFillerCluster(kind, p, biome);
+                    placed++;
+                }
+            }
+        }
+
+        private void SpawnFillerCluster(int kind, Vector2 p, BiomeType biome)
+        {
+            Color rockCol = BiomeRockColor(biome);
+            switch (kind)
+            {
+                case 0: // Stalagmite cluster
+                {
+                    int n = Random.Range(1, 4);
+                    for (int i = 0; i < n; i++)
+                    {
+                        Color c = Color.Lerp(rockCol, Color.black, Random.Range(0f, 0.25f));
+                        SpawnCaveRock(p + Random.insideUnitCircle * 1.3f, Random.Range(0.55f, 1.0f), c);
+                    }
+                    break;
+                }
+                case 1: // Crystal shards
+                {
+                    Color cc = BiomeCrystalColor(biome);
+                    GroundGlow(p, 5.2f, new Color(cc.r, cc.g, cc.b, 0.26f));
+                    int n = Random.Range(2, 5);
+                    for (int i = 0; i < n; i++)
+                    {
+                        Vector2 sp = p + Random.insideUnitCircle * 0.8f;
+                        GroundDecor("CrystalShard", sp, new Vector2(Random.Range(0.18f, 0.3f), Random.Range(0.55f, 1.0f)), ProceduralAssetFactory.SquareSprite, Color.Lerp(cc, Color.white, Random.Range(0f, 0.25f)), 3, Random.Range(0f, 360f));
+                    }
+                    if (n >= 3)
+                    {
+                        var blocker = new GameObject("CrystalBlocker");
+                        blocker.transform.SetParent(_mapRoot);
+                        blocker.transform.position = p;
+                        blocker.tag = "Wall";
+                        blocker.layer = GameLayers.RockLayer;
+                        blocker.AddComponent<CircleCollider2D>().radius = 0.55f;
+                    }
+                    break;
+                }
+                case 2: // Mushroom clump
+                {
+                    Color[] caps = { new Color(0.32f, 0.86f, 0.74f), new Color(0.62f, 0.42f, 0.92f), new Color(0.88f, 0.46f, 0.72f), new Color(0.86f, 0.62f, 0.30f) };
+                    int n = Random.Range(2, 5);
+                    for (int i = 0; i < n; i++)
+                    {
+                        Vector2 mp = p + Random.insideUnitCircle * 1.5f;
+                        float sc = Random.Range(0.55f, 1.2f);
+                        GroundDecor("Mushroom", mp, new Vector2(sc, sc), ProceduralAssetFactory.CircleSprite, caps[Random.Range(0, caps.Length)], 3);
+                        GroundDecor("MushroomGlow", mp, new Vector2(sc * 2.4f, sc * 2.4f), ProceduralAssetFactory.SoftGlowSprite, new Color(0.40f, 0.90f, 0.78f, 0.22f), -35);
+                    }
+                    if (Random.value < 0.3f) SpawnGiantMushroom(p + Random.insideUnitCircle * 1.2f, Random.Range(1.4f, 1.9f), caps[Random.Range(0, caps.Length)]);
+                    break;
+                }
+                case 3: // Rubble & bones
+                {
+                    bool bones = biome == BiomeType.SandstoneRuin || Random.value < 0.25f;
+                    int n = Random.Range(4, 8);
+                    for (int i = 0; i < n; i++)
+                    {
+                        Color c = bones ? new Color(0.88f, 0.84f, 0.74f) : Color.Lerp(rockCol, Color.gray, 0.3f);
+                        Vector2 sz = bones ? new Vector2(Random.Range(0.45f, 0.9f), 0.14f) : new Vector2(Random.Range(0.25f, 0.6f), Random.Range(0.25f, 0.5f));
+                        GroundDecor(bones ? "Bone" : "Rubble", p + Random.insideUnitCircle * 1.3f, sz, ProceduralAssetFactory.SquareSprite, c, -8, Random.Range(0f, 360f));
+                    }
+                    break;
+                }
+                case 4: // Crate stack
+                {
+                    int n = Random.Range(1, 4);
+                    for (int i = 0; i < n; i++)
+                    {
+                        float s = Random.Range(1.1f, 1.7f);
+                        Color c = Color.Lerp(new Color(0.52f, 0.37f, 0.20f), new Color(0.40f, 0.28f, 0.15f), Random.value);
+                        SpawnFurniture(_mapRoot, p + new Vector2(i * 1.55f - (n - 1) * 0.78f, Random.Range(-0.4f, 0.4f)), new Vector2(s, s), c, 70f);
+                    }
+                    break;
+                }
+                case 5: // Abandoned mine cart on short rail piece
+                {
+                    bool rot = Random.value < 0.5f;
+                    Vector2 railSize = rot ? new Vector2(0.14f, 4.6f) : new Vector2(4.6f, 0.14f);
+                    Vector2 offA = rot ? new Vector2(-0.45f, 0f) : new Vector2(0f, -0.45f);
+                    GroundDecor("Rail", p + offA, railSize, ProceduralAssetFactory.SquareSprite, new Color(0.56f, 0.58f, 0.62f), -41);
+                    GroundDecor("Rail", p - offA, railSize, ProceduralAssetFactory.SquareSprite, new Color(0.56f, 0.58f, 0.62f), -41);
+                    SpawnFurniture(_mapRoot, p + (rot ? new Vector2(0f, Random.Range(-1f, 1f)) : new Vector2(Random.Range(-1f, 1f), 0f)), rot ? new Vector2(1.2f, 1.9f) : new Vector2(1.9f, 1.2f), new Color(0.46f, 0.30f, 0.20f), 90f);
+                    break;
+                }
+                case 6: // Lone lantern post
+                    SpawnLampPost(p, Random.Range(4.5f, 6f));
+                    break;
+                case 7: // Ruined wall corner
+                {
+                    Color wc = biome == BiomeType.SandstoneRuin ? new Color(0.58f, 0.48f, 0.34f) : new Color(0.34f, 0.34f, 0.38f);
+                    bool flip = Random.value < 0.5f;
+                    CreateWallSegment(_mapRoot, p + new Vector2(0f, 0f), new Vector2(Random.Range(2.6f, 3.8f), 0.6f), wc, 170f);
+                    CreateWallSegment(_mapRoot, p + new Vector2(flip ? 1.6f : -1.6f, -1.1f), new Vector2(0.6f, Random.Range(1.6f, 2.4f)), wc, 170f);
+                    for (int i = 0; i < 3; i++)
+                        GroundDecor("Rubble", p + Random.insideUnitCircle * 1.9f, new Vector2(Random.Range(0.25f, 0.5f), Random.Range(0.25f, 0.45f)), ProceduralAssetFactory.SquareSprite, Color.Lerp(wc, Color.black, 0.2f), -8, Random.Range(0f, 360f));
+                    break;
+                }
+                case 8: // Glowing puddle / moss pool
+                {
+                    Color pc = biome == BiomeType.AshBasalt ? new Color(1f, 0.44f, 0.14f, 0.30f)
+                        : (biome == BiomeType.CrystalGrotto ? new Color(0.30f, 0.62f, 1f, 0.30f)
+                        : (biome == BiomeType.SandstoneRuin ? new Color(0.66f, 0.52f, 0.28f, 0.30f) : new Color(0.28f, 0.80f, 0.66f, 0.28f)));
+                    GroundDecor("Puddle", p, new Vector2(Random.Range(3.2f, 5.2f), Random.Range(2.4f, 4.0f)), ProceduralAssetFactory.SoftGlowSprite, pc, -48, Random.Range(0f, 180f));
+                    break;
+                }
+                default: // Barrel cluster
+                {
+                    int n = Random.Range(2, 4);
+                    for (int i = 0; i < n; i++)
+                    {
+                        Vector2 bp = p + Random.insideUnitCircle * 1.1f;
+                        if (Random.value < 0.14f) SpawnExplosiveBarrel(_mapRoot, bp);
+                        else SpawnFurniture(_mapRoot, bp, new Vector2(0.95f, 0.95f), new Color(0.40f, 0.34f, 0.26f), 60f);
+                    }
+                    break;
+                }
+            }
+        }
+
+        private Vector2 FindClearLandmarkPoint(float clearance)
+        {
+            for (int tries = 0; tries < 60; tries++)
+            {
+                Vector2 p = new Vector2(Random.Range(-HalfSize + 18f, HalfSize - 18f), Random.Range(-HalfSize + 18f, HalfSize - 18f));
+                if (!IsInsidePlayableMap(p, 18f) || IsInsideAnyHouse(p, clearance) || IsInsideSettlementPlaza(p) || IsInsideAnyPlazaRect(p, clearance) || IsNearAnyRoad(p, clearance)) continue;
+                if (Physics2D.OverlapCircle(p, clearance * 0.65f) == null) return p;
+            }
+            return Vector2.zero;
+        }
+
+        private bool OverlapsAnyHouse(Rect candidate, float padding)
+        {
+            Rect padded = new Rect(candidate.x - padding, candidate.y - padding, candidate.width + padding * 2f, candidate.height + padding * 2f);
+            foreach (var existing in HouseBounds)
+            {
+                if (existing.Overlaps(padded)) return true;
+            }
+            return false;
+        }
+
+        private void BuildHouse(Rect rect, int index, bool highTierLoot)
+        {
+            GameObject house = new GameObject($"House_{index}");
+            house.transform.SetParent(_mapRoot);
+            Vector2 center = rect.center;
+            float w = rect.width;
+            float h = rect.height;
+
+            bool woodFloor = index % 2 == 0;
+            Color floorCol = woodFloor ? new Color(0.55f, 0.42f, 0.28f) : new Color(0.58f, 0.58f, 0.55f);
+            CreateStaticBox("HouseShadow", center + new Vector2(0.35f, -0.35f), new Vector2(w + 1.2f, h + 1.2f), new Color(0f, 0f, 0f, 0.28f), -42, false, house.transform);
+            CreateStaticBox("Floor", center, new Vector2(w, h), floorCol, -40, false, house.transform);
+            Color carpetCol = woodFloor ? new Color(0.52f, 0.22f, 0.20f, 0.72f) : new Color(0.24f, 0.36f, 0.48f, 0.72f);
+            CreateStaticBox("Carpet", center, new Vector2(w * 0.42f, h * 0.42f), carpetCol, -39, false, house.transform);
+
+            float wallThick = 0.55f;
+            Color wallColor = new Color(0.27f, 0.26f, 0.25f);
+            float doorWidth = 2.4f;
+            const float extWallHp = 440f;
+            const float intWallHp = 300f;
+
+            CreateWallWithDoor(house.transform, new Vector2(center.x, rect.yMax), w, wallThick, true, doorWidth, wallColor, extWallHp, addDoor: true);
+            CreateWallWithWindow(house.transform, new Vector2(center.x, rect.yMin), w, wallThick, true, doorWidth, wallColor, extWallHp);
+            CreateWallWithDoor(house.transform, new Vector2(rect.xMin, center.y), h, wallThick, false, doorWidth, wallColor, extWallHp, addDoor: true);
+            if (index % 3 != 0)
+                CreateWallWithWindow(house.transform, new Vector2(rect.xMax, center.y), h, wallThick, false, doorWidth, wallColor, extWallHp);
+            else
+                CreateWallSegment(house.transform, new Vector2(rect.xMax, center.y), new Vector2(wallThick, h), wallColor, extWallHp);
+
+            // Varied interior room layout (2 rooms / 3-room zigzag / T-split / serpentine stubs)
+            BuildHouseInterior(house.transform, rect, wallThick, intWallHp);
+
+            // Entrance porches + occasional exterior crate for a lived-in look
+            Color porchCol = woodFloor ? new Color(0.40f, 0.30f, 0.20f, 0.9f) : new Color(0.36f, 0.36f, 0.35f, 0.9f);
+            CreateStaticBox("PorchTop", new Vector2(center.x, rect.yMax + 1.1f), new Vector2(doorWidth + 1.8f, 2.0f), porchCol, -41, false, house.transform);
+            CreateStaticBox("PorchLeft", new Vector2(rect.xMin - 1.1f, center.y), new Vector2(2.0f, doorWidth + 1.8f), porchCol, -41, false, house.transform);
+            if (Random.value < 0.5f)
+                SpawnFurniture(house.transform, new Vector2(rect.xMax + 0.95f, rect.yMax - 1.6f), new Vector2(1.1f, 1.1f), new Color(0.46f, 0.33f, 0.18f), 65f);
+            if (Random.value < 0.35f)
+                SpawnLampPost(new Vector2(rect.xMin - 1.0f, rect.yMax + 0.6f), 4.5f);
+
+            // Interior Furniture (destructible cover)
+            SpawnFurniture(house.transform, new Vector2(rect.xMin + 2.1f, rect.yMax - 2.1f), new Vector2(2.1f, 1.2f), new Color(0.45f, 0.28f, 0.14f), 90f);
+            SpawnFurniture(house.transform, new Vector2(rect.xMax - 2.1f, rect.yMin + 2.0f), new Vector2(2.3f, 1.3f), new Color(0.68f, 0.25f, 0.25f), 110f);
+            if (Random.value < 0.72f)
+                SpawnFurniture(house.transform, new Vector2(rect.xMax - 2.0f, rect.yMax - 2.0f), new Vector2(1.3f, 1.3f), new Color(0.52f, 0.38f, 0.20f), 80f);
+
+            // Interior Chest(s)
+            SpawnChest(new Vector2(rect.xMin + 2.2f, rect.yMin + 2.2f));
+            if ((highTierLoot || w * h > 155f) && Random.value < 0.65f)
+                SpawnChest(new Vector2(rect.xMax - 2.4f, rect.yMax - 3.4f));
+
+            // Interior Loose Loot
+            SpawnRandomLooseLoot(center + new Vector2(Random.Range(-2.2f, 2.2f), Random.Range(-2.2f, 2.2f)), true);
+            SpawnRandomLooseAmmo(center + new Vector2(Random.Range(-2.2f, 2.2f), Random.Range(-2.2f, 2.2f)));
+            if (Random.value < 0.80f)
+                SpawnRandomLooseHeal(center + new Vector2(Random.Range(-2.0f, 2.0f), Random.Range(-2.0f, 2.0f)));
+
+            Waypoints.Add(center + new Vector2(-w * 0.28f, 0));
+            Waypoints.Add(center + new Vector2(w * 0.28f, 0));
+            Waypoints.Add(new Vector2(center.x, rect.yMax + 2.2f));
+            Waypoints.Add(new Vector2(center.x, rect.yMin - 2.2f));
+        }
+
+        private void BuildBunkerBuilding(Rect rect, int index, bool highTierLoot)
+        {
+            GameObject bunker = new GameObject($"Bunker_{index}");
+            bunker.transform.SetParent(_mapRoot);
+            Vector2 center = rect.center;
+            float w = rect.width;
+            float h = rect.height;
+
+            // Dark steel floor + subtle hazard border
+            CreateStaticBox("BunkerShadow", center + new Vector2(0.45f, -0.45f), new Vector2(w + 1.4f, h + 1.4f), new Color(0f, 0f, 0f, 0.38f), -42, false, bunker.transform);
+            CreateStaticBox("BunkerFloor", center, new Vector2(w, h), new Color(0.22f, 0.24f, 0.26f), -40, false, bunker.transform);
+            CreateStaticBox("BunkerPlate", center, new Vector2(w * 0.56f, h * 0.56f), new Color(0.16f, 0.18f, 0.20f), -39, false, bunker.transform);
+            CreateStaticBox("BunkerStripe", center + new Vector2(0f, h * 0.25f), new Vector2(w * 0.50f, 0.30f), new Color(0.84f, 0.66f, 0.14f, 0.72f), -38, false, bunker.transform);
+
+            float wallThick = 0.85f;
+            Color wallColor = new Color(0.18f, 0.20f, 0.22f);
+            float doorWidth = 2.4f;
+            const float extWallHp = 780f;
+            const float intWallHp = 480f;
+
+            // Thick reinforced bunker walls with blast doors (no fragile windows)
+            CreateWallWithDoor(bunker.transform, new Vector2(center.x, rect.yMax), w, wallThick, true, doorWidth, wallColor, extWallHp, addDoor: true);
+            CreateWallWithDoor(bunker.transform, new Vector2(center.x, rect.yMin), w, wallThick, true, doorWidth, wallColor, extWallHp, addDoor: true);
+            CreateWallSegment(bunker.transform, new Vector2(rect.xMin, center.y), new Vector2(wallThick, h), wallColor, extWallHp);
+            CreateWallSegment(bunker.transform, new Vector2(rect.xMax, center.y), new Vector2(wallThick, h), wallColor, extWallHp);
+
+            // Interior steel bulkhead divider
+            bool splitVertical = w >= h;
+            if (splitVertical)
+            {
+                float splitX = center.x + Random.Range(-0.8f, 0.8f);
+                CreateWallWithDoor(bunker.transform, new Vector2(splitX, center.y), h - wallThick, 0.52f, false, 2.3f, new Color(0.26f, 0.28f, 0.30f), intWallHp, addDoor: false);
+            }
+            else
+            {
+                float splitY = center.y + Random.Range(-0.8f, 0.8f);
+                CreateWallWithDoor(bunker.transform, new Vector2(center.x, splitY), w - wallThick, 0.52f, true, 2.3f, new Color(0.26f, 0.28f, 0.30f), intWallHp, addDoor: false);
+            }
+
+            // Military steel crates & server/console racks
+            SpawnFurniture(bunker.transform, new Vector2(rect.xMin + 2.2f, rect.yMax - 2.2f), new Vector2(2.2f, 1.3f), new Color(0.28f, 0.34f, 0.28f), 165f);
+            SpawnFurniture(bunker.transform, new Vector2(rect.xMax - 2.2f, rect.yMin + 2.1f), new Vector2(2.2f, 1.3f), new Color(0.32f, 0.35f, 0.40f), 165f);
+
+            // Guaranteed Bunker Chest + optional second high-tier chest
+            SpawnChest(new Vector2(rect.xMin + 2.3f, rect.yMin + 2.3f));
+            if (highTierLoot || w * h > 115f)
+                SpawnChest(new Vector2(rect.xMax - 2.3f, rect.yMax - 2.5f));
+
+            SpawnRandomLooseLoot(center + new Vector2(Random.Range(-1.8f, 1.8f), Random.Range(-1.8f, 1.8f)), true);
+            SpawnRandomLooseAmmo(center + new Vector2(Random.Range(-1.8f, 1.8f), Random.Range(-1.8f, 1.8f)));
+            SpawnRandomLooseHeal(center + new Vector2(Random.Range(-1.6f, 1.6f), Random.Range(-1.6f, 1.6f)));
+
+            Waypoints.Add(center + new Vector2(-w * 0.28f, 0));
+            Waypoints.Add(center + new Vector2(w * 0.28f, 0));
+            Waypoints.Add(new Vector2(center.x, rect.yMax + 2.2f));
+            Waypoints.Add(new Vector2(center.x, rect.yMin - 2.2f));
+        }
+
+        private void CreateWallWithDoor(Transform parent, Vector2 center, float length, float thickness, bool horizontal, float doorWidth, Color color, float wallHp = 0f, bool addDoor = false)
+        {
+            float segLen = (length - doorWidth) * 0.5f;
+            if (segLen <= 0.3f) return;
+
+            if (horizontal)
+            {
+                float offset = (segLen + doorWidth) * 0.5f;
+                CreateWallSegment(parent, center + new Vector2(-offset, 0), new Vector2(segLen, thickness), color, wallHp);
+                CreateWallSegment(parent, center + new Vector2(offset, 0), new Vector2(segLen, thickness), color, wallHp);
+            }
+            else
+            {
+                float offset = (segLen + doorWidth) * 0.5f;
+                CreateWallSegment(parent, center + new Vector2(0, -offset), new Vector2(thickness, segLen), color, wallHp);
+                CreateWallSegment(parent, center + new Vector2(0, offset), new Vector2(thickness, segLen), color, wallHp);
+            }
+
+            if (addDoor)
+                SpawnDoor(parent, center, doorWidth, horizontal);
+        }
+
+        // Wall with a doorway gap placed at an arbitrary offset along the wall (not necessarily centered)
+        private void CreateWallWithGap(Transform parent, Vector2 center, float length, float thickness, bool horizontal, float gapOffset, float gapWidth, Color color, float hp)
+        {
+            float half = length * 0.5f;
+            float maxOff = Mathf.Max(0f, half - gapWidth * 0.5f - 0.6f);
+            gapOffset = Mathf.Clamp(gapOffset, -maxOff, maxOff);
+            float gA = gapOffset - gapWidth * 0.5f;
+            float gB = gapOffset + gapWidth * 0.5f;
+
+            float len1 = gA + half;
+            float len2 = half - gB;
+            if (len1 > 0.3f)
+            {
+                float mid = (-half + gA) * 0.5f;
+                CreateWallSegment(parent, center + (horizontal ? new Vector2(mid, 0f) : new Vector2(0f, mid)), horizontal ? new Vector2(len1, thickness) : new Vector2(thickness, len1), color, hp);
+            }
+            if (len2 > 0.3f)
+            {
+                float mid = (gB + half) * 0.5f;
+                CreateWallSegment(parent, center + (horizontal ? new Vector2(mid, 0f) : new Vector2(0f, mid)), horizontal ? new Vector2(len2, thickness) : new Vector2(thickness, len2), color, hp);
+            }
+        }
+
+        private void BuildHouseInterior(Transform parent, Rect rect, float wallThick, float hp)
+        {
+            Vector2 c = rect.center;
+            float w = rect.width;
+            float h = rect.height;
+            Color col = new Color(0.38f, 0.36f, 0.34f);
+            const float th = 0.42f;
+            const float gap = 2.2f;
+            bool alongX = w >= h;
+            float sgn = Random.value < 0.5f ? -1f : 1f;
+            int layout = Random.Range(0, 4);
+
+            // Partition placed at fraction t of the long axis, with its doorway offset by gapFrac of the short axis
+            void Part(float t, float gapFrac)
+            {
+                if (alongX)
+                    CreateWallWithGap(parent, new Vector2(c.x + t * w, c.y), h - wallThick, th, false, gapFrac * h, gap, col, hp);
+                else
+                    CreateWallWithGap(parent, new Vector2(c.x, c.y + t * h), w - wallThick, th, true, gapFrac * w, gap, col, hp);
+            }
+
+            switch (layout)
+            {
+                case 0: // Two rooms, off-center doorway
+                    Part(0.20f * sgn, Random.Range(-0.2f, 0.2f));
+                    break;
+
+                case 1: // Three rooms with zigzag doorways
+                    Part(-0.21f, 0.20f * sgn);
+                    Part(0.21f, -0.20f * sgn);
+                    break;
+
+                case 2: // T-split: one partition plus a perpendicular wall inside the larger room
+                {
+                    float t = 0.21f * sgn;
+                    Part(t, Random.Range(-0.18f, 0.18f));
+                    float s2 = Random.value < 0.5f ? -1f : 1f;
+                    if (alongX)
+                    {
+                        float x0 = c.x + t * w;
+                        float far = t < 0f ? rect.xMax - wallThick * 0.5f : rect.xMin + wallThick * 0.5f;
+                        float len = Mathf.Abs(far - x0) - th;
+                        if (len > 3f)
+                            CreateWallWithGap(parent, new Vector2((x0 + far) * 0.5f, c.y + s2 * 0.24f * h), len, th, true, Random.Range(-0.15f, 0.15f) * len, gap, col, hp);
+                    }
+                    else
+                    {
+                        float y0 = c.y + t * h;
+                        float far = t < 0f ? rect.yMax - wallThick * 0.5f : rect.yMin + wallThick * 0.5f;
+                        float len = Mathf.Abs(far - y0) - th;
+                        if (len > 3f)
+                            CreateWallWithGap(parent, new Vector2(c.x + s2 * 0.24f * w, (y0 + far) * 0.5f), len, th, false, Random.Range(-0.15f, 0.15f) * len, gap, col, hp);
+                    }
+                    break;
+                }
+
+                default: // Open plan with serpentine stub walls and a central pillar
+                {
+                    if (alongX)
+                    {
+                        float len = h * 0.38f;
+                        CreateWallSegment(parent, new Vector2(c.x - 0.22f * w, rect.yMax - wallThick * 0.5f - len * 0.5f), new Vector2(th, len), col, hp);
+                        CreateWallSegment(parent, new Vector2(c.x + 0.22f * w, rect.yMin + wallThick * 0.5f + len * 0.5f), new Vector2(th, len), col, hp);
+                    }
+                    else
+                    {
+                        float len = w * 0.38f;
+                        CreateWallSegment(parent, new Vector2(rect.xMin + wallThick * 0.5f + len * 0.5f, c.y - 0.22f * h), new Vector2(len, th), col, hp);
+                        CreateWallSegment(parent, new Vector2(rect.xMax - wallThick * 0.5f - len * 0.5f, c.y + 0.22f * h), new Vector2(len, th), col, hp);
+                    }
+                    CreateWallSegment(parent, c + new Vector2(sgn * 0.6f, 0f), new Vector2(1.1f, 1.1f), col, hp);
+                    break;
+                }
+            }
+        }
+
+        private void CreateWallWithWindow(Transform parent, Vector2 center, float length, float thickness, bool horizontal, float winWidth, Color color, float wallHp)
+        {
+            float segLen = (length - winWidth) * 0.5f;
+            if (segLen <= 0.3f)
+            {
+                CreateWallSegment(parent, center, horizontal ? new Vector2(length, thickness) : new Vector2(thickness, length), color, wallHp);
+                return;
+            }
+
+            if (horizontal)
+            {
+                float offset = (segLen + winWidth) * 0.5f;
+                CreateWallSegment(parent, center + new Vector2(-offset, 0), new Vector2(segLen, thickness), color, wallHp);
+                CreateWallSegment(parent, center + new Vector2(offset, 0), new Vector2(segLen, thickness), color, wallHp);
+                SpawnGlassWindow(parent, center, new Vector2(winWidth, thickness * 0.52f));
+            }
+            else
+            {
+                float offset = (segLen + winWidth) * 0.5f;
+                CreateWallSegment(parent, center + new Vector2(0, -offset), new Vector2(thickness, segLen), color, wallHp);
+                CreateWallSegment(parent, center + new Vector2(0, offset), new Vector2(thickness, segLen), color, wallHp);
+                SpawnGlassWindow(parent, center, new Vector2(thickness * 0.52f, winWidth));
+            }
+        }
+
+        private void SpawnGlassWindow(Transform parent, Vector2 pos, Vector2 size)
+        {
+            GameObject win = CreateStaticBox("WindowGlass", pos, size, new Color(0.56f, 0.86f, 0.98f, 0.62f), 4, true, parent);
+            win.tag = "Obstacle";
+            win.layer = GameLayers.RockLayer; // Fog of War sees straight through intact glass windows!
+            var dp = win.AddComponent<DestructibleProp>();
+            dp.Init(35f, win.GetComponent<SpriteRenderer>(), blocksLos: false, isGlass: true);
+
+            // Crisp dark window frame bar across the glass
+            bool horiz = size.x >= size.y;
+            CreateStaticBox("WinFrame", pos, horiz ? new Vector2(0.14f, size.y * 1.3f) : new Vector2(size.x * 1.3f, 0.14f), new Color(0.18f, 0.19f, 0.22f), 5, false, parent);
+        }
+
+        private void SpawnDoor(Transform parent, Vector2 center, float width, bool horizontal)
+        {
+            GameObject doorRoot = new GameObject("Door");
+            doorRoot.transform.SetParent(parent);
+            doorRoot.transform.position = center;
+
+            var trig = doorRoot.AddComponent<CircleCollider2D>();
+            trig.isTrigger = true;
+            trig.radius = 1.45f;
+
+            // Doorframe posts so doorways pop visually
+            Color frameCol = new Color(0.20f, 0.15f, 0.11f);
+            Vector2 postOffset = horizontal ? new Vector2(width * 0.5f, 0f) : new Vector2(0f, width * 0.5f);
+            Vector2 postSize = horizontal ? new Vector2(0.18f, 0.65f) : new Vector2(0.65f, 0.18f);
+            CreateStaticBox("DoorPostA", center - postOffset, postSize, frameCol, 6, false, doorRoot.transform);
+            CreateStaticBox("DoorPostB", center + postOffset, postSize, frameCol, 6, false, doorRoot.transform);
+
+            GameObject hinge = new GameObject("DoorHinge");
+            hinge.transform.SetParent(doorRoot.transform);
+            hinge.transform.localPosition = horizontal ? new Vector3(-width * 0.48f, 0f, 0f) : new Vector3(0f, -width * 0.48f, 0f);
+
+            GameObject panel = new GameObject("DoorPanel");
+            panel.transform.SetParent(hinge.transform);
+            panel.transform.localPosition = horizontal ? new Vector3(width * 0.48f, 0f, 0f) : new Vector3(0f, width * 0.48f, 0f);
+            panel.transform.localScale = horizontal ? new Vector3(width * 0.94f, 0.24f, 1f) : new Vector3(0.24f, width * 0.94f, 1f);
+            panel.tag = "Obstacle";
+
+            var sr = panel.AddComponent<SpriteRenderer>();
+            sr.sprite = ProceduralAssetFactory.SquareSprite;
+            sr.color = new Color(0.56f, 0.36f, 0.18f);
+            sr.sortingOrder = 6;
+
+            // Brass door handle
+            GameObject handle = new GameObject("DoorHandle");
+            handle.transform.SetParent(panel.transform);
+            handle.transform.localPosition = horizontal ? new Vector3(0.32f, 0.35f, 0f) : new Vector3(0.35f, 0.32f, 0f);
+            handle.transform.localScale = new Vector3(0.14f, 0.40f, 1f);
+            var hSr = handle.AddComponent<SpriteRenderer>();
+            hSr.sprite = ProceduralAssetFactory.SquareSprite;
+            hSr.color = new Color(0.94f, 0.80f, 0.32f);
+            hSr.sortingOrder = 7;
+
+            // Floating [E] badge on closed doors
+            GameObject badge = new GameObject("DoorEBadge");
+            badge.transform.SetParent(doorRoot.transform);
+            badge.transform.localPosition = new Vector3(0f, 0.55f, 0f);
+            var tm = badge.AddComponent<TextMesh>();
+            tm.text = "[E]";
+            tm.characterSize = 0.085f;
+            tm.fontSize = 36;
+            tm.anchor = TextAnchor.MiddleCenter;
+            tm.alignment = TextAlignment.Center;
+            tm.color = new Color(1f, 0.90f, 0.38f, 0.92f);
+            var mr = badge.GetComponent<MeshRenderer>();
+            if (mr != null) mr.sortingOrder = 14;
+
+            var solidCol = panel.AddComponent<BoxCollider2D>();
+            var dp = panel.AddComponent<DestructibleProp>();
+            dp.Init(130f, sr, true, breachable: true);
+
+            var hd = doorRoot.AddComponent<HouseDoor>();
+            hd.Init(hinge.transform, solidCol, badge);
+        }
+
+        private void CreateWallSegment(Transform parent, Vector2 pos, Vector2 size, Color color, float destructibleHp = 0f)
+        {
+            GameObject wall = CreateStaticBox("Wall", pos, size, color, 5, true, parent);
+            wall.tag = "Wall";
+            if (destructibleHp > 0f)
+            {
+                var dp = wall.AddComponent<DestructibleProp>();
+                dp.Init(destructibleHp, wall.GetComponent<SpriteRenderer>(), true, breachable: true);
+            }
+        }
+
+        private void SpawnFurniture(Transform parent, Vector2 pos, Vector2 size, Color color, float hp)
+        {
+            GameObject prop = CreateStaticBox("Furniture", pos, size, color, -5, true, parent);
+            prop.tag = "Obstacle";
+            var dp = prop.AddComponent<DestructibleProp>();
+            dp.Init(hp, prop.GetComponent<SpriteRenderer>(), true);
+        }
+
+        private void SpawnExplosiveBarrel(Transform parent, Vector2 pos)
+        {
+            GameObject barrel = new GameObject("ExplosiveBarrel");
+            barrel.transform.SetParent(parent);
+            barrel.transform.position = pos;
+            barrel.transform.localScale = new Vector3(1.1f, 1.1f, 1f);
+            barrel.tag = "Obstacle";
+
+            var sr = barrel.AddComponent<SpriteRenderer>();
+            sr.sprite = ProceduralAssetFactory.CircleSprite;
+            sr.color = new Color(0.86f, 0.22f, 0.16f);
+            sr.sortingOrder = 4;
+
+            GameObject ring = new GameObject("BarrelStripe");
+            ring.transform.SetParent(barrel.transform, false);
+            ring.transform.localScale = new Vector3(0.68f, 0.68f, 1f);
+            var rsr = ring.AddComponent<SpriteRenderer>();
+            rsr.sprite = ProceduralAssetFactory.CircleOutlineSprite;
+            rsr.color = new Color(0.98f, 0.80f, 0.20f);
+            rsr.sortingOrder = 5;
+
+            var col = barrel.AddComponent<CircleCollider2D>();
+            col.radius = 0.52f;
+
+            var dp = barrel.AddComponent<DestructibleProp>();
+            dp.Init(55f, sr, blocksLos: false, isGlass: false, breachable: false, explosiveBarrel: true);
+        }
+
+        private void SpawnStealthBush(Vector2 pos, BiomeType biome)
+        {
+            GameObject bush = new GameObject("StealthBush");
+            bush.transform.SetParent(_mapRoot);
+            bush.transform.position = pos;
+            float scale = Random.Range(2.2f, 3.0f);
+            bush.transform.localScale = new Vector3(scale, scale, 1f);
+
+            var sr = bush.AddComponent<SpriteRenderer>();
+            sr.sprite = ProceduralAssetFactory.CircleSprite;
+            sr.color = biome == BiomeType.MushroomHollow
+                ? new Color(0.18f, 0.42f, 0.44f, 0.90f)
+                : new Color(0.16f, 0.40f, 0.20f, 0.90f);
+            sr.sortingOrder = 14;
+
+            GameObject inner = new GameObject("BushHighlight");
+            inner.transform.SetParent(bush.transform, false);
+            inner.transform.localScale = new Vector3(0.66f, 0.66f, 1f);
+            var isr = inner.AddComponent<SpriteRenderer>();
+            isr.sprite = ProceduralAssetFactory.SoftGlowSprite;
+            isr.color = biome == BiomeType.MushroomHollow
+                ? new Color(0.32f, 0.68f, 0.66f, 0.55f)
+                : new Color(0.30f, 0.64f, 0.30f, 0.55f);
+            isr.sortingOrder = 15;
+
+            var col = bush.AddComponent<CircleCollider2D>();
+            col.isTrigger = true;
+            col.radius = 0.48f;
+
+            bush.AddComponent<StealthBush>().Init(sr);
+        }
+
+        private void CreateRocks()
+        {
+            int created = 0;
+            int tries = 0;
+            while (created < rockCount && tries < rockCount * 12)
+            {
+                tries++;
+                Vector2 pos = new Vector2(Random.Range(-HalfSize + 6f, HalfSize - 6f), Random.Range(-HalfSize + 6f, HalfSize - 6f));
+                if (!IsInsidePlayableMap(pos, 10f) || IsInsideAnyHouse(pos, 2.6f) || IsNearAnyRoad(pos, 3.6f)) continue;
+
+                GameObject rock = new GameObject("Rock");
+                rock.transform.SetParent(_mapRoot);
+                rock.transform.position = pos;
+                float scale = Random.Range(0.95f, 1.75f);
+                rock.transform.localScale = new Vector3(scale, scale, 1f);
+                rock.transform.rotation = Quaternion.Euler(0, 0, Random.Range(0f, 360f));
+                rock.tag = "Wall";
+                rock.layer = GameLayers.RockLayer;
+
+                BiomeType biome = GetBiomeAt(pos);
+                var sr = rock.AddComponent<SpriteRenderer>();
+                sr.sprite = ProceduralAssetFactory.RockSprite;
+                sr.color = biome switch
+                {
+                    BiomeType.CrystalGrotto => Random.value < 0.45f ? new Color(0.42f, 0.80f, 1.0f) : new Color(0.74f, 0.52f, 0.96f),
+                    BiomeType.AshBasalt => new Color(0.42f, 0.38f, 0.40f),
+                    BiomeType.MushroomHollow => new Color(0.56f, 0.84f, 0.78f),
+                    BiomeType.SandstoneRuin => new Color(0.92f, 0.80f, 0.56f),
+                    _ => new Color(0.86f, 0.92f, 0.84f)
+                };
+                sr.sortingOrder = 2;
+
+                GameObject rockShadow = new GameObject("RockShadow");
+                rockShadow.transform.SetParent(_mapRoot);
+                rockShadow.transform.position = pos + new Vector2(0.18f, -0.18f) * scale;
+                rockShadow.transform.localScale = new Vector3(2.3f * scale, 2.3f * scale, 1f);
+                var rsh = rockShadow.AddComponent<SpriteRenderer>();
+                rsh.sprite = ProceduralAssetFactory.SoftGlowSprite;
+                rsh.color = new Color(0f, 0f, 0f, 0.34f);
+                rsh.sortingOrder = 0;
+
+                var col = rock.AddComponent<CircleCollider2D>();
+                col.radius = 0.95f;
+                created++;
+            }
+        }
+
+        private void CreateTrees()
+        {
+            int tries = 0;
+            while (TreePositions.Count < treeCount && tries < treeCount * 12)
+            {
+                tries++;
+                Vector2 pos = new Vector2(Random.Range(-HalfSize + 5f, HalfSize - 5f), Random.Range(-HalfSize + 5f, HalfSize - 5f));
+                if (!IsInsidePlayableMap(pos, 10f) || IsInsideAnyHouse(pos, 3.2f) || IsInsideSettlementPlaza(pos) || IsNearAnyRoad(pos, 3.8f)) continue;
+
+                BiomeType biome = GetBiomeAt(pos);
+                // Natural density variation per biome (AshBasalt & CrystalGrotto have fewer trees)
+                if ((biome == BiomeType.AshBasalt || biome == BiomeType.CrystalGrotto) && Random.value < 0.45f)
+                    continue;
+
+                int variant = biome switch
+                {
+                    BiomeType.MossCavern => Random.value < 0.35f ? 1 : (Random.value < 0.35f ? 3 : 0),
+                    BiomeType.MushroomHollow => Random.value < 0.55f ? 2 : 0,
+                    BiomeType.SandstoneRuin => 3,
+                    _ => Random.value < 0.5f ? 1 : 0
+                };
+                SpawnTree(pos, variant, biome);
+            }
+
+            // Scatter Stealth Bushes in MossCavern & MushroomHollow biomes
+            int bushCount = 0;
+            int bushTries = 0;
+            while (bushCount < 42 && bushTries < 320)
+            {
+                bushTries++;
+                Vector2 bpos = new Vector2(Random.Range(-HalfSize + 8f, HalfSize - 8f), Random.Range(-HalfSize + 8f, HalfSize - 8f));
+                if (!IsInsidePlayableMap(bpos, 10f) || IsInsideAnyHouse(bpos, 2.8f) || IsInsideSettlementPlaza(bpos) || IsNearAnyRoad(bpos, 3.0f)) continue;
+                BiomeType bBiome = GetBiomeAt(bpos);
+                if (bBiome != BiomeType.MossCavern && bBiome != BiomeType.MushroomHollow && Random.value < 0.75f) continue;
+                SpawnStealthBush(bpos, bBiome);
+                bushCount++;
+            }
+        }
+
+        private void SpawnTree(Vector2 pos, int variant, BiomeType biome = BiomeType.MossCavern)
+        {
+            TreePositions.Add(pos);
+
+            GameObject tree = new GameObject($"Tree_v{variant}");
+            tree.transform.SetParent(_mapRoot);
+            tree.transform.position = pos;
+            tree.tag = "Wall";
+
+            float trunkScale = variant == 1 ? Random.Range(0.75f, 1.0f) : Random.Range(0.80f, 1.15f);
+            var trunkSr = tree.AddComponent<SpriteRenderer>();
+            trunkSr.sprite = ProceduralAssetFactory.TreeTrunkSprite;
+            trunkSr.color = variant == 3
+                ? new Color(0.82f, 0.80f, 0.76f) // Birch pale bark
+                : (variant == 1 ? new Color(0.28f, 0.18f, 0.11f) : new Color(0.38f, 0.25f, 0.14f));
+            trunkSr.sortingOrder = 1;
+            tree.transform.localScale = new Vector3(trunkScale, trunkScale, 1f);
+
+            var col = tree.AddComponent<CircleCollider2D>();
+            col.radius = 0.46f;
+
+            // Overhead Canopy (non-colliding, fades when player is under it)
+            GameObject canopy = new GameObject("Canopy");
+            canopy.transform.SetParent(tree.transform);
+            canopy.transform.localPosition = Vector3.zero;
+            float cScale = Random.Range(0.95f, 1.55f);
+            canopy.transform.localScale = new Vector3(cScale, cScale, 1f);
+            canopy.transform.rotation = Quaternion.Euler(0, 0, Random.Range(0f, 360f));
+            var cSr = canopy.AddComponent<SpriteRenderer>();
+            cSr.sprite = ProceduralAssetFactory.GetTreeCanopySprite(variant);
+            float tintVar = Random.Range(0.88f, 1.12f);
+            Color biomeCanopyTint = biome switch
+            {
+                BiomeType.CrystalGrotto => new Color(0.58f, 0.78f, 1.0f),
+                BiomeType.AshBasalt => new Color(0.56f, 0.48f, 0.46f),
+                BiomeType.MushroomHollow => new Color(0.46f, 0.96f, 0.86f),
+                BiomeType.SandstoneRuin => new Color(0.95f, 0.84f, 0.52f),
+                _ => Color.white
+            };
+            cSr.color = new Color(biomeCanopyTint.r * tintVar, biomeCanopyTint.g * tintVar, biomeCanopyTint.b * tintVar, 1f);
+            cSr.sortingOrder = 30;
+
+            GameObject treeShadow = new GameObject("TreeShadow");
+            treeShadow.transform.SetParent(_mapRoot);
+            treeShadow.transform.position = pos + new Vector2(0.32f, -0.32f);
+            treeShadow.transform.localScale = new Vector3(3.6f * cScale, 3.6f * cScale, 1f);
+            var tsh = treeShadow.AddComponent<SpriteRenderer>();
+            tsh.sprite = ProceduralAssetFactory.SoftGlowSprite;
+            tsh.color = new Color(0f, 0f, 0f, 0.28f);
+            tsh.sortingOrder = -1;
+
+            _treeCanopies.Add(new TreeCanopyEntry
+            {
+                pos = pos,
+                sr = cSr,
+                alpha = 1f
+            });
+        }
+
+        private void CreateExtraChestsAndLooseLoot()
+        {
+            for (int i = 0; i < extraWildChests; i++)
+            {
+                Vector2 pos = FindClearPoint(2.0f);
+                SpawnChest(pos);
+            }
+
+            for (int i = 0; i < looseLootCount; i++)
+            {
+                Vector2 pos = FindClearPoint(1.2f);
+                float roll = Random.value;
+                if (roll < 0.44f)
+                    SpawnRandomLooseLoot(pos, false);
+                else if (roll < 0.84f)
+                    SpawnRandomLooseHeal(pos);
+                else
+                    SpawnRandomLooseAmmo(pos);
+            }
+        }
+
+        private void SpawnRandomAmmo(Vector2 pos)
+        {
+            AmmoType[] types = { AmmoType.Light, AmmoType.Medium, AmmoType.Heavy, AmmoType.Shells, AmmoType.Explosive };
+            AmmoType chosen = types[Random.Range(0, types.Length)];
+            int amount = chosen switch
+            {
+                AmmoType.Light => 24,
+                AmmoType.Medium => 20,
+                AmmoType.Heavy => 8,
+                AmmoType.Shells => 8,
+                AmmoType.Explosive => 2,
+                _ => 15
+            };
+            PickupItem.SpawnAmmo(pos, chosen, amount);
+        }
+
+        private void SpawnRandomLooseAmmo(Vector2 pos) => SpawnRandomAmmo(pos);
+
+        private void BuildNavigationWaypoints()
+        {
+            for (int i = 0; i < 85; i++)
+            {
+                Waypoints.Add(FindClearPoint(1.5f));
+            }
+        }
+
+        public Vector2 FindClearPoint(float checkRadius)
+        {
+            for (int i = 0; i < 60; i++)
+            {
+                Vector2 pos = new Vector2(Random.Range(-HalfSize + 10f, HalfSize - 10f), Random.Range(-HalfSize + 10f, HalfSize - 10f));
+                if (Physics2D.OverlapCircle(pos, checkRadius) == null)
+                    return pos;
+            }
+            return Vector2.zero;
+        }
+
+        public List<Vector2> GenerateBalancedSpawnPoints(int count)
+        {
+            List<Vector2> spawns = new List<Vector2>(count);
+            float margin = 14f;
+            float usable = Mathf.Max(40f, (HalfSize - margin) * 2f);
+
+            // Stratified jittered grid guarantees even map-wide spread instead of random clustering
+            int cols = Mathf.CeilToInt(Mathf.Sqrt(Mathf.Max(1, count)));
+            int rows = Mathf.CeilToInt(count / (float)cols);
+            float cellW = usable / cols;
+            float cellH = usable / rows;
+
+            List<Vector2> cells = new List<Vector2>(cols * rows);
+            for (int r = 0; r < rows; r++)
+            {
+                for (int c = 0; c < cols; c++)
+                {
+                    float cx = -HalfSize + margin + (c + 0.5f) * cellW;
+                    float cy = -HalfSize + margin + (r + 0.5f) * cellH;
+                    cells.Add(new Vector2(cx, cy));
+                }
+            }
+            for (int i = cells.Count - 1; i > 0; i--)
+            {
+                int j = Random.Range(0, i + 1);
+                (cells[i], cells[j]) = (cells[j], cells[i]);
+            }
+
+            float minSpacing = Mathf.Clamp(Mathf.Sqrt((usable * usable) / Mathf.Max(1, count)) * 0.72f, 24f, 65f);
+
+            // Pass 1: pick one clear point per shuffled grid cell respecting minSpacing
+            for (int i = 0; i < cells.Count && spawns.Count < count; i++)
+            {
+                Vector2 cellCenter = cells[i];
+                for (int t = 0; t < 12; t++)
+                {
+                    Vector2 candidate = cellCenter + new Vector2(
+                        Random.Range(-cellW * 0.36f, cellW * 0.36f),
+                        Random.Range(-cellH * 0.36f, cellH * 0.36f));
+                    candidate.x = Mathf.Clamp(candidate.x, -HalfSize + margin, HalfSize - margin);
+                    candidate.y = Mathf.Clamp(candidate.y, -HalfSize + margin, HalfSize - margin);
+
+                    if (!IsInsidePlayableMap(candidate, 10f)) continue;
+                    if (Physics2D.OverlapCircle(candidate, 1.35f) != null) continue;
+                    if (!IsTooCloseToSpawns(spawns, candidate, minSpacing))
+                    {
+                        spawns.Add(candidate);
+                        break;
+                    }
+                }
+            }
+
+            // Pass 2: fallback with relaxed spacing if any cells were blocked by buildings/rocks
+            int attempts = 0;
+            while (spawns.Count < count && attempts < count * 85)
+            {
+                attempts++;
+                Vector2 candidate = new Vector2(
+                    Random.Range(-HalfSize + margin, HalfSize - margin),
+                    Random.Range(-HalfSize + margin, HalfSize - margin));
+                if (!IsInsidePlayableMap(candidate, 10f)) continue;
+                if (Physics2D.OverlapCircle(candidate, 1.35f) != null) continue;
+                float curMin = attempts > count * 45 ? minSpacing * 0.55f : minSpacing * 0.8f;
+                if (!IsTooCloseToSpawns(spawns, candidate, curMin))
+                    spawns.Add(candidate);
+            }
+
+            while (spawns.Count < count)
+                spawns.Add(FindClearPoint(1.1f));
+
+            return spawns;
+        }
+
+        private static bool IsTooCloseToSpawns(List<Vector2> spawns, Vector2 candidate, float minDist)
+        {
+            float minSq = minDist * minDist;
+            for (int i = 0; i < spawns.Count; i++)
+            {
+                if ((spawns[i] - candidate).sqrMagnitude < minSq) return true;
+            }
+            return false;
+        }
+
+        private bool IsInsideAnyHouse(Vector2 pos, float padding)
+        {
+            foreach (var r in HouseBounds)
+            {
+                Rect expanded = new Rect(r.x - padding, r.y - padding, r.width + padding * 2f, r.height + padding * 2f);
+                if (expanded.Contains(pos)) return true;
+            }
+            return false;
+        }
+
+        private bool IsInsideSettlementPlaza(Vector2 pos)
+        {
+            foreach (var p in Pois)
+            {
+                if ((p.type == PoiType.City || p.type == PoiType.Village || p.type == PoiType.Campsite) &&
+                    Vector2.Distance(pos, p.center) < p.radius * 0.85f)
+                    return true;
+            }
+            return false;
+        }
+
+        private bool IsNearAnyRoad(Vector2 pos, float clearance)
+        {
+            foreach (var seg in RoadSegments)
+            {
+                float d = DistanceToSegment(pos, seg.a, seg.b);
+                if (d < seg.width * 0.5f + clearance) return true;
+            }
+            return false;
+        }
+
+        private static float DistanceToSegment(Vector2 p, Vector2 a, Vector2 b)
+        {
+            Vector2 ab = b - a;
+            float lenSq = ab.sqrMagnitude;
+            if (lenSq < 0.001f) return Vector2.Distance(p, a);
+            float t = Mathf.Clamp01(Vector2.Dot(p - a, ab) / lenSq);
+            Vector2 proj = a + ab * t;
+            return Vector2.Distance(p, proj);
+        }
+
+        private void SpawnChest(Vector2 pos)
+        {
+            if (Physics2D.OverlapCircle(pos, 0.7f) != null) return;
+            GameObject go = new GameObject("LootChest");
+            go.transform.SetParent(_mapRoot);
+            go.transform.position = pos;
+            var chest = go.AddComponent<LootChest>();
+            chest.Initialize();
+        }
+
+        private void SpawnRandomLooseLoot(Vector2 pos, bool indoor)
+        {
+            var weapon = WeaponDatabase.Instance.GetRandomWeapon(allowHighTier: indoor || Random.value < 0.45f);
+            var rarity = WeaponDatabase.RollRarity(indoor && Random.value < 0.35f);
+            PickupItem.SpawnWeapon(pos, weapon, rarity, weapon.maxStackCount > 1 ? Random.Range(1, weapon.maxStackCount + 1) : weapon.magazineSize);
+        }
+
+        private void SpawnRandomLooseHeal(Vector2 pos)
+        {
+            var heal = WeaponDatabase.Instance.GetRandomHeal();
+            int count = heal.healType switch
+            {
+                HealType.Bandage => 3,
+                HealType.MiniShield => 2,
+                HealType.ChugSplash => 2,
+                HealType.MedMist => 2,
+                _ => 1
+            };
+            PickupItem.SpawnHeal(pos, heal, count);
+        }
+
+        private GameObject CreateStaticBox(string name, Vector2 pos, Vector2 size, Color color, int sortingOrder, bool addCollider, Transform parent = null)
+        {
+            GameObject go = new GameObject(name);
+            go.transform.SetParent(parent != null ? parent : _mapRoot);
+            go.transform.position = pos;
+            go.transform.localScale = new Vector3(size.x, size.y, 1f);
+
+            var sr = go.AddComponent<SpriteRenderer>();
+            sr.sprite = ProceduralAssetFactory.SquareSprite;
+            sr.color = color;
+            sr.sortingOrder = sortingOrder;
+
+            if (addCollider)
+            {
+                go.AddComponent<BoxCollider2D>();
+            }
+            return go;
+        }
+    }
+}

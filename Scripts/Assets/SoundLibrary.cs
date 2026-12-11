@@ -1,0 +1,662 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace CircleRoyale
+{
+    /// <summary>
+    /// Procedural Sound Library with automatic custom-asset override support.
+    ///
+    /// SO TAUSCHT DU SOUNDS SPÄTER AUS:
+    /// Lege einfach eine .wav / .ogg / .mp3 Datei unter
+    /// "Assets/Resources/Audio/<SoundKey>.wav" ab (z.B. Assets/Resources/Audio/shoot_ar.wav).
+    /// Wenn dort ein AudioClip existiert, wird automatisch dein eigener Sound statt des
+    /// prozeduralen Sounds geladen!
+    ///
+    /// Unterstützte Sound-Keys:
+    /// shoot_pistol, shoot_silenced, shoot_smg, shoot_ar, shoot_shotgun, shoot_sniper,
+    /// shoot_lmg, shoot_minigun, shoot_launcher, melee_swing, throw_grenade, place_shield,
+    /// explosion, hit_flesh, hit_shield, shield_break, kill_confirm, hurt_player,
+    /// reload_start, reload_finish, empty_click, chest_open, pickup, ammo_pickup,
+    /// heal_finish, victory, defeat
+    /// </summary>
+    public class SoundLibrary : MonoBehaviour
+    {
+        private static SoundLibrary _runner;
+        private static readonly Dictionary<string, AudioClip> _cache = new Dictionary<string, AudioClip>();
+        private static readonly HashSet<string> _customWeaponSoundKeys = new HashSet<string>();
+        private static readonly Dictionary<string, float> _spatialLastPlayTime = new Dictionary<string, float>();
+        private static readonly List<AudioSource> _playerPool = new List<AudioSource>();
+        private static readonly List<AudioSource> _spatialPool = new List<AudioSource>();
+        private static int _playerCursor;
+        private static int _spatialCursor;
+        private const int PlayerPoolSize = 14;
+        private const int SpatialPoolSize = 24;
+
+        private static void EnsureRunner()
+        {
+            if (_runner != null) return;
+
+            if (FindFirstObjectByType<AudioListener>(FindObjectsInactive.Exclude) == null)
+            {
+                Camera cam = Camera.main;
+                if (cam != null) cam.gameObject.AddComponent<AudioListener>();
+            }
+            AudioListener.pause = false;
+            if (AudioListener.volume < 0.05f) AudioListener.volume = 1f;
+
+#if UNITY_EDITOR
+            if (UnityEditor.EditorUtility.audioMasterMute)
+            {
+                Debug.LogWarning("[Circle Royale] Unity Editor 'Mute Audio' ist aktiv! Klicke im Game-Fenster oben auf das Lautsprecher-Symbol, um Waffensounds zu hören.");
+            }
+#endif
+
+            GameObject go = new GameObject("CircleRoyale_SoundPool");
+            DontDestroyOnLoad(go);
+            if (FindFirstObjectByType<AudioListener>(FindObjectsInactive.Exclude) == null)
+                go.AddComponent<AudioListener>();
+
+            _runner = go.AddComponent<SoundLibrary>();
+            _playerPool.Clear();
+            _spatialPool.Clear();
+
+            for (int i = 0; i < PlayerPoolSize; i++)
+                _playerPool.Add(CreatePooledSource(go, priority: 0));
+
+            for (int i = 0; i < SpatialPoolSize; i++)
+                _spatialPool.Add(CreatePooledSource(go, priority: 160));
+        }
+
+        private static AudioSource CreatePooledSource(GameObject host, int priority)
+        {
+            var src = host.AddComponent<AudioSource>();
+            src.playOnAwake = false;
+            src.loop = false;
+            src.spatialBlend = 0f;
+            src.volume = 1f;
+            src.priority = priority;
+            src.bypassEffects = true;
+            src.bypassListenerEffects = true;
+            src.bypassReverbZones = true;
+            return src;
+        }
+
+        public static void Play2D(string key, float volume = 0.85f, float pitchJitter = 0.04f)
+        {
+            if (GameManager.Instance != null && GameManager.Instance.IsLobbyDemo) return;
+            AudioClip clip = GetClip(key);
+            if (clip == null) return;
+            if (_customWeaponSoundKeys.Contains(key)) volume *= 0.75f;
+            EnsureRunner();
+            PlayFromPool(_playerPool, ref _playerCursor, clip, volume, 1f + Random.Range(-pitchJitter, pitchJitter), allowSteal: true);
+        }
+
+        public static void PlaySpatial(string key, Vector2 worldPos, float maxDistance = 38f, float volume = 0.72f, float pitchJitter = 0.05f)
+        {
+            if (GameManager.Instance != null && GameManager.Instance.IsLobbyDemo) return;
+            Vector2 listenerPos = Vector2.zero;
+            if (GameManager.Instance != null && GameManager.Instance.LocalPlayer != null)
+                listenerPos = GameManager.Instance.LocalPlayer.transform.position;
+            else if (Camera.main != null)
+                listenerPos = Camera.main.transform.position;
+
+            float dist = Vector2.Distance(listenerPos, worldPos);
+            if (dist >= maxDistance) return;
+
+            float linear = 1f - Mathf.Clamp01(dist / maxDistance);
+            float atten = linear * linear * (0.35f + 0.65f * linear);
+            float finalVol = volume * atten;
+            if (finalVol <= 0.015f) return;
+
+            // Rate-limit identical spatial sound keys so 49 bots never flood Unity's 32 real audio voices
+            if (_spatialLastPlayTime.TryGetValue(key, out float lastT) && Time.unscaledTime - lastT < 0.035f)
+                return;
+            _spatialLastPlayTime[key] = Time.unscaledTime;
+
+            AudioClip clip = GetClip(key);
+            if (clip == null) return;
+            if (_customWeaponSoundKeys.Contains(key)) finalVol *= 0.75f;
+            EnsureRunner();
+            PlayFromPool(_spatialPool, ref _spatialCursor, clip, finalVol, 1f + Random.Range(-pitchJitter, pitchJitter), allowSteal: false);
+        }
+
+        private static void PlayFromPool(List<AudioSource> pool, ref int cursor, AudioClip clip, float volume, float pitch, bool allowSteal)
+        {
+            if (pool.Count == 0 || clip == null) return;
+
+            AudioSource chosen = null;
+            for (int i = 0; i < pool.Count; i++)
+            {
+                int idx = (cursor + i) % pool.Count;
+                AudioSource candidate = pool[idx];
+                if (candidate != null && !candidate.isPlaying)
+                {
+                    chosen = candidate;
+                    cursor = (idx + 1) % pool.Count;
+                    break;
+                }
+            }
+
+            if (chosen == null)
+            {
+                if (!allowSteal)
+                {
+                    // Replace only if an active spatial sound is noticeably quieter than the new one
+                    float quietestVol = volume;
+                    for (int i = 0; i < pool.Count; i++)
+                    {
+                        if (pool[i] != null && pool[i].volume < quietestVol)
+                        {
+                            quietestVol = pool[i].volume;
+                            chosen = pool[i];
+                        }
+                    }
+                    if (chosen == null) return;
+                }
+                else
+                {
+                    chosen = pool[cursor];
+                    cursor = (cursor + 1) % pool.Count;
+                }
+            }
+
+            if (chosen == null) return;
+            chosen.Stop();
+            chosen.clip = clip;
+            chosen.volume = Mathf.Clamp01(volume);
+            chosen.pitch = Mathf.Clamp(pitch, 0.5f, 1.5f);
+            chosen.Play();
+        }
+
+        public static string GetWeaponSoundKey(WeaponDefinition def)
+        {
+            if (def == null) return "shoot_pistol";
+            if (def.category == WeaponCategory.Flamethrower) return "shoot_flame";
+            if (def.category == WeaponCategory.Placeable) return "place_shield";
+            if (def.category == WeaponCategory.Grenade) return "throw_grenade";
+            if (def.category == WeaponCategory.Melee) return "melee_swing";
+
+            if (def.specialEffect == WeaponSpecialEffect.ChainLightning) return "shoot_tesla";
+            if (def.specialEffect == WeaponSpecialEffect.PiercingLaser) return "shoot_laser";
+            if (def.specialEffect == WeaponSpecialEffect.FrostSlow && def.category != WeaponCategory.RocketLauncher) return "shoot_cryo";
+
+            if (def.category == WeaponCategory.Pistol && def.noiseRadius < 12f) return "shoot_silenced";
+            return def.category switch
+            {
+                WeaponCategory.Pistol => "shoot_pistol",
+                WeaponCategory.HeavyPistol => "shoot_sniper",
+                WeaponCategory.AutoPistol => "shoot_smg",
+                WeaponCategory.SMG => "shoot_smg",
+                WeaponCategory.AssaultRifle => "shoot_ar",
+                WeaponCategory.SingleShotRifle => "shoot_ar",
+                WeaponCategory.LMG => "shoot_lmg",
+                WeaponCategory.Minigun => "shoot_minigun",
+                WeaponCategory.DMR => "shoot_sniper",
+                WeaponCategory.SniperRifle => "shoot_sniper",
+                WeaponCategory.Shotgun => "shoot_shotgun",
+                WeaponCategory.GrenadeLauncher => "shoot_launcher",
+                WeaponCategory.RocketLauncher => "shoot_launcher",
+                _ => "shoot_pistol"
+            };
+        }
+
+        public static void ClearCache()
+        {
+            _cache.Clear();
+            _customWeaponSoundKeys.Clear();
+        }
+
+        private static bool _prewarmed;
+        public static void PrewarmAll()
+        {
+            if (_prewarmed) return;
+            _prewarmed = true;
+            EnsureRunner();
+            foreach (var (key, _) in AudioOverrideBank.AllUsedKeys)
+            {
+                if (!key.StartsWith("music_"))
+                    GetClip(key);
+            }
+        }
+
+        public static AudioClip GetClip(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return null;
+            if (_cache.TryGetValue(key, out var cached) && cached != null) return cached;
+
+            // 1. Check AudioOverrideBank Inspector asset, then Resources/Audio/<key>
+            AudioClip bankClip = AudioOverrideBank.Instance != null ? AudioOverrideBank.Instance.GetOverride(key) : null;
+            if (bankClip != null)
+            {
+                _cache[key] = bankClip;
+                if (key.StartsWith("shoot_")) _customWeaponSoundKeys.Add(key);
+                return bankClip;
+            }
+
+            AudioClip custom = Resources.Load<AudioClip>($"Audio/{key}");
+            if (custom != null)
+            {
+                _cache[key] = custom;
+                if (key.StartsWith("shoot_")) _customWeaponSoundKeys.Add(key);
+                return custom;
+            }
+
+            // 2. Synthesize procedural fallback
+            AudioClip proc = key switch
+            {
+                "shoot_pistol" or "shoot_light" => CreateRealisticGunshot(key, 0.17f, 260f, 82f, 0.78f, 0.54f, 0.24f, 0.86f),
+                "shoot_silenced" => CreateRealisticGunshot(key, 0.095f, 380f, 150f, 0.42f, 0.30f, 0.06f, 0.66f),
+                "shoot_smg" => CreateRealisticGunshot(key, 0.13f, 290f, 95f, 0.82f, 0.60f, 0.18f, 0.80f),
+                "shoot_ar" => CreateRealisticGunshot(key, 0.25f, 210f, 58f, 0.88f, 0.68f, 0.32f, 0.90f),
+                "shoot_lmg" => CreateRealisticGunshot(key, 0.27f, 175f, 48f, 0.92f, 0.75f, 0.36f, 0.94f),
+                "shoot_minigun" => CreateRealisticGunshot(key, 0.12f, 240f, 76f, 0.76f, 0.68f, 0.16f, 0.74f),
+                "shoot_shotgun" => CreateRealisticGunshot(key, 0.35f, 145f, 34f, 0.96f, 0.88f, 0.44f, 0.98f),
+                "shoot_sniper" or "shoot_heavy" => CreateRealisticGunshot(key, 0.48f, 185f, 36f, 1.00f, 0.78f, 0.58f, 1.00f),
+                "shoot_launcher" => CreateRealisticGunshot(key, 0.32f, 125f, 42f, 0.44f, 0.58f, 0.30f, 0.92f),
+                "shoot_flame" => CreateFlameWhoosh(key, 0.14f, 0.68f),
+                "shoot_tesla" => CreateTeslaZap(key, 0.16f, 0.80f),
+                "shoot_laser" => CreateLaserPulse(key, 0.24f, 0.88f),
+                "shoot_cryo" => CreateCryoBurst(key, 0.16f, 0.76f),
+                "melee_swing" => CreateWhoosh(key, 0.11f, 520f, 200f, 0.36f),
+                "throw_grenade" => CreateWhoosh(key, 0.10f, 680f, 320f, 0.30f),
+                "place_shield" => CreateMetalClank(key, 0.16f, 280f, 180f, 0.50f),
+                "explosion" => CreateExplosion(key, 0.52f, 0.85f),
+                "hit_flesh" or "hitmarker" => CreateHitTick(key, 0.055f, 1380f, 0.38f),
+                "hit_shield" => CreateShieldPing(key, 0.075f, 1780f, 2200f, 0.40f),
+                "shield_break" => CreateShieldBreak(key, 0.24f, 0.54f),
+                "kill_confirm" => CreateRichChime(key, 0.22f, 880f, 1318.5f, 0.46f),
+                "hurt_player" => CreateRealisticGunshot(key, 0.12f, 145f, 55f, 0.20f, 0.22f, 0.0f, 0.52f),
+                "reload_start" => CreateMetalClank(key, 0.07f, 640f, 420f, 0.34f),
+                "door_open" => CreateMetalClank(key, 0.11f, 320f, 190f, 0.38f),
+                "reload_finish" => CreateRichChime(key, 0.13f, 520f, 880f, 0.38f),
+                "empty_click" => CreateMetalClank(key, 0.04f, 1250f, 900f, 0.28f),
+                "chest_open" => CreateArpeggio(key, 0.44f, new[] { 440f, 554.37f, 659.25f, 880f }, 0.36f, warmChord: true),
+                "pickup" => CreateRichChime(key, 0.12f, 640f, 960f, 0.32f),
+                "ammo_pickup" => CreateRichChime(key, 0.09f, 920f, 1220f, 0.26f),
+                "heal_finish" or "heal" => CreateArpeggio(key, 0.42f, new[] { 392f, 493.88f, 587.33f, 783.99f }, 0.34f, warmChord: true),
+                "victory" => CreateVictoryFanfare(key, 1.55f, 0.62f),
+                "defeat" => CreateArpeggio(key, 0.72f, new[] { 329.63f, 293.66f, 220f }, 0.36f, warmChord: false),
+                "revive" => CreateArpeggio(key, 0.44f, new[] { 440f, 554.37f, 659.25f, 880f }, 0.38f, warmChord: true),
+                "downed" => CreateArpeggio(key, 0.38f, new[] { 260f, 195f, 145f }, 0.38f, warmChord: false),
+                "rank_up" => CreateVictoryFanfare(key, 1.05f, 0.48f),
+                "footstep" => CreateHitTick(key, 0.035f, 180f, 0.15f),
+                _ => CreateHitTick(key, 0.06f, 520f, 0.22f)
+            };
+
+            _cache[key] = proc;
+            return proc;
+        }
+
+        private static AudioClip CreateRealisticGunshot(
+            string name, float dur, float punchStartHz, float punchEndHz,
+            float crackStrength, float noiseCutoff, float echoAmount, float gain)
+        {
+            int sr = 44100;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] dry = new float[n];
+            System.Random rng = new System.Random(name.GetHashCode());
+
+            float bodyPhase = 0f;
+            float crackPhase = 0f;
+            float lp = 0f;
+            float hpPrev = 0f;
+
+            for (int i = 0; i < n; i++)
+            {
+                float timeSec = i / (float)sr;
+                float t = (float)i / n;
+
+                // 1. Ultra-fast supersonic crack / firing-pin transient (first ~10 ms)
+                float crackEnv = Mathf.Exp(-timeSec * 240f);
+                float crackHz = Mathf.Lerp(2600f, 520f, Mathf.Clamp01(timeSec * 110f));
+                crackPhase += 2f * Mathf.PI * crackHz / sr;
+                float rawNoise = (float)(rng.NextDouble() * 2.0 - 1.0);
+                float hpNoise = rawNoise - hpPrev * 0.82f;
+                hpPrev = rawNoise;
+                float crack = (Mathf.Sin(crackPhase) * 0.45f + hpNoise * 0.75f) * crackEnv * crackStrength;
+
+                // 2. Low-mid chest punch (first ~70 ms)
+                float punchEnv = Mathf.Exp(-timeSec * 28f);
+                float bodyHz = Mathf.Lerp(punchStartHz, punchEndHz, Mathf.Clamp01(timeSec * 24f));
+                bodyPhase += 2f * Mathf.PI * bodyHz / sr;
+                float punch = (Mathf.Sin(bodyPhase) * 0.78f + Mathf.Sin(bodyPhase * 2.02f) * 0.22f) * punchEnv;
+
+                // 3. Propellant blast + decaying tail
+                lp = Mathf.Lerp(lp, rawNoise, noiseCutoff);
+                float tailEnv = Mathf.Pow(1f - t, 2.35f) * Mathf.Exp(-timeSec * 6.5f);
+                float blast = lp * tailEnv * 1.10f;
+
+                // Soft-clip saturation for realistic punch without harsh digital clipping
+                float mixed = (crack + punch * 0.92f + blast) * 1.85f;
+                dry[i] = (float)System.Math.Tanh(mixed);
+            }
+
+            float[] output = dry;
+            // 4. Outdoor early-reflection tail for spatial depth
+            if (echoAmount > 0.01f)
+            {
+                int d1 = Mathf.RoundToInt(0.019f * sr);
+                int d2 = Mathf.RoundToInt(0.043f * sr);
+                int d3 = Mathf.RoundToInt(0.079f * sr);
+                float[] wet = (float[])dry.Clone();
+                for (int i = 0; i < n; i++)
+                {
+                    float e = 0f;
+                    if (i >= d1) e += dry[i - d1] * 0.34f;
+                    if (i >= d2) e += dry[i - d2] * 0.22f;
+                    if (i >= d3) e += dry[i - d3] * 0.12f;
+                    wet[i] = dry[i] + e * echoAmount;
+                }
+                output = wet;
+            }
+
+            // Peak-normalize to target gain so shots cut cleanly through speakers
+            float peak = 0.001f;
+            for (int i = 0; i < n; i++)
+            {
+                float a = Mathf.Abs(output[i]);
+                if (a > peak) peak = a;
+            }
+            float norm = Mathf.Clamp(gain * 0.95f / peak, 0f, 1.4f);
+            for (int i = 0; i < n; i++)
+                output[i] = Mathf.Clamp(output[i] * norm, -0.98f, 0.98f);
+
+            return BuildClip(name, output, sr);
+        }
+
+        private static AudioClip CreateFlameWhoosh(string name, float dur, float gain)
+        {
+            int sr = 44100;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            System.Random rng = new System.Random(name.GetHashCode());
+            float lp1 = 0f, lp2 = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                float t = (float)i / n;
+                float env = Mathf.Sin(t * Mathf.PI) * 0.85f + 0.15f * (1f - t);
+                float raw = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp1 = Mathf.Lerp(lp1, raw, 0.08f);
+                lp2 = Mathf.Lerp(lp2, raw, 0.34f);
+                float crackle = Mathf.Abs(raw) > 0.94f ? raw * 0.45f : 0f;
+                data[i] = Mathf.Clamp((lp1 * 0.85f + lp2 * 0.35f + crackle) * env * gain, -0.95f, 0.95f);
+            }
+            return BuildClip(name, data, sr);
+        }
+
+        private static AudioClip CreateTeslaZap(string name, float dur, float gain)
+        {
+            int sr = 44100;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            System.Random rng = new System.Random(name.GetHashCode());
+            float phase = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                float t = (float)i / n;
+                float env = Mathf.Pow(1f - t, 1.9f);
+                float freq = Mathf.Lerp(950f, 220f, t) + Mathf.Sin(t * 70f) * 180f;
+                phase += 2f * Mathf.PI * freq / sr;
+                float buzz = Mathf.Sign(Mathf.Sin(phase)) * 0.55f;
+                float spark = (float)(rng.NextDouble() * 2.0 - 1.0) * 0.45f;
+                data[i] = Mathf.Clamp((buzz + spark) * env * gain, -0.95f, 0.95f);
+            }
+            return BuildClip(name, data, sr);
+        }
+
+        private static AudioClip CreateLaserPulse(string name, float dur, float gain)
+        {
+            int sr = 44100;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            float phase = 0f;
+            float subPhase = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                float t = (float)i / n;
+                float env = Mathf.Exp(-t * 4.2f);
+                float freq = Mathf.Lerp(2400f, 160f, Mathf.Pow(t, 0.55f));
+                phase += 2f * Mathf.PI * freq / sr;
+                subPhase += 2f * Mathf.PI * Mathf.Lerp(210f, 65f, t) / sr;
+                float sig = Mathf.Sin(phase) * 0.65f + Mathf.Sin(subPhase) * 0.55f;
+                data[i] = Mathf.Clamp((float)System.Math.Tanh(sig * 1.4f) * env * gain, -0.95f, 0.95f);
+            }
+            return BuildClip(name, data, sr);
+        }
+
+        private static AudioClip CreateCryoBurst(string name, float dur, float gain)
+        {
+            int sr = 44100;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            System.Random rng = new System.Random(name.GetHashCode());
+            float hpPrev = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                float t = (float)i / n;
+                float env = Mathf.Pow(1f - t, 2.2f);
+                float raw = (float)(rng.NextDouble() * 2.0 - 1.0);
+                float hp = raw - hpPrev * 0.85f;
+                hpPrev = raw;
+                float chime = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(2900f, 1450f, t) * (i / (float)sr)) * 0.45f;
+                data[i] = Mathf.Clamp((hp * 0.65f + chime) * env * gain, -0.95f, 0.95f);
+            }
+            return BuildClip(name, data, sr);
+        }
+
+        private static AudioClip CreateExplosion(string name, float dur, float gain)
+        {
+            int sr = 22050;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            System.Random rng = new System.Random(name.GetHashCode());
+            float lp = 0f;
+            float phase = 0f;
+
+            for (int i = 0; i < n; i++)
+            {
+                float t = (float)i / n;
+                float subEnv = Mathf.Pow(1f - t, 1.6f);
+                float freq = Mathf.Lerp(115f, 32f, t);
+                phase += 2f * Mathf.PI * freq / sr;
+                float sub = Mathf.Sin(phase) * subEnv;
+
+                float raw = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = Mathf.Lerp(lp, raw, 0.14f);
+                float rumble = lp * Mathf.Pow(1f - t, 1.25f);
+                data[i] = Mathf.Clamp((sub * 0.55f + rumble * 0.75f) * gain, -0.98f, 0.98f);
+            }
+            return BuildClip(name, data, sr);
+        }
+
+        private static AudioClip CreateWhoosh(string name, float dur, float f1, float f2, float gain)
+        {
+            int sr = 22050;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            System.Random rng = new System.Random(name.GetHashCode());
+            float lp = 0f;
+
+            for (int i = 0; i < n; i++)
+            {
+                float t = (float)i / n;
+                float env = Mathf.Sin(t * Mathf.PI);
+                float raw = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = Mathf.Lerp(lp, raw, 0.22f);
+                float tone = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(f1, f2, t) * (i / (float)sr));
+                data[i] = (lp * 0.7f + tone * 0.3f) * env * gain;
+            }
+            return BuildClip(name, data, sr);
+        }
+
+        private static AudioClip CreateMetalClank(string name, float dur, float f1, float f2, float gain)
+        {
+            int sr = 22050;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                float t = (float)i / n;
+                float env = Mathf.Pow(1f - t, 2.8f);
+                float s = i / (float)sr;
+                float sig = Mathf.Sin(2f * Mathf.PI * f1 * s) * 0.6f + Mathf.Sin(2f * Mathf.PI * f2 * 1.41f * s) * 0.4f;
+                data[i] = sig * env * gain;
+            }
+            return BuildClip(name, data, sr);
+        }
+
+        private static AudioClip CreateHitTick(string name, float dur, float freq, float gain)
+        {
+            int sr = 22050;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                float t = (float)i / n;
+                float env = Mathf.Pow(1f - t, 2.5f);
+                float s = i / (float)sr;
+                float sig = Mathf.Sin(2f * Mathf.PI * freq * s) + 0.4f * Mathf.Sin(2f * Mathf.PI * freq * 1.5f * s);
+                data[i] = sig * env * gain;
+            }
+            return BuildClip(name, data, sr);
+        }
+
+        private static AudioClip CreateShieldPing(string name, float dur, float f1, float f2, float gain)
+        {
+            int sr = 22050;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                float t = (float)i / n;
+                float env = Mathf.Pow(1f - t, 2.0f);
+                float s = i / (float)sr;
+                float sig = Mathf.Sin(2f * Mathf.PI * f1 * s) * 0.55f + Mathf.Sin(2f * Mathf.PI * f2 * s) * 0.45f;
+                data[i] = sig * env * gain;
+            }
+            return BuildClip(name, data, sr);
+        }
+
+        private static AudioClip CreateShieldBreak(string name, float dur, float gain)
+        {
+            int sr = 22050;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            System.Random rng = new System.Random(name.GetHashCode());
+            for (int i = 0; i < n; i++)
+            {
+                float t = (float)i / n;
+                float env = Mathf.Pow(1f - t, 1.8f);
+                float s = i / (float)sr;
+                float crystal = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(2100f, 650f, t) * s);
+                float crackle = (float)(rng.NextDouble() * 2.0 - 1.0);
+                data[i] = (crystal * 0.55f + crackle * 0.45f) * env * gain;
+            }
+            return BuildClip(name, data, sr);
+        }
+
+        private static AudioClip CreateRichChime(string name, float dur, float f1, float f2, float gain)
+        {
+            int sr = 44100;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                float t = (float)i / n;
+                float s = i / (float)sr;
+                float freq = t < 0.42f ? f1 : f2;
+                float env = Mathf.Clamp01(t * 24f) * Mathf.Pow(1f - t, 1.35f);
+                float bell = Mathf.Sin(2f * Mathf.PI * freq * s) * 0.68f
+                           + Mathf.Sin(2f * Mathf.PI * freq * 2.0f * s) * 0.22f
+                           + Mathf.Sin(2f * Mathf.PI * freq * 3.0f * s) * 0.10f;
+                data[i] = Mathf.Clamp(bell * env * gain, -0.95f, 0.95f);
+            }
+            return BuildClip(name, data, sr);
+        }
+
+        private static AudioClip CreateArpeggio(string name, float dur, float[] notes, float gain, bool warmChord = true)
+        {
+            int sr = 44100;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                float t = (float)i / n;
+                float s = i / (float)sr;
+                int idx = Mathf.Clamp(Mathf.FloorToInt(t * notes.Length), 0, notes.Length - 1);
+                float localT = (t * notes.Length) - idx;
+                float noteEnv = Mathf.Clamp01(localT * 10f) * Mathf.Pow(1f - Mathf.Clamp01(localT) * 0.55f, 1.1f) * (1f - t * 0.32f);
+                float f = notes[idx];
+                float sig = Mathf.Sin(2f * Mathf.PI * f * s) * 0.65f
+                          + Mathf.Sin(2f * Mathf.PI * f * 2.0f * s) * (warmChord ? 0.22f : 0.12f)
+                          + Mathf.Sin(2f * Mathf.PI * f * 0.5f * s) * (warmChord ? 0.25f : 0.18f);
+                if (warmChord && idx > 0)
+                {
+                    float prevF = notes[idx - 1];
+                    sig += Mathf.Sin(2f * Mathf.PI * prevF * s) * 0.20f * Mathf.Exp(-localT * 3.5f);
+                }
+                data[i] = Mathf.Clamp(sig * noteEnv * gain, -0.95f, 0.95f);
+            }
+            return BuildClip(name, data, sr);
+        }
+
+        private static AudioClip CreateVictoryFanfare(string name, float dur, float gain)
+        {
+            int sr = 44100;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            // Celebratory brass-bell progression: C5 -> E5 -> G5 -> C6 sustained triumph chord
+            float[] stepFreqs = { 523.25f, 659.25f, 783.99f, 1046.50f };
+            float[] stepStarts = { 0.00f, 0.14f, 0.28f, 0.44f };
+
+            for (int i = 0; i < n; i++)
+            {
+                float tSec = i / (float)sr;
+                float tNorm = (float)i / n;
+                float mix = 0f;
+
+                // Warm sub bass pad (C3 -> G2 -> C3)
+                float bassHz = tSec < 0.28f ? 130.81f : (tSec < 0.44f ? 196.00f : 130.81f);
+                float bassEnv = Mathf.Clamp01(tSec * 14f) * Mathf.Pow(1f - tNorm, 1.15f);
+                mix += (Mathf.Sin(2f * Mathf.PI * bassHz * tSec) * 0.7f + Mathf.Sin(2f * Mathf.PI * bassHz * 2f * tSec) * 0.3f) * bassEnv * 0.32f;
+
+                // Layered fanfare notes with chorus detune & bell shimmer
+                for (int k = 0; k < stepFreqs.Length; k++)
+                {
+                    if (tSec < stepStarts[k]) continue;
+                    float age = tSec - stepStarts[k];
+                    bool isFinal = k == stepFreqs.Length - 1;
+                    float decayRate = isFinal ? 1.65f : 5.2f;
+                    float nEnv = Mathf.Clamp01(age * 45f) * Mathf.Exp(-age * decayRate);
+                    float f = stepFreqs[k];
+
+                    float brass = Mathf.Sin(2f * Mathf.PI * f * tSec) * 0.50f
+                                + Mathf.Sin(2f * Mathf.PI * f * 1.004f * tSec) * 0.22f
+                                + Mathf.Sin(2f * Mathf.PI * f * 2.0f * tSec) * 0.24f
+                                + Mathf.Sin(2f * Mathf.PI * f * 3.0f * tSec) * 0.10f * Mathf.Exp(-age * 4f);
+                    mix += brass * nEnv * (isFinal ? 0.48f : 0.30f);
+                }
+
+                // Shimmering fifth & octave swell on the final sustained chord
+                if (tSec >= 0.44f)
+                {
+                    float chordAge = tSec - 0.44f;
+                    float chordEnv = Mathf.Clamp01(chordAge * 12f) * Mathf.Exp(-chordAge * 1.8f);
+                    mix += (Mathf.Sin(2f * Mathf.PI * 659.25f * tSec) * 0.22f
+                          + Mathf.Sin(2f * Mathf.PI * 783.99f * tSec) * 0.24f
+                          + Mathf.Sin(2f * Mathf.PI * 1567.98f * tSec) * 0.10f) * chordEnv;
+                }
+
+                data[i] = Mathf.Clamp((float)System.Math.Tanh(mix * 1.35f) * gain, -0.96f, 0.96f);
+            }
+            return BuildClip(name, data, sr);
+        }
+
+        private static AudioClip BuildClip(string name, float[] data, int sampleRate)
+        {
+            AudioClip clip = AudioClip.Create(name, data.Length, 1, sampleRate, false);
+            clip.SetData(data, 0);
+            return clip;
+        }
+    }
+}

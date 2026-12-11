@@ -1,0 +1,1095 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace CircleRoyale
+{
+    public class GameManager : MonoBehaviour
+    {
+        public static GameManager Instance { get; private set; }
+
+        public const int TotalMatchPlayers = 72;
+
+        public struct SquadPing
+        {
+            public Vector2 position;
+            public string label;
+            public Color color;
+            public float expiresAt;
+            public int teamId;
+        }
+
+        public GameState State { get; private set; } = GameState.Lobby;
+        public bool IsLobbyDemo { get; private set; }
+        public bool IsShootingRange { get; private set; }
+        public ProceduralMapGenerator MapGenerator { get; private set; }
+        public StormZoneController StormZone { get; private set; }
+        public FogOfWarController FogOfWar { get; private set; }
+        public CircleRoyaleUI UI { get; private set; }
+        public NetworkSessionManager NetSession { get; private set; }
+        public LagCompensationSystem LagComp { get; private set; }
+        public MusicManager Music { get; private set; }
+
+        public CharacterEntity LocalPlayer { get; private set; }
+        public CharacterEntity SpectateTarget { get; private set; }
+        public List<CharacterEntity> AllCombatants { get; } = new List<CharacterEntity>();
+        public List<LootChest> ActiveSupplyDrops { get; } = new List<LootChest>();
+        public List<SquadPing> ActiveSquadPings { get; } = new List<SquadPing>();
+        public int AliveCount { get; private set; }
+        public int AliveTeamsCount { get; private set; }
+
+        public void RecountAlive()
+        {
+            int players = 0;
+            var teams = new HashSet<int>();
+            for (int i = 0; i < AllCombatants.Count; i++)
+            {
+                var c = AllCombatants[i];
+                if (c != null && c.IsAlive)
+                {
+                    players++;
+                    teams.Add(c.TeamId);
+                }
+            }
+            AliveCount = players;
+            AliveTeamsCount = teams.Count;
+        }
+        public float LocalRespawnSecondsLeft { get; set; }
+
+        private Transform _matchRoot;
+        private float _matchStartTime;
+        private float _nextSupplyDropTimer;
+        private bool _localEndScreenShown;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void AutoBootstrap()
+        {
+            if (Instance != null) return;
+            GameObject root = new GameObject("CircleRoyale_Bootstrap");
+            root.AddComponent<GameManager>();
+        }
+
+        private void Awake()
+        {
+            if (Instance != null && Instance != this)
+            {
+                Destroy(gameObject);
+                return;
+            }
+            Instance = this;
+            DontDestroyOnLoad(gameObject);
+
+            // Enforce 80 FPS cap (disable VSync so targetFrameRate is respected)
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = 80;
+            Physics2D.autoSyncTransforms = false;
+
+            SetupCamera();
+            MapGenerator = gameObject.AddComponent<ProceduralMapGenerator>();
+            StormZone = gameObject.AddComponent<StormZoneController>();
+            FogOfWar = gameObject.AddComponent<FogOfWarController>();
+            NetSession = gameObject.AddComponent<NetworkSessionManager>();
+            LagComp = gameObject.AddComponent<LagCompensationSystem>();
+            Music = gameObject.AddComponent<MusicManager>();
+            UI = gameObject.AddComponent<CircleRoyaleUI>();
+            UI.Initialize();
+
+            // Pre-initialize database & audio clips so combat never stutters on first hit
+            _ = WeaponDatabase.Instance;
+            SoundLibrary.PrewarmAll();
+            State = GameState.Lobby;
+            StartLobbyDemo();
+        }
+
+        private void SetupCamera()
+        {
+            Camera cam = Camera.main;
+            if (cam == null)
+            {
+                GameObject camGo = new GameObject("Main Camera");
+                camGo.tag = "MainCamera";
+                cam = camGo.AddComponent<Camera>();
+            }
+            if (FindFirstObjectByType<AudioListener>(FindObjectsInactive.Exclude) == null)
+            {
+                cam.gameObject.AddComponent<AudioListener>();
+            }
+            AudioListener.pause = false;
+            if (AudioListener.volume < 0.05f) AudioListener.volume = 1f;
+
+            cam.orthographic = true;
+            cam.orthographicSize = 11.5f;
+            cam.backgroundColor = new Color(0.14f, 0.17f, 0.14f);
+            cam.transform.position = new Vector3(0f, 0f, -15f);
+        }
+
+        public BotDifficulty SelectedDifficulty { get; private set; } = BotDifficulty.Normal;
+        public TeamMode SelectedTeamMode { get; private set; } = TeamMode.Solo;
+
+        public void ReturnToLobby()
+        {
+            if (_transitionCoroutine != null)
+            {
+                StopCoroutine(_transitionCoroutine);
+                _transitionCoroutine = null;
+            }
+            StormZone.StopZone();
+            FogOfWar?.SetFogActive(false);
+            CleanupMatchObjects();
+            MapGenerator.ClearMap();
+            State = GameState.Lobby;
+            UI.ShowLobby();
+            StartLobbyDemo();
+        }
+
+        public void RestartMatchInstant()
+        {
+            ReturnToLobby();
+            StartMatch(
+                PlayerPrefs.GetString("CR_PlayerName", "Spieler"),
+                SelectedDifficulty,
+                SelectedTeamMode);
+        }
+
+        private void StartLobbyDemo()
+        {
+            CleanupMatchObjects();
+            IsLobbyDemo = true;
+            AudioListener.volume = PlayerPrefs.GetFloat("CR_Volume", 1f); // SoundLibrary mutes demo SFX so Lobby music stays audible
+            State = GameState.Generating;
+
+            _matchRoot = new GameObject("MatchEntities").transform;
+            MapGenerator.mapSize = 85f;
+            MapGenerator.rockCount = 16;
+            MapGenerator.treeCount = 26;
+            MapGenerator.extraWildChests = 5;
+            MapGenerator.looseLootCount = 14;
+            MapGenerator.GenerateMap();
+            StormZone.StopZone();
+            FogOfWar?.SetFogActive(false);
+
+            string[] demoWeapons = { "ar_m4", "smg_mp5", "shotgun_pump", "pistol_glock", "sniper_bolt" };
+            List<string> botNames = GamerNameGenerator.GenerateUniqueNames(12);
+
+            for (int i = 0; i < 12; i++)
+            {
+                Vector2 pos = MapGenerator.FindClearPoint(1.2f);
+                Color color = Color.HSVToRGB(Random.Range(0f, 1f), Random.Range(0.50f, 0.80f), Random.Range(0.70f, 0.92f));
+                GameObject go = new GameObject($"DEMO_BOT_{botNames[i]}");
+                go.transform.SetParent(_matchRoot);
+                go.transform.position = pos;
+
+                var ce = go.AddComponent<CharacterEntity>();
+                ce.Initialize(botNames[i], false, color, BotDifficulty.Normal, 0.5f, i);
+                AllCombatants.Add(ce);
+
+                var wDef = WeaponDatabase.Instance.GetWeapon(demoWeapons[i % demoWeapons.Length]);
+                if (wDef != null)
+                {
+                    ce.Inventory.TryAddWeapon(wDef, ItemRarity.Rare, wDef.magazineSize, false, pos);
+                    if (wDef.ammoType != AmmoType.None && wDef.ammoType != AmmoType.Consumable)
+                        ce.Inventory.AddAmmo(wDef.ammoType, wDef.magazineSize * 4);
+                }
+            }
+
+            AliveCount = 12;
+            Camera cam = Camera.main;
+            if (cam != null)
+            {
+                cam.transform.position = new Vector3(0f, 0f, -15f);
+                cam.orthographicSize = 18f;
+            }
+            State = GameState.Playing;
+        }
+
+        private System.Collections.IEnumerator RestartLobbyDemoDelayed()
+        {
+            yield return new WaitForSeconds(2.5f);
+            if (IsLobbyDemo) StartLobbyDemo();
+        }
+
+        private Coroutine _transitionCoroutine;
+        private int _syncedHumanTeamIndex = -1;
+        private ulong[] _syncedClientIds;
+
+        public void StartMatch(string playerName, BotDifficulty difficulty = BotDifficulty.Normal, TeamMode teamMode = TeamMode.Solo)
+        {
+            if (NetSession != null && NetSession.Role == NetSessionRole.Client) return;
+            IsLobbyDemo = false;
+            IsShootingRange = false;
+            _localEndScreenShown = false;
+            Music?.ResetMatchTracks();
+            AudioListener.volume = PlayerPrefs.GetFloat("CR_Volume", 1f);
+            SelectedDifficulty = difficulty;
+            SelectedTeamMode = teamMode;
+            _syncedHumanTeamIndex = -1;
+            _syncedClientIds = (NetSession != null && NetSession.Role == NetSessionRole.Host)
+                ? NetSession.ConnectedClientIds.ToArray()
+                : null;
+            if (NetSession != null && NetSession.Role == NetSessionRole.Host)
+            {
+                int freshSeed = ((System.Guid.NewGuid().GetHashCode() & 0x7FFFFFFF) % 989999) + 10000;
+                NetSession.SetSyncedMapSeed(freshSeed);
+            }
+            if (_syncedClientIds != null && _syncedClientIds.Length == 0)
+                _syncedClientIds = new ulong[] { 0 };
+            if (_transitionCoroutine != null)
+            {
+                StopCoroutine(_transitionCoroutine);
+                _transitionCoroutine = null;
+            }
+            _transitionCoroutine = StartCoroutine(DropInTransitionRoutine(playerName));
+        }
+
+        public void StartClientMatchFromSync(int mapSeed, BotDifficulty difficulty, TeamMode teamMode, int humanTeamIndex, ulong[] clientIds)
+        {
+            if (NetSession == null || NetSession.Role != NetSessionRole.Client) return;
+            IsLobbyDemo = false;
+            IsShootingRange = false;
+            _localEndScreenShown = false;
+            Music?.ResetMatchTracks();
+            NetSession.SetSyncedMapSeed(mapSeed);
+            AudioListener.volume = PlayerPrefs.GetFloat("CR_Volume", 1f);
+            SelectedDifficulty = difficulty;
+            SelectedTeamMode = teamMode;
+            _syncedHumanTeamIndex = humanTeamIndex;
+            _syncedClientIds = clientIds;
+            Random.InitState(mapSeed);
+            if (_transitionCoroutine != null)
+            {
+                StopCoroutine(_transitionCoroutine);
+                _transitionCoroutine = null;
+            }
+            _transitionCoroutine = StartCoroutine(DropInTransitionRoutine(PlayerPrefs.GetString("CR_PlayerName", "Client_1")));
+        }
+
+        public void HandleClientDisconnectedInMatch(string reason)
+        {
+            if (State == GameState.Lobby) return;
+            ReturnToLobby();
+        }
+
+        private System.Collections.IEnumerator DropInTransitionRoutine(string playerName)
+        {
+            CleanupMatchObjects();
+            MapGenerator.ClearMap();
+            State = GameState.Generating;
+            // Wait one frame so Destroy() from LobbyDemo / previous match clears all Physics2D colliders cleanly before seeded map gen
+            yield return null;
+            Physics2D.SyncTransforms();
+
+            _matchRoot = new GameObject("MatchEntities").transform;
+            MapGenerator.mapSize = 345f;
+            MapGenerator.rockCount = 95;
+            MapGenerator.treeCount = 255;
+            MapGenerator.extraWildChests = 22;
+            MapGenerator.looseLootCount = 140;
+            int seed = (NetSession != null && NetSession.Role != NetSessionRole.Offline) ? NetSession.SyncedMapSeed : -1;
+            MapGenerator.GenerateMap(seed);
+            LagComp?.ClearHistory();
+            StormZone.Initialize(MapGenerator.HalfSize);
+            UI.Minimap.BakeStaticMap(MapGenerator);
+
+            const float dropDuration = 2.4f;
+            SpawnAll50Players(playerName, dropDuration);
+#if UNITY_RELAY_ENABLED
+            if (NetSession != null && NetSession.Role == NetSessionRole.Host && RelayMatchSync.Instance != null)
+                RelayMatchSync.Instance.StartMatchClientRpc(seed, (int)SelectedDifficulty, (int)SelectedTeamMode, _syncedHumanTeamIndex, _syncedClientIds);
+#endif
+            FogOfWar.Initialize(LocalPlayer.transform);
+            FogOfWar.SetFogActive(true);
+            FogOfWar.visionRadius = 4.5f;
+            FogOfWar.SetTargetVisionRadius(4.5f);
+
+            _matchStartTime = Time.time;
+            UI.ShowGameplay(LocalPlayer);
+
+            Vector2 spawnPos = LocalPlayer.transform.position;
+            string zoneLabel = GetNearestPoiLabel(spawnPos);
+            UI.ShowDropTransition(zoneLabel);
+
+            Camera cam = Camera.main;
+            Vector3 startCamPos = new Vector3(spawnPos.x, spawnPos.y + 8f, -15f);
+            Vector3 endCamPos = new Vector3(spawnPos.x, spawnPos.y, -15f);
+            float startOrtho = 24f;
+            float endOrtho = 11.5f;
+
+            if (cam != null)
+            {
+                cam.transform.position = startCamPos;
+                cam.orthographicSize = startOrtho;
+            }
+
+            float elapsed = 0f;
+            bool breakthroughBurst = false;
+            float nextDirtSparkTime = 0f;
+            while (elapsed < dropDuration)
+            {
+                elapsed += Time.deltaTime;
+                float t = Mathf.Clamp01(elapsed / dropDuration);
+                float ease = 1f - Mathf.Pow(1f - t, 2.8f);
+
+                if (t < 0.55f && Time.time >= nextDirtSparkTime)
+                {
+                    nextDirtSparkTime = Time.time + 0.14f;
+                    Projectile.SpawnImpactSparks(spawnPos + Random.insideUnitCircle * 1.1f, Vector2.up, new Color(0.42f, 0.30f, 0.18f), 4);
+                }
+                else if (!breakthroughBurst && t >= 0.55f)
+                {
+                    breakthroughBurst = true;
+                    Projectile.SpawnImpactSparks(spawnPos, Vector2.up, new Color(0.62f, 0.56f, 0.48f), 14);
+                    SoundLibrary.Play2D("shield_hit", 0.34f, 0.15f);
+                }
+
+                if (cam != null)
+                {
+                    // Subtle earth-drill rumble during strata penetration, then cable sway in cavern
+                    float sway = Mathf.Sin(elapsed * 5.2f) * (1f - t) * 0.35f;
+                    float rumble = t < 0.55f ? Mathf.Sin(elapsed * 42f) * 0.14f : 0f;
+                    Vector3 pos = Vector3.Lerp(startCamPos, endCamPos, ease);
+                    pos.x += sway + rumble;
+                    pos.y += t < 0.55f ? Mathf.Cos(elapsed * 37f) * 0.10f : 0f;
+                    cam.transform.position = pos;
+                    cam.orthographicSize = Mathf.Lerp(startOrtho, endOrtho, ease);
+                }
+
+                // Cave light cone widens from narrow shaft (4.5m) to full vision (18.5m)
+                float curVision = Mathf.Lerp(4.5f, 18.5f, ease);
+                FogOfWar.visionRadius = curVision;
+                FogOfWar.SetTargetVisionRadius(curVision);
+
+                int depth = Mathf.RoundToInt(Mathf.Lerp(0f, 120f, ease));
+                UI.UpdateDropTransition(t, depth);
+                yield return null;
+            }
+
+            if (cam != null)
+            {
+                cam.transform.position = endCamPos;
+                cam.orthographicSize = endOrtho;
+            }
+            FogOfWar.SetTargetVisionRadius(18.5f);
+
+            LocalPlayer.GetComponent<PlayerController>()?.AddCameraShake(0.32f);
+            State = GameState.Playing;
+            UI.FinishDropTransition();
+            _transitionCoroutine = null;
+        }
+
+        private string GetNearestPoiLabel(Vector2 pos)
+        {
+            string bestName = "Wildnis-Sektor";
+            float bestDistSq = 55f * 55f;
+            foreach (var poi in MapGenerator.Pois)
+            {
+                float dSq = (poi.center - pos).sqrMagnitude;
+                if (dSq < bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    bestName = poi.name;
+                }
+            }
+            return bestName;
+        }
+
+        private void CleanupMatchObjects()
+        {
+            AllCombatants.Clear();
+            ActiveSupplyDrops.Clear();
+            ActiveSquadPings.Clear();
+            SpectateTarget = null;
+            LocalPlayer = null;
+            _nextSupplyDropTimer = 50f;
+            _localEndScreenShown = false;
+            LocalRespawnSecondsLeft = 0f;
+            if (_matchRoot != null) Destroy(_matchRoot.gameObject);
+
+            // Clean up any loose pickups / projectiles / shields / VFX left in scene
+            foreach (var p in FindObjectsByType<PickupItem>(FindObjectsSortMode.None)) Destroy(p.gameObject);
+            foreach (var pr in FindObjectsByType<Projectile>(FindObjectsSortMode.None)) Destroy(pr.gameObject);
+            foreach (var sh in FindObjectsByType<DeployableShield>(FindObjectsSortMode.None)) Destroy(sh.gameObject);
+            foreach (var fh in FindObjectsByType<FireHazardZone>(FindObjectsSortMode.None)) Destroy(fh.gameObject);
+            foreach (var qp in FindObjectsByType<QuickParticle>(FindObjectsSortMode.None)) Destroy(qp.gameObject);
+            foreach (var dp in FindObjectsByType<FloatingDamagePopup>(FindObjectsSortMode.None)) Destroy(dp.gameObject);
+        }
+
+        private void SpawnAll50Players(string playerName, float dropDuration = 1.05f)
+        {
+            if (NetSession != null && NetSession.Role != NetSessionRole.Offline)
+                Random.InitState(NetSession.SyncedMapSeed + 777);
+
+            int teamSize = Mathf.Max(1, (int)SelectedTeamMode);
+            int teamCount = SelectedTeamMode switch
+            {
+                TeamMode.Squad => 18,
+                TeamMode.Trio => 24,
+                TeamMode.Duo => 36,
+                _ => TotalMatchPlayers
+            };
+            int totalPlayers = teamCount * teamSize;
+
+            List<Vector2> teamSpawns = MapGenerator.GenerateBalancedSpawnPoints(teamCount);
+            List<string> botNames = GamerNameGenerator.GenerateUniqueNames(totalPlayers);
+
+            int humanTeamIndex = _syncedHumanTeamIndex >= 0 ? _syncedHumanTeamIndex : Random.Range(0, teamCount);
+            _syncedHumanTeamIndex = humanTeamIndex;
+            int botNameIdx = 0;
+
+            ulong myClientId = 0;
+#if UNITY_RELAY_ENABLED
+            if (Unity.Netcode.NetworkManager.Singleton != null && Unity.Netcode.NetworkManager.Singleton.IsListening)
+                myClientId = Unity.Netcode.NetworkManager.Singleton.LocalClientId;
+#endif
+
+            // Map synced client IDs to (team, member) slots: Solo places each human on a separate team; Duo/Squad groups teammates together.
+            var humanSlots = new Dictionary<int, ulong>();
+            if (_syncedClientIds != null && _syncedClientIds.Length > 0)
+            {
+                for (int k = 0; k < _syncedClientIds.Length; k++)
+                {
+                    int targetTeam = teamSize == 1
+                        ? (humanTeamIndex + k) % teamCount
+                        : (humanTeamIndex + (k / teamSize)) % teamCount;
+                    int targetMember = teamSize == 1 ? 0 : (k % teamSize);
+                    int flatSlot = targetTeam * teamSize + targetMember;
+                    humanSlots[flatSlot] = _syncedClientIds[k];
+                }
+            }
+            else
+            {
+                humanSlots[humanTeamIndex * teamSize] = myClientId;
+            }
+
+            for (int t = 0; t < teamCount; t++)
+            {
+                Color teamColor = t == humanTeamIndex
+                    ? new Color(0.24f, 0.62f, 0.96f)
+                    : Color.HSVToRGB(Random.Range(0f, 1f), Random.Range(0.45f, 0.78f), Random.Range(0.65f, 0.90f));
+
+                for (int m = 0; m < teamSize; m++)
+                {
+                    int flatSlot = t * teamSize + m;
+                    bool isHumanSlot = humanSlots.TryGetValue(flatSlot, out ulong slotOwnerId);
+                    bool isLocalHuman = isHumanSlot && slotOwnerId == myClientId;
+                    bool isRemoteHuman = isHumanSlot && !isLocalHuman;
+
+                    string entityName = isLocalHuman ? playerName : (isRemoteHuman ? $"Mitspieler_{slotOwnerId}" : botNames[botNameIdx++]);
+                    Vector2 spawnPos = teamSize == 1
+                        ? teamSpawns[t]
+                        : teamSpawns[t] + Random.insideUnitCircle * 3.0f;
+
+                    Color color = t == humanTeamIndex
+                        ? CosmeticShopSystem.GetSelectedPlayerColor()
+                        : Color.HSVToRGB(Mathf.Repeat(0.11f + t * 0.61803398875f, 1f), 0.72f + (t % 3) * 0.08f, 0.88f - (t % 2) * 0.12f);
+
+                    GameObject go = new GameObject(isLocalHuman ? $"PLAYER_{entityName}" : (isRemoteHuman ? $"REMOTE_{entityName}" : $"BOT_{entityName}"));
+                    go.transform.SetParent(_matchRoot);
+                    go.transform.position = spawnPos;
+
+                    BotDifficulty botDiff = SelectedDifficulty switch
+                    {
+                        BotDifficulty.Mixed => (BotDifficulty)Random.Range(0, 4),
+                        BotDifficulty.Ranked => RankedSystem.RollBotDifficultyForCurrentTier(),
+                        _ => SelectedDifficulty
+                    };
+
+                    var ce = go.AddComponent<CharacterEntity>();
+                    ce.CombatantIndex = AllCombatants.Count;
+                    ce.NetworkOwnerClientId = slotOwnerId;
+                    ce.IsRemoteHuman = isRemoteHuman;
+                    ce.Initialize(entityName, isLocalHuman, color, botDiff, dropDuration, t);
+                    if (isRemoteHuman && ce.Bot != null)
+                        Destroy(ce.Bot); // Remote human player is controlled over network, not by Bot AI!
+                    AllCombatants.Add(ce);
+
+                    if (isLocalHuman)
+                    {
+                        LocalPlayer = ce;
+                        if (Camera.main != null)
+                            Camera.main.transform.position = new Vector3(spawnPos.x, spawnPos.y, -15f);
+                    }
+                }
+            }
+
+            AliveCount = totalPlayers;
+        }
+
+        public void NotifyTeamAlert(CharacterEntity alerter, Vector2 enemyPos)
+        {
+            if (alerter == null) return;
+            const float alertRadiusSq = 30f * 30f;
+            for (int i = 0; i < AllCombatants.Count; i++)
+            {
+                var c = AllCombatants[i];
+                if (c == null || !c.IsAlive || c.IsHumanPlayer || c == alerter) continue;
+                if (!c.IsSameTeam(alerter)) continue;
+                if (((Vector2)c.transform.position - (Vector2)alerter.transform.position).sqrMagnitude <= alertRadiusSq)
+                {
+                    if (c.Bot != null) c.Bot.OnTeamAlert(enemyPos);
+                }
+            }
+        }
+
+        private void Update()
+        {
+            for (int i = ActiveSquadPings.Count - 1; i >= 0; i--)
+            {
+                if (Time.time >= ActiveSquadPings[i].expiresAt)
+                    ActiveSquadPings.RemoveAt(i);
+            }
+
+            if (State == GameState.Defeat && !IsLobbyDemo)
+            {
+                int dir = InputAdapter.GetSpectateCycleDir();
+                if (dir != 0) CycleSpectateTarget(dir, aliveOnly: true);
+                if (SpectateTarget == null || !SpectateTarget.IsAlive)
+                    CycleSpectateTarget(1, aliveOnly: true);
+
+                if (SpectateTarget != null && SpectateTarget.IsAlive)
+                {
+                    if (Camera.main != null)
+                    {
+                        Vector3 targetCam = new Vector3(SpectateTarget.transform.position.x, SpectateTarget.transform.position.y, -15f);
+                        Camera.main.transform.position = Vector3.Lerp(Camera.main.transform.position, targetCam, Time.deltaTime * 8f);
+                    }
+                    FogOfWar?.SetViewer(SpectateTarget.transform);
+                }
+                return;
+            }
+
+            if (State != GameState.Playing || IsLobbyDemo) return;
+
+            if (LocalPlayer != null && !LocalPlayer.IsAlive)
+            {
+                int dir = InputAdapter.GetSpectateCycleDir();
+                if (dir != 0) CycleSpectateTarget(dir, aliveOnly: false);
+
+                if (SpectateTarget == null || !SpectateTarget.IsAlive)
+                    SpectateTarget = GetFirstAliveTeammate(LocalPlayer) ?? LocalPlayer.LastKiller;
+
+                if (SpectateTarget != null && SpectateTarget.IsAlive)
+                {
+                    if (Camera.main != null)
+                    {
+                        Vector3 targetCam = new Vector3(SpectateTarget.transform.position.x, SpectateTarget.transform.position.y, -15f);
+                        Camera.main.transform.position = Vector3.Lerp(Camera.main.transform.position, targetCam, Time.deltaTime * 8f);
+                    }
+                    FogOfWar?.SetViewer(SpectateTarget.transform);
+                }
+            }
+
+            if (LocalPlayer != null && !LocalPlayer.IsAlive && LocalRespawnSecondsLeft > 0f)
+                LocalRespawnSecondsLeft = Mathf.Max(0f, LocalRespawnSecondsLeft - Time.deltaTime);
+
+            if (IsShootingRange) return;
+            if (NetSession != null && NetSession.Role == NetSessionRole.Client) return;
+
+            _nextSupplyDropTimer -= Time.deltaTime;
+            if (_nextSupplyDropTimer <= 0f)
+            {
+                _nextSupplyDropTimer = 60f;
+                SpawnSupplyDrop();
+            }
+        }
+
+        public void CycleSpectateTarget(int dir, bool aliveOnly)
+        {
+            var candidates = new List<CharacterEntity>();
+            for (int i = 0; i < AllCombatants.Count; i++)
+            {
+                var c = AllCombatants[i];
+                if (c == null || !c.IsAlive || c == LocalPlayer) continue;
+                if (!aliveOnly && LocalPlayer != null && HasAliveTeammate(LocalPlayer, false) && !c.IsSameTeam(LocalPlayer)) continue;
+                candidates.Add(c);
+            }
+            if (candidates.Count == 0) return;
+            int idx = SpectateTarget != null ? candidates.IndexOf(SpectateTarget) : -1;
+            idx = (idx + (dir >= 0 ? 1 : -1) + candidates.Count) % candidates.Count;
+            SpectateTarget = candidates[idx];
+        }
+
+        public void PlaceSquadPing(Vector2 worldPos, CharacterEntity sender, bool fromNetwork = false)
+        {
+            if (sender == null || State != GameState.Playing) return;
+
+            string label = "HIERHIN";
+            Color col = new Color(0.25f, 0.88f, 1.0f);
+            bool isEnemy = false;
+
+            var hits = Physics2D.OverlapCircleAll(worldPos, 2.5f);
+            for (int i = 0; i < hits.Length; i++)
+            {
+                var ce = hits[i].GetComponent<CharacterEntity>();
+                if (ce != null && ce.IsAlive && !ce.IsSameTeam(sender))
+                {
+                    label = "GEGNER";
+                    col = new Color(1.0f, 0.30f, 0.25f);
+                    isEnemy = true;
+                    break;
+                }
+                if (hits[i].GetComponent<LootChest>() != null || hits[i].GetComponent<PickupItem>() != null)
+                {
+                    label = "LOOT";
+                    col = new Color(1.0f, 0.84f, 0.24f);
+                }
+            }
+
+            if (LocalPlayer == null || sender.TeamId == LocalPlayer.TeamId)
+            {
+                ActiveSquadPings.Add(new SquadPing
+                {
+                    position = worldPos,
+                    label = label,
+                    color = col,
+                    expiresAt = Time.time + 8f,
+                    teamId = sender.TeamId
+                });
+                SpawnSquadPingVisual(worldPos, label, col);
+                SoundLibrary.Play2D("shield_hit", 0.32f, 0.28f);
+            }
+
+            // Alert own Squad Bots!
+            for (int i = 0; i < AllCombatants.Count; i++)
+            {
+                var c = AllCombatants[i];
+                if (c != null && c.IsAlive && c.IsSameTeam(sender) && c.Bot != null)
+                    c.Bot.OnSquadPing(worldPos, isEnemy);
+            }
+
+#if UNITY_RELAY_ENABLED
+            if (!fromNetwork && RelayMatchSync.Instance != null && NetworkSessionManager.Instance != null &&
+                NetworkSessionManager.Instance.Role != NetSessionRole.Offline && !IsLobbyDemo && !IsShootingRange)
+            {
+                RelayMatchSync.Instance.SendSquadPing(sender.TeamId, worldPos, label);
+            }
+#endif
+        }
+
+        private void SpawnSquadPingVisual(Vector2 pos, string label, Color col)
+        {
+            GameObject go = new GameObject("SquadPing");
+            if (_matchRoot != null) go.transform.SetParent(_matchRoot);
+            go.transform.position = pos;
+            go.transform.localScale = new Vector3(1.8f, 1.8f, 1f);
+
+            var sr = go.AddComponent<SpriteRenderer>();
+            sr.sprite = ProceduralAssetFactory.CircleOutlineSprite;
+            sr.color = col;
+            sr.sortingOrder = 22;
+
+            GameObject txtGo = new GameObject("PingLabel");
+            txtGo.transform.SetParent(go.transform, false);
+            txtGo.transform.localPosition = new Vector3(0f, 0.72f, 0f);
+            var tm = txtGo.AddComponent<TextMesh>();
+            tm.text = label;
+            tm.fontSize = 36;
+            tm.characterSize = 0.08f;
+            tm.anchor = TextAnchor.MiddleCenter;
+            tm.alignment = TextAlignment.Center;
+            tm.color = col;
+            var mr = txtGo.GetComponent<MeshRenderer>();
+            if (mr != null) mr.sortingOrder = 23;
+
+            Destroy(go, 8f);
+        }
+
+        public void StartShootingRange()
+        {
+            if (_transitionCoroutine != null)
+            {
+                StopCoroutine(_transitionCoroutine);
+                _transitionCoroutine = null;
+            }
+            StormZone.StopZone();
+            FogOfWar?.SetFogActive(false);
+            CleanupMatchObjects();
+            MapGenerator.ClearMap();
+
+            IsLobbyDemo = false;
+            IsShootingRange = true;
+            _localEndScreenShown = false;
+            AudioListener.volume = PlayerPrefs.GetFloat("CR_Volume", 1f);
+            State = GameState.Playing;
+
+            _matchRoot = new GameObject("ShootingRangeRoot").transform;
+
+            // Clean concrete shooting range floor & perimeter walls
+            CreateRangeBox("RangeFloor", Vector2.zero, new Vector2(46f, 32f), new Color(0.22f, 0.24f, 0.27f), -45, false);
+            CreateRangeBox("RangeLaneMarks", new Vector2(5f, 0f), new Vector2(28f, 18f), new Color(0.26f, 0.28f, 0.32f), -44, false);
+            CreateRangeBox("WallN", new Vector2(0f, 16.5f), new Vector2(48f, 1f), new Color(0.16f, 0.17f, 0.20f), 5, true);
+            CreateRangeBox("WallS", new Vector2(0f, -16.5f), new Vector2(48f, 1f), new Color(0.16f, 0.17f, 0.20f), 5, true);
+            CreateRangeBox("WallW", new Vector2(-23.5f, 0f), new Vector2(1f, 34f), new Color(0.16f, 0.17f, 0.20f), 5, true);
+            CreateRangeBox("WallE", new Vector2(23.5f, 0f), new Vector2(1f, 34f), new Color(0.16f, 0.17f, 0.20f), 5, true);
+
+            // Spawn LocalPlayer on the left firing line
+            string pName = PlayerPrefs.GetString("CR_PlayerName", "Schütze");
+            GameObject pGo = new GameObject($"PLAYER_{pName}");
+            pGo.transform.SetParent(_matchRoot);
+            pGo.transform.position = new Vector2(-14f, 0f);
+            var player = pGo.AddComponent<CharacterEntity>();
+            player.Initialize(pName, true, CosmeticShopSystem.GetSelectedPlayerColor(), BotDifficulty.Normal, 0f, 0);
+            AllCombatants.Add(player);
+            LocalPlayer = player;
+
+            var startWeapon = WeaponDatabase.Instance.GetWeapon("ar_m4");
+            if (startWeapon != null)
+            {
+                player.Inventory.TryAddWeapon(startWeapon, ItemRarity.Legendary, startWeapon.magazineSize, false, pGo.transform.position);
+                player.Inventory.AddAmmo(startWeapon.ammoType, 999);
+            }
+            foreach (AmmoType at in System.Enum.GetValues(typeof(AmmoType)))
+            {
+                if (at != AmmoType.None && at != AmmoType.Consumable)
+                    player.Inventory.AddAmmo(at, 999);
+            }
+
+            // Spawn 6 Target Dummies at short, medium, and long range
+            Vector2[] dummyPos =
+            {
+                new Vector2(-4f, 4f), new Vector2(-4f, -4f),
+                new Vector2(6f, 6f), new Vector2(6f, 0f), new Vector2(6f, -6f),
+                new Vector2(16f, 0f)
+            };
+            for (int i = 0; i < dummyPos.Length; i++)
+            {
+                SpawnRangeDummy(dummyPos[i], i + 1);
+            }
+
+            if (Camera.main != null)
+            {
+                Camera.main.orthographicSize = 11.5f;
+                Camera.main.transform.position = new Vector3(-14f, 0f, -15f);
+            }
+
+            UI.ShowShootingRangeHud();
+        }
+
+        private void SpawnRangeDummy(Vector2 pos, int idx)
+        {
+            GameObject dGo = new GameObject($"TargetDummy_{idx}");
+            dGo.transform.SetParent(_matchRoot);
+            dGo.transform.position = pos;
+            var dummy = dGo.AddComponent<CharacterEntity>();
+            dummy.Initialize($"Ziel-{idx}", false, new Color(0.88f, 0.42f, 0.24f), BotDifficulty.Entspannt, 0f, 99 + idx);
+            if (dummy.Bot != null) Destroy(dummy.Bot);
+            AllCombatants.Add(dummy);
+        }
+
+        private void CreateRangeBox(string name, Vector2 pos, Vector2 size, Color col, int order, bool solid)
+        {
+            GameObject go = new GameObject(name);
+            go.transform.SetParent(_matchRoot);
+            go.transform.position = pos;
+            go.transform.localScale = new Vector3(size.x, size.y, 1f);
+            var sr = go.AddComponent<SpriteRenderer>();
+            sr.sprite = ProceduralAssetFactory.SquareSprite;
+            sr.color = col;
+            sr.sortingOrder = order;
+            if (solid)
+            {
+                go.tag = "Wall";
+                go.AddComponent<BoxCollider2D>();
+            }
+        }
+
+        private void SpawnSupplyDrop()
+        {
+            Vector2 center = StormZone != null ? StormZone.CurrentCenter : Vector2.zero;
+            float r = StormZone != null ? Mathf.Max(8f, StormZone.CurrentRadius * 0.55f) : 45f;
+            Vector2 pos = center + Random.insideUnitCircle * r;
+            SpawnSupplyDropAt(pos, broadcast: true);
+        }
+
+        public void SpawnSupplyDropAt(Vector2 pos, bool broadcast)
+        {
+            GameObject go = new GameObject("SupplyDrop");
+            if (_matchRoot != null) go.transform.SetParent(_matchRoot);
+            go.transform.position = pos;
+            var chest = go.AddComponent<LootChest>();
+            chest.Initialize(supplyDrop: true);
+            ActiveSupplyDrops.Add(chest);
+            Physics2D.SyncTransforms();
+            Projectile.SpawnImpactSparks(pos, Vector2.up, new Color(0.35f, 0.90f, 1f), 14);
+            UI?.PushKillFeed("SUPPLY DROP gelandet!");
+#if UNITY_RELAY_ENABLED
+            if (broadcast && NetSession != null && NetSession.Role == NetSessionRole.Host && RelayMatchSync.Instance != null)
+                RelayMatchSync.Instance.BroadcastSupplyDrop(pos);
+#endif
+        }
+
+        public void NotifyGunfire(Vector2 pos, float radius, CharacterEntity shooter)
+        {
+            NotifyRemoteGunfirePing(pos, radius, shooter);
+
+            float rSq = radius * radius;
+            for (int i = 0; i < AllCombatants.Count; i++)
+            {
+                var c = AllCombatants[i];
+                if (c == null || !c.IsAlive || c.IsHumanPlayer || c == shooter) continue;
+                if (((Vector2)c.transform.position - pos).sqrMagnitude <= rSq)
+                {
+                    if (c.Bot != null) c.Bot.OnHearGunfire(pos);
+                }
+            }
+        }
+
+        public void NotifyRemoteGunfirePing(Vector2 pos, float radius, CharacterEntity shooter)
+        {
+            if (LocalPlayer != null && LocalPlayer.IsAlive && shooter != LocalPlayer)
+            {
+                float pingRadius = radius * 1.45f;
+                if (((Vector2)LocalPlayer.transform.position - pos).sqrMagnitude <= pingRadius * pingRadius)
+                {
+                    UI?.Minimap?.AddGunfirePing(pos);
+                }
+            }
+        }
+
+        public bool HasAliveTeammate(CharacterEntity entity, bool excludeDowned = false)
+        {
+            if (entity == null) return false;
+            for (int i = 0; i < AllCombatants.Count; i++)
+            {
+                var c = AllCombatants[i];
+                if (c == null || c == entity || !c.IsAlive || !c.IsSameTeam(entity)) continue;
+                if (excludeDowned && c.IsDowned) continue;
+                return true;
+            }
+            return false;
+        }
+
+        private CharacterEntity GetFirstAliveTeammate(CharacterEntity entity)
+        {
+            if (entity == null) return null;
+            for (int i = 0; i < AllCombatants.Count; i++)
+            {
+                var c = AllCombatants[i];
+                if (c != null && c != entity && c.IsAlive && c.IsSameTeam(entity))
+                    return c;
+            }
+            return null;
+        }
+
+        private bool HasAnyAliveRemoteHuman()
+        {
+            for (int i = 0; i < AllCombatants.Count; i++)
+            {
+                var c = AllCombatants[i];
+                if (c != null && c.IsAlive && c.IsRemoteHuman)
+                    return true;
+            }
+            return false;
+        }
+
+        public void ApplyNetworkAliveCount(int alive)
+        {
+            AliveCount = Mathf.Max(0, alive);
+        }
+
+        public void ApplyNetworkMatchEnd(bool victory, int placement, string killerName, int kills, float damage, float duration)
+        {
+            if (_localEndScreenShown || State == GameState.Lobby) return;
+            _localEndScreenShown = true;
+            RecordCareerStats(victory, kills);
+            State = victory ? GameState.Victory : GameState.Defeat;
+            StormZone.StopZone();
+            FogOfWar?.SetFogActive(false);
+            UI.ShowEndScreen(victory, placement, killerName, kills, damage, duration);
+        }
+
+        public void ReportElimination(CharacterEntity victim, CharacterEntity killer, bool stormDeath)
+        {
+            if (State != GameState.Playing && State != GameState.Defeat) return;
+
+            if (IsShootingRange)
+            {
+                // Auto-respawn destroyed target dummies in Shooting Range
+                if (victim != null && !victim.IsHumanPlayer)
+                    StartCoroutine(RespawnRangeDummyRoutine(victim.transform.position));
+                return;
+            }
+
+            if (IsLobbyDemo)
+            {
+                AliveCount = Mathf.Max(0, AliveCount - 1);
+                if (AliveCount <= 1)
+                    StartCoroutine(RestartLobbyDemoDelayed());
+                return;
+            }
+
+            if (NetSession != null && NetSession.Role == NetSessionRole.Client) return;
+
+            // In Duo/Trio/Squad: if no standing teammate remains, force-finish any crawled/downed teammates so the team wipes cleanly!
+            if (SelectedTeamMode != TeamMode.Solo && !HasAliveTeammate(victim, excludeDowned: true))
+            {
+                for (int i = 0; i < AllCombatants.Count; i++)
+                {
+                    var mate = AllCombatants[i];
+                    if (mate != null && mate != victim && mate.IsAlive && mate.IsDowned && mate.IsSameTeam(victim))
+                        mate.ForceFinishFromTeamWipe(killer, stormDeath);
+                }
+            }
+
+            // In Duo/Trio/Squad: if at least one teammate is still alive, schedule 60s respawn!
+            if (SelectedTeamMode != TeamMode.Solo && HasAliveTeammate(victim, excludeDowned: false))
+            {
+                string msgRespawn = stormDeath || killer == null
+                    ? $"{victim.PlayerName} im Sturm gefallen (Respawn in 60s)"
+                    : $"{killer.PlayerName} hat {victim.PlayerName} gefinisht (Respawn in 60s)";
+                UI.PushKillFeed(msgRespawn);
+                if (victim.IsHumanPlayer)
+                    LocalRespawnSecondsLeft = 60f;
+#if UNITY_RELAY_ENABLED
+                if (NetSession != null && NetSession.Role == NetSessionRole.Host)
+                {
+                    RelayMatchSync.Instance?.BroadcastKillFeed(msgRespawn, AliveCount);
+                    if (victim.IsRemoteHuman)
+                        RelayMatchSync.Instance?.SendRespawnTimerToClient(victim.NetworkOwnerClientId, 60f);
+                }
+#endif
+                StartCoroutine(TeamRespawnRoutine(victim, 60f));
+                return;
+            }
+
+            RecountAlive();
+            int placement = SelectedTeamMode == TeamMode.Solo ? AliveCount + 1 : AliveTeamsCount + 1;
+
+            string msg = stormDeath || killer == null
+                ? $"{victim.PlayerName} ist im Sturm gefallen"
+                : $"{killer.PlayerName} hat {victim.PlayerName} eliminiert";
+            UI.PushKillFeed(msg);
+#if UNITY_RELAY_ENABLED
+            bool isHost = NetSession != null && NetSession.Role == NetSessionRole.Host;
+            if (isHost)
+                RelayMatchSync.Instance?.BroadcastKillFeed(msg, AliveCount);
+
+            // Notify wiped remote human players of Defeat
+            if (isHost)
+            {
+                string killerLabel = stormDeath ? "" : (killer != null ? killer.PlayerName : "");
+                if (victim.IsRemoteHuman)
+                {
+                    RelayMatchSync.Instance?.SendMatchEndToClient(victim.NetworkOwnerClientId, false, placement, killerLabel, victim.Kills, victim.DamageDealt, Time.time - _matchStartTime);
+                }
+                for (int i = 0; i < AllCombatants.Count; i++)
+                {
+                    var mate = AllCombatants[i];
+                    if (mate != null && mate != victim && mate.IsRemoteHuman && !mate.IsAlive && mate.IsSameTeam(victim) && !HasAliveTeammate(mate, excludeDowned: false))
+                        RelayMatchSync.Instance?.SendMatchEndToClient(mate.NetworkOwnerClientId, false, placement, killerLabel, mate.Kills, mate.DamageDealt, Time.time - _matchStartTime);
+                }
+            }
+#endif
+
+            bool localTeamWiped = LocalPlayer != null && !LocalPlayer.IsAlive && !HasAliveTeammate(LocalPlayer, excludeDowned: false);
+            if ((victim.IsHumanPlayer || localTeamWiped) && !_localEndScreenShown)
+            {
+                _localEndScreenShown = true;
+                int finalKills = LocalPlayer != null ? LocalPlayer.Kills : victim.Kills;
+                float finalDmg = LocalPlayer != null ? LocalPlayer.DamageDealt : victim.DamageDealt;
+                int sf = LocalPlayer != null ? LocalPlayer.ShotsFired : 0;
+                int sh = LocalPlayer != null ? LocalPlayer.ShotsHit : 0;
+                int co = LocalPlayer != null ? LocalPlayer.ChestsOpened : 0;
+                SpectateTarget = GetFirstAliveTeammate(LocalPlayer) ?? killer;
+                RecordCareerStats(victory: false, kills: finalKills);
+                UI.ShowEndScreen(false, placement, stormDeath ? null : killer?.PlayerName, finalKills, finalDmg, Time.time - _matchStartTime, sf, sh, co);
+
+                // Keep Host simulation alive if remote human clients are still fighting!
+                if (!(NetSession != null && NetSession.Role == NetSessionRole.Host && HasAnyAliveRemoteHuman()))
+                {
+                    State = GameState.Defeat;
+                    FogOfWar?.SetFogActive(false);
+                }
+                else
+                {
+                    FogOfWar?.SetFogActive(false);
+                }
+                return;
+            }
+
+            // Check if only one team remains alive in the entire match
+            int survivingTeam = -1;
+            bool multipleTeamsAlive = false;
+            for (int i = 0; i < AllCombatants.Count; i++)
+            {
+                var c = AllCombatants[i];
+                if (c == null || !c.IsAlive) continue;
+                if (survivingTeam < 0) survivingTeam = c.TeamId;
+                else if (c.TeamId != survivingTeam) { multipleTeamsAlive = true; break; }
+            }
+
+            if (!multipleTeamsAlive && survivingTeam >= 0)
+            {
+#if UNITY_RELAY_ENABLED
+                if (NetSession != null && NetSession.Role == NetSessionRole.Host)
+                {
+                    for (int i = 0; i < AllCombatants.Count; i++)
+                    {
+                        var c = AllCombatants[i];
+                        if (c != null && c.IsRemoteHuman && c.TeamId == survivingTeam)
+                            RelayMatchSync.Instance?.SendMatchEndToClient(c.NetworkOwnerClientId, true, 1, "", c.Kills, c.DamageDealt, Time.time - _matchStartTime);
+                    }
+                }
+#endif
+                if (LocalPlayer != null && LocalPlayer.TeamId == survivingTeam && !_localEndScreenShown)
+                {
+                    _localEndScreenShown = true;
+                    RecordCareerStats(victory: true, kills: LocalPlayer.Kills);
+                    State = GameState.Victory;
+                    StormZone.StopZone();
+                    FogOfWar?.SetFogActive(false);
+                    UI.ShowEndScreen(true, 1, null, LocalPlayer.Kills, LocalPlayer.DamageDealt, Time.time - _matchStartTime, LocalPlayer.ShotsFired, LocalPlayer.ShotsHit, LocalPlayer.ChestsOpened);
+                }
+                else if (NetSession != null && NetSession.Role == NetSessionRole.Host && _localEndScreenShown)
+                {
+                    State = GameState.Defeat;
+                    StormZone.StopZone();
+                }
+            }
+        }
+
+        private System.Collections.IEnumerator RespawnRangeDummyRoutine(Vector2 pos)
+        {
+            yield return new WaitForSeconds(1.2f);
+            if (!IsShootingRange || State != GameState.Playing) yield break;
+            SpawnRangeDummy(pos, Random.Range(1, 99));
+        }
+
+        private System.Collections.IEnumerator TeamRespawnRoutine(CharacterEntity victim, float delay)
+        {
+            yield return new WaitForSeconds(delay);
+            if (State != GameState.Playing || victim == null) yield break;
+
+            var anchor = GetFirstAliveTeammate(victim);
+            if (anchor == null) yield break;
+
+            Vector2 spawnPos = (Vector2)anchor.transform.position + Random.insideUnitCircle.normalized * 2.5f;
+            victim.RespawnAt(spawnPos);
+            if (victim == LocalPlayer)
+                FogOfWar?.Initialize(LocalPlayer.transform);
+            string backMsg = $"{victim.PlayerName} ist zurück im Kampf!";
+            UI.PushKillFeed(backMsg);
+#if UNITY_RELAY_ENABLED
+            if (NetSession != null && NetSession.Role == NetSessionRole.Host)
+            {
+                RelayMatchSync.Instance?.BroadcastRespawn(victim.CombatantIndex, spawnPos);
+                RelayMatchSync.Instance?.BroadcastKillFeed(backMsg, AliveCount);
+            }
+#endif
+        }
+
+        private void RecordCareerStats(bool victory, int kills)
+        {
+            PlayerPrefs.SetInt("CR_Matches", PlayerPrefs.GetInt("CR_Matches", 0) + 1);
+            PlayerPrefs.SetInt("CR_Kills", PlayerPrefs.GetInt("CR_Kills", 0) + kills);
+            if (victory)
+                PlayerPrefs.SetInt("CR_Wins", PlayerPrefs.GetInt("CR_Wins", 0) + 1);
+            PlayerPrefs.Save();
+
+            if (SelectedDifficulty == BotDifficulty.Ranked)
+                RankedSystem.ApplyMatchResult(victory, kills, Time.time - _matchStartTime);
+            else
+                RankedSystem.ClearLastMatchReport();
+
+            CosmeticShopSystem.AwardMatchCoins(victory, kills, SelectedDifficulty == BotDifficulty.Ranked);
+        }
+    }
+}

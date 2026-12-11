@@ -1,0 +1,555 @@
+using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading.Tasks;
+using UnityEngine;
+
+#if UNITY_RELAY_ENABLED
+using Unity.Netcode;
+using Unity.Netcode.Transports.UTP;
+using Unity.Networking.Transport.Relay;
+using Unity.Services.Authentication;
+using Unity.Services.Core;
+using Unity.Services.Relay;
+using Unity.Services.Relay.Models;
+#endif
+
+namespace CircleRoyale
+{
+    public enum NetSessionRole
+    {
+        Offline,
+        Host,
+        Client
+    }
+
+    /// <summary>
+    /// Manages Multiplayer Lobbies via Unity Relay (Host = Lobby Leader, runs AI & Lag Compensation).
+    /// Supports Solo, Duo, and Squad modes with 200ms lag-compensation tolerance.
+    /// Activate full Unity Relay transport via Editor menu: Simple Royale -> Multiplayer -> Install Unity Relay & Netcode.
+    /// </summary>
+    public class NetworkSessionManager : MonoBehaviour
+    {
+        public static NetworkSessionManager Instance { get; private set; }
+
+        public NetSessionRole Role { get; private set; } = NetSessionRole.Offline;
+        public string CurrentJoinCode { get; private set; } = "";
+        public string StatusMessage { get; private set; } = "Offline (Einzelspieler)";
+        public int ConnectedPlayersCount { get; private set; } = 1;
+        public int SyncedMapSeed { get; private set; }
+
+        public void SetSyncedMapSeed(int seed)
+        {
+            SyncedMapSeed = seed;
+        }
+        public bool IsRelayPackageActive
+        {
+            get
+            {
+#if UNITY_RELAY_ENABLED
+                return true;
+#else
+                return false;
+#endif
+            }
+        }
+
+        public struct DiscoveredLobby
+        {
+            public string hostName;
+            public string joinCode;
+            public string modeName;
+            public int playerCount;
+            public float lastSeenTime;
+        }
+
+        public readonly List<string> LobbyMembers = new List<string>();
+        public readonly List<ulong> ConnectedClientIds = new List<ulong>();
+        public readonly List<DiscoveredLobby> DiscoveredLobbies = new List<DiscoveredLobby>();
+        private readonly Dictionary<ulong, string> _clientDisplayNames = new Dictionary<ulong, string>();
+        public event Action OnSessionStateChanged;
+
+        private const int DiscoveryPort = 47779;
+        private UdpClient _udpBroadcaster;
+        private UdpClient _udpListener;
+        private float _nextBroadcastTime;
+        private string _hostedModeName = "Solo";
+
+        private void Awake()
+        {
+            if (Instance != null && Instance != this)
+            {
+                Destroy(gameObject);
+                return;
+            }
+            Instance = this;
+            DontDestroyOnLoad(gameObject);
+        }
+
+        private void OnDestroy()
+        {
+            StopLanDiscovery();
+        }
+
+        private void Update()
+        {
+            // Host broadcasts active Relay lobby over LAN for the Lobby Browser
+            if (Role == NetSessionRole.Host && !string.IsNullOrEmpty(CurrentJoinCode) &&
+                GameManager.Instance != null && GameManager.Instance.State == GameState.Lobby)
+            {
+                if (Time.unscaledTime >= _nextBroadcastTime)
+                {
+                    _nextBroadcastTime = Time.unscaledTime + 1.5f;
+                    BroadcastLanBeacon();
+                }
+            }
+
+            // Poll incoming LAN lobby beacons
+            if (_udpListener != null)
+            {
+                try
+                {
+                    bool changed = false;
+                    while (_udpListener.Available > 0)
+                    {
+                        IPEndPoint ep = new IPEndPoint(IPAddress.Any, 0);
+                        byte[] data = _udpListener.Receive(ref ep);
+                        string msg = Encoding.UTF8.GetString(data);
+                        if (!msg.StartsWith("SR_LOBBY|")) continue;
+                        string[] parts = msg.Split('|');
+                        if (parts.Length < 5) continue;
+                        string jCode = parts[2];
+                        if (string.IsNullOrEmpty(jCode) || jCode == CurrentJoinCode) continue;
+
+                        int pCount = int.TryParse(parts[4], out int pc) ? pc : 1;
+                        var entry = new DiscoveredLobby
+                        {
+                            hostName = parts[1],
+                            joinCode = jCode,
+                            modeName = parts[3],
+                            playerCount = pCount,
+                            lastSeenTime = Time.unscaledTime
+                        };
+
+                        int existing = DiscoveredLobbies.FindIndex(l => l.joinCode == jCode);
+                        if (existing >= 0) DiscoveredLobbies[existing] = entry;
+                        else DiscoveredLobbies.Add(entry);
+                        changed = true;
+                    }
+
+                    for (int i = DiscoveredLobbies.Count - 1; i >= 0; i--)
+                    {
+                        if (Time.unscaledTime - DiscoveredLobbies[i].lastSeenTime > 5f)
+                        {
+                            DiscoveredLobbies.RemoveAt(i);
+                            changed = true;
+                        }
+                    }
+
+                    if (changed) OnSessionStateChanged?.Invoke();
+                }
+                catch { }
+            }
+        }
+
+        public void StartLanListener()
+        {
+            if (_udpListener != null) return;
+            try
+            {
+                _udpListener = new UdpClient();
+                _udpListener.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+                _udpListener.Client.Bind(new IPEndPoint(IPAddress.Any, DiscoveryPort));
+                _udpListener.EnableBroadcast = true;
+            }
+            catch
+            {
+                _udpListener = null;
+            }
+        }
+
+        public void StopLanDiscovery()
+        {
+            try { _udpBroadcaster?.Close(); } catch { }
+            try { _udpListener?.Close(); } catch { }
+            _udpBroadcaster = null;
+            _udpListener = null;
+        }
+
+        private void BroadcastLanBeacon()
+        {
+            try
+            {
+                if (_udpBroadcaster == null)
+                {
+                    _udpBroadcaster = new UdpClient();
+                    _udpBroadcaster.EnableBroadcast = true;
+                }
+                string hostName = LobbyMembers.Count > 0 ? LobbyMembers[0].Replace(" (Host / Leader)", "") : "Host";
+                string payload = $"SR_LOBBY|{hostName}|{CurrentJoinCode}|{_hostedModeName}|{ConnectedPlayersCount}";
+                byte[] bytes = Encoding.UTF8.GetBytes(payload);
+                _udpBroadcaster.Send(bytes, bytes.Length, new IPEndPoint(IPAddress.Broadcast, DiscoveryPort));
+            }
+            catch { }
+        }
+
+        public async Task<bool> StartHostRelayAsync(string hostName, TeamMode mode)
+        {
+            _hostedModeName = mode.ToString();
+            int maxConnections = mode == TeamMode.Squad ? 3 : (mode == TeamMode.Trio ? 2 : (mode == TeamMode.Duo ? 1 : 7));
+            Disconnect();
+            LobbyMembers.Clear();
+            _clientDisplayNames.Clear();
+            LobbyMembers.Add($"{hostName} (Host / Leader)");
+            ConnectedClientIds.Clear();
+            ConnectedPlayersCount = 1;
+            SyncedMapSeed = UnityEngine.Random.Range(10000, 999999);
+
+#if UNITY_RELAY_ENABLED
+            try
+            {
+                StatusMessage = "Initialisiere Unity Services...";
+                OnSessionStateChanged?.Invoke();
+
+                if (UnityServices.State != ServicesInitializationState.Initialized)
+                    await UnityServices.InitializeAsync();
+                if (!AuthenticationService.Instance.IsSignedIn)
+                    await AuthenticationService.Instance.SignInAnonymouslyAsync();
+
+                StatusMessage = "Erstelle Relay-Allocation...";
+                OnSessionStateChanged?.Invoke();
+
+                Allocation allocation = await RelayService.Instance.CreateAllocationAsync(maxConnections);
+                CurrentJoinCode = await RelayService.Instance.GetJoinCodeAsync(allocation.AllocationId);
+
+                var transport = EnsureNetworkTransport();
+                if (transport != null)
+                {
+                    string host = allocation.RelayServer.IpV4;
+                    ushort port = (ushort)allocation.RelayServer.Port;
+                    bool isSecure = false;
+                    if (allocation.ServerEndpoints != null)
+                    {
+                        foreach (var ep in allocation.ServerEndpoints)
+                        {
+                            if (ep.ConnectionType == "dtls")
+                            {
+                                host = ep.Host;
+                                port = (ushort)ep.Port;
+                                isSecure = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    var relayData = new RelayServerData(
+                        host,
+                        port,
+                        allocation.AllocationIdBytes,
+                        allocation.ConnectionData,
+                        allocation.ConnectionData,
+                        allocation.Key,
+                        isSecure);
+                    transport.SetRelayServerData(relayData);
+                    Role = NetSessionRole.Host;
+                    EnsureRelaySync();
+                    bool hostStarted = NetworkManager.Singleton.StartHost();
+                    Debug.Log($"[RelayDiag] StartHost={hostStarted}, IsListening={NetworkManager.Singleton.IsListening}, Endpoint={host}:{port}, DTLS={isSecure}, Code={CurrentJoinCode}");
+                    if (!hostStarted)
+                    {
+                        Disconnect();
+                        StatusMessage = "Relay-Fehler: StartHost fehlgeschlagen";
+                        OnSessionStateChanged?.Invoke();
+                        return false;
+                    }
+                }
+
+                Role = NetSessionRole.Host;
+                StatusMessage = $"Host aktiv (Relay) • Join-Code: {CurrentJoinCode}";
+                OnSessionStateChanged?.Invoke();
+                return true;
+            }
+            catch (Exception e)
+            {
+                Disconnect();
+                StatusMessage = $"Relay-Fehler: {e.Message}";
+                OnSessionStateChanged?.Invoke();
+                return false;
+            }
+#else
+            await Task.Yield();
+            Role = NetSessionRole.Host;
+            CurrentJoinCode = GenerateLocalCode();
+            StatusMessage = $"Host-Lobby bereit (Code: {CurrentJoinCode}) — für Online-Relay Setup im Menü ausführen";
+            OnSessionStateChanged?.Invoke();
+            return true;
+#endif
+        }
+
+        public async Task<bool> JoinClientRelayAsync(string playerName, string joinCode)
+        {
+            if (string.IsNullOrWhiteSpace(joinCode))
+            {
+                StatusMessage = "Bitte gültigen Join-Code eingeben!";
+                OnSessionStateChanged?.Invoke();
+                return false;
+            }
+
+            joinCode = joinCode.Trim().ToUpperInvariant();
+            Disconnect();
+
+#if UNITY_RELAY_ENABLED
+            try
+            {
+                StatusMessage = $"Verbinde mit Relay ({joinCode})...";
+                OnSessionStateChanged?.Invoke();
+
+                if (UnityServices.State != ServicesInitializationState.Initialized)
+                    await UnityServices.InitializeAsync();
+                if (!AuthenticationService.Instance.IsSignedIn)
+                    await AuthenticationService.Instance.SignInAnonymouslyAsync();
+
+                JoinAllocation joinAllocation = await RelayService.Instance.JoinAllocationAsync(joinCode);
+                var transport = EnsureNetworkTransport();
+                if (transport != null)
+                {
+                    string host = joinAllocation.RelayServer.IpV4;
+                    ushort port = (ushort)joinAllocation.RelayServer.Port;
+                    bool isSecure = false;
+                    if (joinAllocation.ServerEndpoints != null)
+                    {
+                        foreach (var ep in joinAllocation.ServerEndpoints)
+                        {
+                            if (ep.ConnectionType == "dtls")
+                            {
+                                host = ep.Host;
+                                port = (ushort)ep.Port;
+                                isSecure = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    var relayData = new RelayServerData(
+                        host,
+                        port,
+                        joinAllocation.AllocationIdBytes,
+                        joinAllocation.ConnectionData,
+                        joinAllocation.HostConnectionData,
+                        joinAllocation.Key,
+                        isSecure);
+                    transport.SetRelayServerData(relayData);
+                    Role = NetSessionRole.Client;
+                    CurrentJoinCode = joinCode;
+                    LobbyMembers.Clear();
+                    LobbyMembers.Add("Host (Leader)");
+                    LobbyMembers.Add($"{playerName} (Client)");
+                    ConnectedPlayersCount = 1;
+                    StatusMessage = $"Verbinde mit Host ({joinCode})...";
+                    EnsureRelaySync();
+                    bool clientStarted = NetworkManager.Singleton.StartClient();
+                    Debug.Log($"[RelayDiag] StartClient={clientStarted}, IsListening={NetworkManager.Singleton.IsListening}, Endpoint={host}:{port}, DTLS={isSecure}, Code={joinCode}");
+                    if (!clientStarted)
+                    {
+                        Disconnect();
+                        StatusMessage = "Beitritt fehlgeschlagen: StartClient fehlgeschlagen";
+                        OnSessionStateChanged?.Invoke();
+                        return false;
+                    }
+                }
+
+                OnSessionStateChanged?.Invoke();
+                return true;
+            }
+            catch (Exception e)
+            {
+                Disconnect();
+                StatusMessage = $"Beitritt fehlgeschlagen: {e.Message}";
+                OnSessionStateChanged?.Invoke();
+                return false;
+            }
+#else
+            await Task.Yield();
+            Role = NetSessionRole.Client;
+            CurrentJoinCode = joinCode;
+            LobbyMembers.Clear();
+            LobbyMembers.Add("Host (Leader)");
+            LobbyMembers.Add($"{playerName} (Client)");
+            ConnectedPlayersCount = 2;
+            StatusMessage = $"Client-Slot ({joinCode}) bereit — für Online-Relay Setup im Menü ausführen";
+            OnSessionStateChanged?.Invoke();
+            return true;
+#endif
+        }
+
+        public void Disconnect()
+        {
+#if UNITY_RELAY_ENABLED
+            if (RelayMatchSync.Instance != null)
+                RelayMatchSync.Instance.ResetSessionState();
+            if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening)
+                NetworkManager.Singleton.Shutdown();
+#endif
+            Role = NetSessionRole.Offline;
+            CurrentJoinCode = "";
+            ConnectedPlayersCount = 1;
+            ConnectedClientIds.Clear();
+            LobbyMembers.Clear();
+            _clientDisplayNames.Clear();
+            StatusMessage = "Offline (Einzelspieler)";
+            OnSessionStateChanged?.Invoke();
+        }
+
+        public void ApplyClientLobbyInfo(int playerCount, string[] memberNames = null)
+        {
+            if (Role != NetSessionRole.Client) return;
+            ConnectedPlayersCount = Mathf.Max(1, playerCount);
+            if (memberNames != null && memberNames.Length > 0)
+            {
+                LobbyMembers.Clear();
+                for (int i = 0; i < memberNames.Length; i++)
+                    if (!string.IsNullOrEmpty(memberNames[i])) LobbyMembers.Add(memberNames[i]);
+            }
+            StatusMessage = $"Verbunden mit Host! ({CurrentJoinCode}) • Warte auf Host-Start";
+            OnSessionStateChanged?.Invoke();
+        }
+
+        public void RegisterClientDisplayName(ulong clientId, string displayName)
+        {
+            if (Role != NetSessionRole.Host) return;
+            string clean = string.IsNullOrWhiteSpace(displayName) ? $"Spieler_{clientId}" : displayName.Trim();
+            string oldLabel = _clientDisplayNames.TryGetValue(clientId, out string prev) ? prev : $"Spieler_{clientId}";
+            _clientDisplayNames[clientId] = clean;
+
+            int idx = LobbyMembers.IndexOf(oldLabel);
+            if (idx >= 0) LobbyMembers[idx] = clean;
+            else if (!LobbyMembers.Contains(clean)) LobbyMembers.Add(clean);
+
+#if UNITY_RELAY_ENABLED
+            RelayMatchSync.Instance?.BroadcastLobbyInfo(ConnectedPlayersCount);
+#endif
+            OnSessionStateChanged?.Invoke();
+        }
+
+#if UNITY_RELAY_ENABLED
+        private NetworkManager _hookedNm;
+
+        private UnityTransport EnsureNetworkTransport()
+        {
+            NetworkManager nm = NetworkManager.Singleton;
+            if (nm == null)
+            {
+                var nmGo = new GameObject("NetworkManager");
+                DontDestroyOnLoad(nmGo);
+                nm = nmGo.AddComponent<NetworkManager>();
+            }
+            if (nm.NetworkConfig == null)
+                nm.NetworkConfig = new NetworkConfig();
+
+            if (_hookedNm != nm)
+            {
+                if (_hookedNm != null)
+                {
+                    _hookedNm.OnClientConnectedCallback -= OnNetClientConnected;
+                    _hookedNm.OnClientDisconnectCallback -= OnNetClientDisconnected;
+                    _hookedNm.OnTransportFailure -= OnNetTransportFailure;
+                }
+                _hookedNm = nm;
+                nm.OnClientConnectedCallback += OnNetClientConnected;
+                nm.OnClientDisconnectCallback += OnNetClientDisconnected;
+                nm.OnTransportFailure += OnNetTransportFailure;
+            }
+
+            var transport = nm.GetComponent<UnityTransport>();
+            if (transport == null)
+                transport = nm.gameObject.AddComponent<UnityTransport>();
+            nm.NetworkConfig.NetworkTransport = transport;
+            return transport;
+        }
+
+        private void OnNetClientConnected(ulong clientId)
+        {
+            Debug.Log($"[RelayDiag] OnNetClientConnected: clientId={clientId}, Role={Role}, IsServer={NetworkManager.Singleton != null && NetworkManager.Singleton.IsServer}");
+            if (!ConnectedClientIds.Contains(clientId))
+                ConnectedClientIds.Add(clientId);
+
+            if (Role == NetSessionRole.Host)
+            {
+                ConnectedPlayersCount = Mathf.Max(1, ConnectedClientIds.Count);
+                if (clientId != NetworkManager.ServerClientId && !LobbyMembers.Contains($"Spieler_{clientId}"))
+                    LobbyMembers.Add($"Spieler_{clientId}");
+                StatusMessage = $"Host aktiv • Code: {CurrentJoinCode} ({ConnectedPlayersCount} Spieler)";
+                if (RelayMatchSync.Instance != null)
+                {
+                    RelayMatchSync.Instance.RegisterHandlers();
+                    RelayMatchSync.Instance.BroadcastLobbyInfo(ConnectedPlayersCount);
+                }
+            }
+            else if (Role == NetSessionRole.Client)
+            {
+                ConnectedPlayersCount = Mathf.Max(2, ConnectedPlayersCount);
+                StatusMessage = $"Verbunden mit Host! ({CurrentJoinCode}) • Warte auf Host-Start";
+                if (RelayMatchSync.Instance != null)
+                {
+                    RelayMatchSync.Instance.RegisterHandlers();
+                    RelayMatchSync.Instance.SendClientHello(PlayerPrefs.GetString("CR_PlayerName", "Spieler"));
+                }
+            }
+            OnSessionStateChanged?.Invoke();
+        }
+
+        private void OnNetClientDisconnected(ulong clientId)
+        {
+            Debug.LogWarning($"[RelayDiag] OnNetClientDisconnected: clientId={clientId}, Role={Role}, Reason={NetworkManager.Singleton?.DisconnectReason}");
+            ConnectedClientIds.Remove(clientId);
+            if (Role == NetSessionRole.Host)
+            {
+                ConnectedPlayersCount = Mathf.Max(1, ConnectedClientIds.Count);
+                string label = _clientDisplayNames.TryGetValue(clientId, out string dn) ? dn : $"Spieler_{clientId}";
+                _clientDisplayNames.Remove(clientId);
+                LobbyMembers.Remove(label);
+                StatusMessage = $"Host aktiv • Code: {CurrentJoinCode} ({ConnectedPlayersCount} Spieler)";
+                RelayMatchSync.Instance?.BroadcastLobbyInfo(ConnectedPlayersCount);
+                OnSessionStateChanged?.Invoke();
+            }
+            else if (Role == NetSessionRole.Client)
+            {
+                string reason = NetworkManager.Singleton?.DisconnectReason;
+                if (string.IsNullOrEmpty(reason)) reason = "Host getrennt";
+                Disconnect();
+                StatusMessage = $"Verbindung getrennt: {reason}";
+                OnSessionStateChanged?.Invoke();
+                GameManager.Instance?.HandleClientDisconnectedInMatch(reason);
+            }
+        }
+
+        private void OnNetTransportFailure()
+        {
+            Debug.LogError("[RelayDiag] OnTransportFailure triggered!");
+            StatusMessage = "Transport-Fehler (Relay-Verbindung fehlgeschlagen)";
+            OnSessionStateChanged?.Invoke();
+        }
+
+        private void EnsureRelaySync()
+        {
+            if (RelayMatchSync.Instance == null)
+            {
+                var syncGo = new GameObject("RelayMatchSync");
+                syncGo.AddComponent<RelayMatchSync>();
+            }
+            RelayMatchSync.Instance.RegisterHandlers();
+        }
+#endif
+
+        private static string GenerateLocalCode()
+        {
+            const string chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+            char[] code = new char[6];
+            for (int i = 0; i < 6; i++)
+                code[i] = chars[UnityEngine.Random.Range(0, chars.Length)];
+            return new string(code);
+        }
+    }
+}

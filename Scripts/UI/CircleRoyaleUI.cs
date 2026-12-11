@@ -1,0 +1,2615 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
+#if ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem.UI;
+#endif
+
+namespace CircleRoyale
+{
+    public class CircleRoyaleUI : MonoBehaviour
+    {
+        private Font _font;
+        private Canvas _canvas;
+
+        // Panels
+        private GameObject _lobbyPanel;
+        private GameObject _guidePanel;
+        private GameObject _lobbyBrowserPanel;
+        private Transform _lobbyBrowserRowsRoot;
+        private Text _lobbyBrowserEmptyText;
+        private InputField _browserCodeInput;
+        private GameObject _hudPanel;
+        private GameObject _inventoryPanel;
+        private GameObject _globalMapPanel;
+        private GameObject _pausePanel;
+        private GameObject _endPanel;
+        private Text _fpsText;
+        private bool _showFps;
+        private float _fpsTimer;
+        private int _fpsFrames;
+
+        // Cached HUD dirty-check values to avoid per-frame string GC allocations
+        private PlayerController _boundPlayerController;
+        private int _lastDispHp = -1;
+        private bool _lastDispDowned;
+        private int _lastDispShield = -1;
+        private int _lastDispOv = -1;
+        private int _lastDispOvSec = -1;
+        private int _lastDispAlive = -1;
+        private int _lastDispKills = -1;
+        private int _lastDispZoneSec = -1;
+        private int _lastDispZonePhase = -1;
+        private bool _lastDispZoneRevealed;
+        private bool _lastDispZoneShrinking;
+        private string _lastInteractPrompt;
+
+        // Lobby Controls
+        private InputField _nameInput;
+        private Text _careerStatsText;
+        private BotDifficulty _selectedDifficulty = BotDifficulty.Normal;
+        private TeamMode _selectedTeamMode = TeamMode.Solo;
+        private readonly Image[] _diffBtnImgs = new Image[6];
+        private readonly Image[] _teamBtnImgs = new Image[4];
+        private Text _diffDescText;
+
+        // Right-side Stats, Ranked & Online Tabs
+        private GameObject _statsTabContent;
+        private GameObject _rankedTabContent;
+        private GameObject _onlineTabContent;
+        private Image _statsTabBtnImg;
+        private Image _rankedTabBtnImg;
+        private Image _onlineTabBtnImg;
+        private Text _rankedTierText;
+        private Text _rankedPointsText;
+        private Image _rankedProgressFill;
+        private Text _rankedDetailsText;
+        private Text _cosmeticBtnText;
+        private InputField _joinCodeInput;
+        private Text _onlineStatusText;
+        private RectTransform _lobbyCardRt;
+        private RectTransform _sidePanelRt;
+        private RectTransform _leftShopPanelRt;
+        private Text _shopCoinsText;
+        private Image _shopPreviewCircle;
+        private Image _shopPreviewAcc;
+        private Text _shopColorNameText;
+        private Text _shopColorActionText;
+        private Image _shopColorActionImg;
+        private Text _shopAccNameText;
+        private Text _shopAccActionText;
+        private Image _shopAccActionImg;
+        private int _shopBrowseColorIdx;
+        private int _shopBrowseAccIdx;
+        private Coroutine _lobbyFlyInCoroutine;
+
+        // HUD Controls
+        private Image _hpFill;
+        private Image _shieldFill;
+        private Image _overshieldFill;
+        private Text _hpText;
+        private Text _shieldText;
+        private Text _aliveText;
+        private Text _killsText;
+        private Text _zoneTimerText;
+        private Text _interactPromptText;
+        private GameObject _interactPromptBox;
+        private Image _actionBarFill;
+        private Text _actionBarText;
+        private GameObject _actionBarRoot;
+        private Text _killFeedText;
+        private MinimapRenderer _minimap;
+
+        // Combat Feedback UI
+        private Image _damageVignetteImg;
+        private Color _vignetteColor = new Color(0.88f, 0.10f, 0.10f, 0f);
+        private float _vignetteAlpha;
+        private Image _vitalsBgImg;
+        private float _vitalsFlashTimer;
+        private Image _hitmarkerImg;
+        private float _hitmarkerTimer;
+        private float _hitmarkerDuration = 0.18f;
+        private RectTransform _damageDirRt;
+        private Image _damageDirImg;
+        private float _damageDirTimer;
+        private Vector2 _damageSourceWorldPos;
+        private Text _dashStatusText;
+        private GameObject _bushBadgeObj;
+        private GameObject _spectatorBannerObj;
+        private Text _spectatorBannerText;
+        private GameObject _shootingRangeBar;
+        private Text _rangeWeaponLabel;
+        private int _rangeWeaponIdx;
+        private int _rangeRarityIdx = (int)ItemRarity.Legendary;
+        private Text _endAccValText;
+        private Text _endChestsValText;
+        private GameObject _endSpectateBtn;
+        private GameObject _endRankedRoot;
+        private Image _endRankedFill;
+        private Text _endRankedLabel;
+        private GameObject _augmentPickerPanel;
+        private readonly Image[] _augCardBg = new Image[3];
+        private readonly Text[] _augTitleText = new Text[3];
+        private readonly Text[] _augDescText = new Text[3];
+        private readonly Text[] _augRankText = new Text[3];
+        private Text _invAugmentsText;
+        public bool IsAugmentPickerOpen => _augmentPickerPanel != null && _augmentPickerPanel.activeSelf;
+        private GameObject _killBannerObj;
+        private RectTransform _killBannerRt;
+        private CanvasGroup _killBannerCg;
+        private Image _killBannerBg;
+        private Text _killBannerTitleText;
+        private Text _killBannerSubText;
+        private Coroutine _killBannerCoroutine;
+        private Color _hitmarkerColor = Color.white;
+        private float _hitmarkerBaseScale = 1.25f;
+
+        // Dynamic Crosshair
+        private RectTransform _crosshairRoot;
+        private RectTransform _chTop;
+        private RectTransform _chBottom;
+        private RectTransform _chLeft;
+        private RectTransform _chRight;
+        private Image _chDotImg;
+        private readonly Image[] _chTickImgs = new Image[4];
+        private float _crosshairRecoil;
+        private float _crosshairCurrentGap = 10f;
+        private float _crosshairHitTintTimer;
+        private Color _crosshairHitTintCol = Color.white;
+
+        // Drop-In Transition UI
+        private Image _dropFadeCurtain;
+        private GameObject _dropBannerRoot;
+        private Text _dropTitleText;
+        private Text _dropAltitudeText;
+        private Coroutine _dropFadeOutCoroutine;
+        private GameObject _earthShaftRoot;
+        private readonly RectTransform[] _earthStrataRts = new RectTransform[6];
+        private CanvasGroup _earthShaftCg;
+
+        // Hotbar Slots & Active Readout
+        private readonly Image[] _slotBg = new Image[InventorySystem.SlotCount];
+        private readonly Image[] _slotRarityBar = new Image[InventorySystem.SlotCount];
+        private readonly Image[] _slotRarityAura = new Image[InventorySystem.SlotCount];
+        private readonly Outline[] _slotOutline = new Outline[InventorySystem.SlotCount];
+        private readonly Image[] _slotIcon = new Image[InventorySystem.SlotCount];
+        private readonly Text[] _slotAmmoText = new Text[InventorySystem.SlotCount];
+        private readonly Text[] _slotNameText = new Text[InventorySystem.SlotCount];
+        private readonly RectTransform[] _slotRts = new RectTransform[InventorySystem.SlotCount];
+        private GameObject _activeWeaponPill;
+        private Image _activeWeaponRarityDot;
+        private Text _activeWeaponNameText;
+        private Text _activeWeaponAmmoText;
+        private int _lastActiveAmmo = -1;
+        private int _lastActiveReserve = -1;
+        private string _lastActiveId;
+
+        // Top-Left Squad Roster (Duo / Trio / Squad)
+        private readonly GameObject[] _mateCards = new GameObject[3];
+        private readonly Text[] _mateNames = new Text[3];
+        private readonly Image[] _mateHpFills = new Image[3];
+        private readonly Image[] _mateShieldFills = new Image[3];
+        private float _mateHudRefreshTimer;
+
+        // Inventory Overlay
+        private readonly Image[] _invSlotBg = new Image[InventorySystem.SlotCount];
+        private readonly Image[] _invSlotIcon = new Image[InventorySystem.SlotCount];
+        private readonly Text[] _invSlotLabel = new Text[InventorySystem.SlotCount];
+        private Text _invAmmoSummaryText;
+        private Text _invWeaponStatsText;
+        private int _selectedSwapIndex = -1;
+
+        // End Screen (Pop-in + Shine)
+        private Text _endTitleText;
+        private Text _endSubtitleText;
+        private Text _endKillsValText;
+        private Text _endDmgValText;
+        private Text _endTimeValText;
+        private Image _endBannerImg;
+        private RectTransform _endCardRt;
+        private CanvasGroup _endCardCg;
+        private GameObject _endVictoryCrown;
+        private Image _endVictoryGlow;
+        private RectTransform _endShineRt;
+        private Coroutine _endAnimCoroutine;
+
+        private readonly List<string> _killFeedLines = new List<string>();
+        private CharacterEntity _boundPlayer;
+
+        public MinimapRenderer Minimap => _minimap;
+
+        public void Initialize()
+        {
+            _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            EnsureEventSystem();
+            BuildCanvas();
+            BuildLobbyScreen();
+            BuildHud();
+            BuildInventoryPanel();
+            BuildGlobalMapAndPause();
+            BuildEndScreen();
+
+            ShowLobby();
+        }
+
+        private void EnsureEventSystem()
+        {
+            if (FindFirstObjectByType<EventSystem>() != null) return;
+            GameObject es = new GameObject("EventSystem");
+            es.AddComponent<EventSystem>();
+#if ENABLE_INPUT_SYSTEM
+            es.AddComponent<InputSystemUIInputModule>();
+#else
+            es.AddComponent<StandaloneInputModule>();
+#endif
+        }
+
+        private void BuildCanvas()
+        {
+            GameObject cObj = new GameObject("CircleRoyaleCanvas");
+            cObj.transform.SetParent(transform);
+            _canvas = cObj.AddComponent<Canvas>();
+            _canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            _canvas.sortingOrder = 100;
+
+            var scaler = cObj.AddComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1920f, 1080f);
+            scaler.matchWidthOrHeight = 0.5f;
+
+            cObj.AddComponent<GraphicRaycaster>();
+        }
+
+        // =====================================================================
+        // SIMPLE, HUMAN-FEELING LOBBY SCREEN
+        // =====================================================================
+        private void BuildLobbyScreen()
+        {
+            _lobbyPanel = CreatePanel("LobbyPanel", _canvas.transform, Vector2.zero, Vector2.one, new Color(0.02f, 0.03f, 0.05f, 0.32f));
+
+            _selectedDifficulty = (BotDifficulty)Mathf.Clamp(PlayerPrefs.GetInt("CR_Difficulty", (int)BotDifficulty.Normal), 0, 5);
+            int savedTeam = PlayerPrefs.GetInt("CR_TeamMode", 1);
+            _selectedTeamMode = savedTeam == 4 ? TeamMode.Squad : (savedTeam == 3 ? TeamMode.Trio : (savedTeam == 2 ? TeamMode.Duo : TeamMode.Solo));
+
+            // Underground Cavern Basalt Card framed as a Mineshaft Entrance (centered so Left Shop & Right Tabs flank it cleanly)
+            GameObject card = CreateRoundedBox("LobbyCard", _lobbyPanel.transform, new Vector2(0f, 0f), new Vector2(564f, 646f), new Color(0.08f, 0.09f, 0.12f, 0.96f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.18f, addShadow: true);
+            _lobbyCardRt = card.GetComponent<RectTransform>();
+            DecorateMineshaftBox(card.transform, new Vector2(564f, 646f), includeLanterns: true);
+            CreateRoundedBox("CardTopAccent", card.transform, new Vector2(0f, 309f), new Vector2(180f, 5f), new Color(0.30f, 0.84f, 0.94f, 0.96f), ProceduralAssetFactory.UiRoundedPillSprite);
+
+            GameObject seasonChip = CreateRoundedBox("SeasonChip", card.transform, new Vector2(0f, 280f), new Vector2(252f, 24f), new Color(0.95f, 0.62f, 0.16f, 0.18f), ProceduralAssetFactory.UiRoundedPillSprite, borderAlpha: 0.30f);
+            CreateText("SeasonChipLbl", seasonChip.transform, Vector2.zero, new Vector2(240f, 22f), "TIEFE: -120m  •  72 KÄMPFER", 11, FontStyle.Bold, new Color(0.98f, 0.78f, 0.32f), TextAnchor.MiddleCenter);
+
+            var titleTxt = CreateText("Title", card.transform, new Vector2(0, 238), new Vector2(520, 62), "UNDERGROUND ROYALE", 38, FontStyle.Bold, new Color(0.97f, 0.98f, 1.0f), TextAnchor.MiddleCenter);
+            var titleShadow = titleTxt.gameObject.AddComponent<Shadow>();
+            titleShadow.effectColor = new Color(0f, 0f, 0f, 0.65f);
+            titleShadow.effectDistance = new Vector2(0f, -3f);
+            CreateText("Sub", card.transform, new Vector2(0, 194), new Vector2(480, 26), "Taktisches Untergrund-Battle-Royale  •  Solo, Duo, Trio & Squad", 15, FontStyle.Normal, new Color(0.56f, 0.78f, 0.86f), TextAnchor.MiddleCenter);
+
+            // Player Name Label & Rounded Input
+            CreateText("NameLbl", card.transform, new Vector2(-115, 146), new Vector2(230, 24), "Dein Spielername:", 15, FontStyle.Bold, new Color(0.82f, 0.86f, 0.92f), TextAnchor.MiddleLeft);
+            _nameInput = CreateInputField("NameInput", card.transform, new Vector2(0, 108), new Vector2(460, 44), PlayerPrefs.GetString("CR_PlayerName", "Spieler_1"), "Spielername eingeben...");
+
+            // Bot Difficulty Selector (2 rows x 3 rounded pill buttons)
+            CreateText("DiffLbl", card.transform, new Vector2(-115, 62), new Vector2(230, 24), "Bot-Schwierigkeit:", 15, FontStyle.Bold, new Color(0.82f, 0.86f, 0.92f), TextAnchor.MiddleLeft);
+            string[] diffNames = { "Entspannt", "Normal", "Schwitzer", "Pro", "Mixed", "Ranked" };
+            for (int i = 0; i < 6; i++)
+            {
+                int idx = i;
+                int col = i % 3;
+                int row = i / 3;
+                float bx = (col - 1) * 156f;
+                float by = row == 0 ? 28f : -12f;
+                var btn = CreateButton($"Diff_{i}", card.transform, new Vector2(bx, by), new Vector2(148, 34), diffNames[i], 14, new Color(0.20f, 0.23f, 0.29f), Color.white, () =>
+                {
+                    _selectedDifficulty = (BotDifficulty)idx;
+                    PlayerPrefs.SetInt("CR_Difficulty", idx);
+                    PlayerPrefs.Save();
+                    RefreshDifficultyButtons();
+                });
+                _diffBtnImgs[i] = btn.GetComponent<Image>();
+            }
+            _diffDescText = CreateText("DiffDesc", card.transform, new Vector2(0, -42), new Vector2(460, 22), "", 12, FontStyle.Normal, new Color(0.68f, 0.74f, 0.82f), TextAnchor.MiddleCenter);
+            RefreshDifficultyButtons();
+
+            // Team Mode Selector (Solo / Duo / Trio / Squad)
+            CreateText("TeamLbl", card.transform, new Vector2(-115, -72), new Vector2(230, 22), "Team-Modus:", 15, FontStyle.Bold, new Color(0.82f, 0.86f, 0.92f), TextAnchor.MiddleLeft);
+            string[] teamLabels = { "Solo (1er)", "Duo (2er)", "Trio (3er)", "Squad (4er)" };
+            TeamMode[] teamModes = { TeamMode.Solo, TeamMode.Duo, TeamMode.Trio, TeamMode.Squad };
+            for (int i = 0; i < 4; i++)
+            {
+                int idx = i;
+                float bx = (i - 1.5f) * 117f;
+                var tBtn = CreateButton($"Team_{i}", card.transform, new Vector2(bx, -104), new Vector2(109, 35), teamLabels[i], 13, new Color(0.20f, 0.23f, 0.29f), Color.white, () =>
+                {
+                    _selectedTeamMode = teamModes[idx];
+                    PlayerPrefs.SetInt("CR_TeamMode", (int)_selectedTeamMode);
+                    PlayerPrefs.Save();
+                    RefreshTeamButtons();
+                });
+                _teamBtnImgs[i] = tBtn.GetComponent<Image>();
+            }
+            RefreshTeamButtons();
+
+            // Left-Side Panel: Customization & Coin Shop
+            BuildLeftShopPanel();
+
+            // Right-Side Panel: 3 Rounded Tabs (Stats / Ranked / Online) in dark cavern basalt + mineshaft beams
+            GameObject sidePanel = CreateRoundedBox("SideStatsRankedPanel", _lobbyPanel.transform, new Vector2(468f, 0f), new Vector2(316f, 488f), new Color(0.08f, 0.09f, 0.12f, 0.96f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.18f, addShadow: true);
+            _sidePanelRt = sidePanel.GetComponent<RectTransform>();
+            DecorateMineshaftBox(sidePanel.transform, new Vector2(326f, 488f), includeLanterns: false);
+            var tabStatsBtn = CreateButton("TabStatsBtn", sidePanel.transform, new Vector2(-98f, 212f), new Vector2(93f, 36f), "Stats", 14, new Color(0.28f, 0.56f, 0.86f), Color.white, () => SwitchSideTab(0));
+            var tabRankedBtn = CreateButton("TabRankedBtn", sidePanel.transform, new Vector2(0f, 212f), new Vector2(93f, 36f), "Ranked", 14, new Color(0.20f, 0.23f, 0.29f), Color.white, () => SwitchSideTab(1));
+            var tabOnlineBtn = CreateButton("TabOnlineBtn", sidePanel.transform, new Vector2(98f, 212f), new Vector2(93f, 36f), "Online", 14, new Color(0.20f, 0.23f, 0.29f), Color.white, () => SwitchSideTab(2));
+            _statsTabBtnImg = tabStatsBtn.GetComponent<Image>();
+            _rankedTabBtnImg = tabRankedBtn.GetComponent<Image>();
+            _onlineTabBtnImg = tabOnlineBtn.GetComponent<Image>();
+
+            _statsTabContent = CreateRoundedBox("StatsTabContent", sidePanel.transform, new Vector2(0f, -22f), new Vector2(296f, 404f), new Color(0.08f, 0.10f, 0.14f, 0.90f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.06f);
+            CreateText("StatsHeader", _statsTabContent.transform, new Vector2(0f, 166f), new Vector2(266f, 30f), "KARRIERE-STATS", 18, FontStyle.Bold, new Color(0.92f, 0.94f, 0.98f), TextAnchor.MiddleCenter);
+            _careerStatsText = CreateText("CareerText", _statsTabContent.transform, new Vector2(0f, 10f), new Vector2(260f, 250f), "", 16, FontStyle.Normal, new Color(0.84f, 0.88f, 0.92f), TextAnchor.UpperCenter);
+
+            _rankedTabContent = CreateRoundedBox("RankedTabContent", sidePanel.transform, new Vector2(0f, -22f), new Vector2(296f, 404f), new Color(0.08f, 0.10f, 0.14f, 0.90f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.06f);
+            CreateText("RankedHeader", _rankedTabContent.transform, new Vector2(0f, 166f), new Vector2(266f, 30f), "RANKED FORTSCHRITT", 17, FontStyle.Bold, new Color(0.95f, 0.82f, 0.35f), TextAnchor.MiddleCenter);
+            _rankedTierText = CreateText("RankedTier", _rankedTabContent.transform, new Vector2(0f, 112f), new Vector2(260f, 38f), "Holz", 26, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+            _rankedPointsText = CreateText("RankedPts", _rankedTabContent.transform, new Vector2(0f, 74f), new Vector2(260f, 24f), "0 / 100 Punkte", 15, FontStyle.Bold, new Color(0.86f, 0.88f, 0.92f), TextAnchor.MiddleCenter);
+            GameObject rBarBg = CreateRoundedBox("RankedBarBg", _rankedTabContent.transform, new Vector2(0f, 44f), new Vector2(244f, 18f), new Color(0.05f, 0.07f, 0.10f, 1f), ProceduralAssetFactory.UiRoundedPillSprite);
+            rBarBg.AddComponent<Mask>().showMaskGraphic = true;
+            _rankedProgressFill = CreateFillBar(rBarBg.transform, new Color(0.96f, 0.76f, 0.22f));
+            _rankedDetailsText = CreateText("RankedDetails", _rankedTabContent.transform, new Vector2(0f, -54f), new Vector2(260f, 150f), "", 13, FontStyle.Normal, new Color(0.78f, 0.82f, 0.86f), TextAnchor.UpperCenter);
+            var cosBtn = CreateButton("CosmeticCycleBtn", _rankedTabContent.transform, new Vector2(0f, -162f), new Vector2(252f, 34f), "Ring: Standard", 13, new Color(0.22f, 0.27f, 0.36f), Color.white, CycleRankedCosmetic);
+            _cosmeticBtnText = cosBtn.GetComponentInChildren<Text>();
+            _rankedTabContent.SetActive(false);
+
+            _onlineTabContent = CreateRoundedBox("OnlineTabContent", sidePanel.transform, new Vector2(0f, -22f), new Vector2(296f, 404f), new Color(0.08f, 0.10f, 0.14f, 0.90f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.06f);
+            CreateText("OnlineHeader", _onlineTabContent.transform, new Vector2(0f, 166f), new Vector2(266f, 30f), "UNITY RELAY MULTIPLAYER", 15, FontStyle.Bold, new Color(0.42f, 0.88f, 0.98f), TextAnchor.MiddleCenter);
+            CreateButton("HostRelayBtn", _onlineTabContent.transform, new Vector2(0f, 114f), new Vector2(252f, 40f), "Lobby Hosten (Leader)", 14, new Color(0.20f, 0.64f, 0.44f), Color.white, async () =>
+            {
+                string pname = string.IsNullOrWhiteSpace(_nameInput.text) ? "Spieler_1" : _nameInput.text.Trim();
+                if (NetworkSessionManager.Instance != null)
+                    await NetworkSessionManager.Instance.StartHostRelayAsync(pname, _selectedTeamMode);
+                RefreshOnlinePanel();
+            });
+            _joinCodeInput = CreateInputField("JoinCodeInput", _onlineTabContent.transform, new Vector2(0f, 48f), new Vector2(252f, 38f), "", "Join-Code (z. B. AB12CD)");
+            CreateText("JoinLbl", _onlineTabContent.transform, new Vector2(0f, 76f), new Vector2(252f, 18f), "Join-Code eingeben:", 12, FontStyle.Normal, new Color(0.74f, 0.78f, 0.84f), TextAnchor.MiddleLeft);
+            CreateButton("JoinRelayBtn", _onlineTabContent.transform, new Vector2(0f, 0f), new Vector2(252f, 36f), "Per Code Beitreten", 14, new Color(0.26f, 0.54f, 0.88f), Color.white, async () =>
+            {
+                string pname = string.IsNullOrWhiteSpace(_nameInput.text) ? "Spieler_1" : _nameInput.text.Trim();
+                if (NetworkSessionManager.Instance != null)
+                    await NetworkSessionManager.Instance.JoinClientRelayAsync(pname, _joinCodeInput.text);
+                RefreshOnlinePanel();
+            });
+            CreateButton("LeaveRelayBtn", _onlineTabContent.transform, new Vector2(0f, -44f), new Vector2(252f, 32f), "Verbindung trennen", 12, new Color(0.48f, 0.22f, 0.24f), Color.white, () =>
+            {
+                NetworkSessionManager.Instance?.Disconnect();
+                RefreshOnlinePanel();
+            });
+            _onlineStatusText = CreateText("OnlineStatus", _onlineTabContent.transform, new Vector2(0f, -126f), new Vector2(260f, 108f), "", 12, FontStyle.Normal, new Color(0.84f, 0.88f, 0.92f), TextAnchor.UpperCenter);
+            _onlineTabContent.SetActive(false);
+
+            RefreshCareerStats();
+            RefreshRankedPanel();
+            RefreshOnlinePanel();
+            RefreshLeftShopPanel();
+            if (NetworkSessionManager.Instance != null)
+                NetworkSessionManager.Instance.OnSessionStateChanged += RefreshOnlinePanel;
+
+            // Primary Start Button (sleek rounded gold CTA)
+            CreateButton("PlayBtn", card.transform, new Vector2(0, -182), new Vector2(460, 58), "SPIEL STARTEN", 24, new Color(0.94f, 0.66f, 0.16f), new Color(0.09f, 0.10f, 0.13f), () =>
+            {
+                if (NetworkSessionManager.Instance != null && NetworkSessionManager.Instance.Role == NetSessionRole.Client)
+                {
+                    if (_onlineStatusText != null)
+                        _onlineStatusText.text = "Du bist als Client verbunden.\nDer Host startet das Match (oder 'Verbindung trennen').";
+                    return;
+                }
+                string pname = string.IsNullOrWhiteSpace(_nameInput.text) ? "Spieler_1" : _nameInput.text.Trim();
+                PlayerPrefs.SetString("CR_PlayerName", pname);
+                PlayerPrefs.Save();
+                GameManager.Instance.StartMatch(pname, _selectedDifficulty, _selectedTeamMode);
+            });
+
+            // Secondary Action Row: Shooting Range, Lobby Browser & Guide
+            CreateButton("RangeBtn", card.transform, new Vector2(-156, -254), new Vector2(146, 42), "Schießstand", 14, new Color(0.20f, 0.44f, 0.56f), Color.white, () =>
+            {
+                string pname = string.IsNullOrWhiteSpace(_nameInput.text) ? "Spieler_1" : _nameInput.text.Trim();
+                PlayerPrefs.SetString("CR_PlayerName", pname);
+                PlayerPrefs.Save();
+                GameManager.Instance.StartShootingRange();
+            });
+            CreateButton("BrowserBtn", card.transform, new Vector2(0, -254), new Vector2(146, 42), "Lobby-Browser", 14, new Color(0.22f, 0.48f, 0.36f), Color.white, OpenLobbyBrowser);
+            CreateButton("GuideBtn", card.transform, new Vector2(156, -254), new Vector2(146, 42), "Anleitung", 14, new Color(0.20f, 0.23f, 0.29f), new Color(0.90f, 0.92f, 0.96f), () =>
+            {
+                _guidePanel.SetActive(!_guidePanel.activeSelf);
+            });
+
+            BuildLobbyBrowserPanel();
+
+            // Rounded Guide Popover
+            _guidePanel = CreateRoundedBox("GuidePanel", _lobbyPanel.transform, new Vector2(0, 0), new Vector2(736, 556), new Color(0.11f, 0.13f, 0.17f, 0.97f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.12f, addShadow: true);
+            CreateText("GuideTitle", _guidePanel.transform, new Vector2(0, 225), new Vector2(660, 42), "Steuerung & Spielregeln", 26, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+            string info =
+                "STEUERUNG\n" +
+                "• WASD: Bewegen   |   Shift: Sprinten   |   Maus: Zielen & Schießen\n" +
+                "• E: Kisten öffnen & Waffen/Heilung aufheben (Munition automatisch)\n" +
+                "• 1 - 5 / Mausrad: Slot wechseln   |   R: Nachladen   |   G: Wegwerfen\n" +
+                "• TAB oder I: Verwaltungsinventar öffnen (Slots tauschen & Stats prüfen)\n\n" +
+                "WAFFENKATEGORIEN (17 Klassen & Spezialwaffen)\n" +
+                "Pistolen, Schwere Pistolen, Autopistolen, SMGs, Sturmgewehre, MGs, Miniguns,\n" +
+                "Einzelschussgewehre, DMRs, Scharfschützen, Schrotflinten, Flammenwerfer,\n" +
+                "Granatenwerfer, Raketenwerfer, Granaten, Schilde & Start-Nahkampf.\n" +
+                "• Spezial-Effekte: Brand, Kettenblitz, Rail-Durchschlag, Querschläger, Frost & Vampir!\n\n" +
+                "REGELN & SELTENHEITEN\n" +
+                "• Seltenheiten: Grau < Blau < Grün < Gelb < Rot < Lila < Gold\n" +
+                "• Start: 100 Leben / 0 Schild (Verbände, Tränke, Goldener Kelch 100/100, Overshield-Stim)\n" +
+                "• Karte & Sturm: Erste 30s zonenfrei — danach zieht die Zone über Städte, Dörfer & Camps\n" +
+                "• Line-of-Sight Fog & Radar: Schüsse in der Nähe pingen kurz auf der Minimap.";
+            CreateText("GuideBody", _guidePanel.transform, new Vector2(0, 5), new Vector2(660, 380), info, 15, FontStyle.Normal, new Color(0.84f, 0.87f, 0.91f), TextAnchor.UpperLeft);
+            CreateButton("CloseGuide", _guidePanel.transform, new Vector2(0, -215), new Vector2(220, 46), "Schließen", 18, new Color(0.30f, 0.34f, 0.40f), Color.white, () => _guidePanel.SetActive(false));
+            _guidePanel.SetActive(false);
+        }
+
+        private void RefreshTeamButtons()
+        {
+            TeamMode[] modes = { TeamMode.Solo, TeamMode.Duo, TeamMode.Trio, TeamMode.Squad };
+            for (int i = 0; i < 4; i++)
+            {
+                if (_teamBtnImgs[i] == null) continue;
+                bool active = _selectedTeamMode == modes[i];
+                _teamBtnImgs[i].color = active ? new Color(0.18f, 0.62f, 0.54f) : new Color(0.22f, 0.25f, 0.30f);
+            }
+        }
+
+        private void SwitchSideTab(int tabIndex)
+        {
+            bool showStats = tabIndex == 0;
+            bool showRanked = tabIndex == 1;
+            bool showOnline = tabIndex == 2;
+            if (_statsTabContent != null) _statsTabContent.SetActive(showStats);
+            if (_rankedTabContent != null) _rankedTabContent.SetActive(showRanked);
+            if (_onlineTabContent != null) _onlineTabContent.SetActive(showOnline);
+            if (_statsTabBtnImg != null) _statsTabBtnImg.color = showStats ? new Color(0.28f, 0.56f, 0.86f) : new Color(0.22f, 0.25f, 0.30f);
+            if (_rankedTabBtnImg != null) _rankedTabBtnImg.color = showRanked ? new Color(0.86f, 0.52f, 0.18f) : new Color(0.22f, 0.25f, 0.30f);
+            if (_onlineTabBtnImg != null) _onlineTabBtnImg.color = showOnline ? new Color(0.22f, 0.68f, 0.58f) : new Color(0.22f, 0.25f, 0.30f);
+            if (showOnline) RefreshOnlinePanel();
+        }
+
+        private void BuildLeftShopPanel()
+        {
+            GameObject leftPanel = CreateRoundedBox("LeftShopPanel", _lobbyPanel.transform, new Vector2(-468f, 0f), new Vector2(316f, 488f), new Color(0.08f, 0.09f, 0.12f, 0.96f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.18f, addShadow: true);
+            _leftShopPanelRt = leftPanel.GetComponent<RectTransform>();
+            DecorateMineshaftBox(leftPanel.transform, new Vector2(316f, 488f), includeLanterns: false);
+
+            CreateText("ShopHeader", leftPanel.transform, new Vector2(0f, 206f), new Vector2(276f, 28f), "AUSSEHEN & SHOP", 17, FontStyle.Bold, new Color(0.95f, 0.78f, 0.30f), TextAnchor.MiddleCenter);
+            GameObject coinPill = CreateRoundedBox("CoinPill", leftPanel.transform, new Vector2(0f, 174f), new Vector2(210f, 26f), new Color(0.96f, 0.72f, 0.16f, 0.18f), ProceduralAssetFactory.UiRoundedPillSprite);
+            _shopCoinsText = CreateText("CoinsTxt", coinPill.transform, Vector2.zero, new Vector2(198f, 22f), "COINS: 0", 13, FontStyle.Bold, new Color(1f, 0.84f, 0.28f), TextAnchor.MiddleCenter);
+
+            // Live Player Circle + Accessory Preview
+            GameObject prevBg = CreateRoundedBox("PreviewBg", leftPanel.transform, new Vector2(0f, 108f), new Vector2(92f, 92f), new Color(0.05f, 0.06f, 0.09f, 0.95f), ProceduralAssetFactory.UiRoundedCardSprite);
+            var prevOut = CreateBox("PrevOut", prevBg.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(62f, 62f), new Color(0.10f, 0.10f, 0.12f)).GetComponent<Image>();
+            prevOut.sprite = ProceduralAssetFactory.CircleSprite;
+            _shopPreviewCircle = CreateBox("PrevCircle", prevBg.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(54f, 54f), Color.white).GetComponent<Image>();
+            _shopPreviewCircle.sprite = ProceduralAssetFactory.CircleSprite;
+            _shopPreviewAcc = CreateBox("PrevAcc", prevBg.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 24f), new Vector2(26f, 20f), Color.white).GetComponent<Image>();
+            _shopPreviewAcc.sprite = ProceduralAssetFactory.UiCrownSprite;
+
+            // Color Selector
+            CreateText("ColorTitle", leftPanel.transform, new Vector2(0f, 44f), new Vector2(260f, 20f), "CHARAKTER-FARBE", 12, FontStyle.Bold, new Color(0.76f, 0.84f, 0.92f), TextAnchor.MiddleCenter);
+            CreateButton("ColPrev", leftPanel.transform, new Vector2(-106f, 16f), new Vector2(36f, 30f), "<", 15, new Color(0.20f, 0.23f, 0.29f), Color.white, () => { _shopBrowseColorIdx = (_shopBrowseColorIdx - 1 + CosmeticShopSystem.Colors.Length) % CosmeticShopSystem.Colors.Length; RefreshLeftShopPanel(); });
+            _shopColorNameText = CreateText("ColName", leftPanel.transform, new Vector2(0f, 16f), new Vector2(168f, 26f), "Kobalt-Blau", 13, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+            CreateButton("ColNext", leftPanel.transform, new Vector2(106f, 16f), new Vector2(36f, 30f), ">", 15, new Color(0.20f, 0.23f, 0.29f), Color.white, () => { _shopBrowseColorIdx = (_shopBrowseColorIdx + 1) % CosmeticShopSystem.Colors.Length; RefreshLeftShopPanel(); });
+            var colActBtn = CreateButton("ColAction", leftPanel.transform, new Vector2(0f, -22f), new Vector2(246f, 34f), "Ausgerüstet", 13, new Color(0.20f, 0.52f, 0.36f), Color.white, () =>
+            {
+                CosmeticShopSystem.TryBuyOrSelectColor(_shopBrowseColorIdx);
+                RefreshLeftShopPanel();
+            });
+            _shopColorActionImg = colActBtn.GetComponent<Image>();
+            _shopColorActionText = colActBtn.GetComponentInChildren<Text>();
+
+            // Accessory Selector
+            CreateText("AccTitle", leftPanel.transform, new Vector2(0f, -66f), new Vector2(260f, 20f), "ACCESSOIRE", 12, FontStyle.Bold, new Color(0.76f, 0.84f, 0.92f), TextAnchor.MiddleCenter);
+            CreateButton("AccPrev", leftPanel.transform, new Vector2(-106f, -94f), new Vector2(36f, 30f), "<", 15, new Color(0.20f, 0.23f, 0.29f), Color.white, () => { _shopBrowseAccIdx = (_shopBrowseAccIdx - 1 + CosmeticShopSystem.Accessories.Length) % CosmeticShopSystem.Accessories.Length; RefreshLeftShopPanel(); });
+            _shopAccNameText = CreateText("AccName", leftPanel.transform, new Vector2(0f, -94f), new Vector2(168f, 26f), "Keine", 13, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+            CreateButton("AccNext", leftPanel.transform, new Vector2(106f, -94f), new Vector2(36f, 30f), ">", 15, new Color(0.20f, 0.23f, 0.29f), Color.white, () => { _shopBrowseAccIdx = (_shopBrowseAccIdx + 1) % CosmeticShopSystem.Accessories.Length; RefreshLeftShopPanel(); });
+            var accActBtn = CreateButton("AccAction", leftPanel.transform, new Vector2(0f, -132f), new Vector2(246f, 34f), "Ausgerüstet", 13, new Color(0.20f, 0.52f, 0.36f), Color.white, () =>
+            {
+                CosmeticShopSystem.TryBuyOrSelectAccessory(_shopBrowseAccIdx);
+                RefreshLeftShopPanel();
+            });
+            _shopAccActionImg = accActBtn.GetComponent<Image>();
+            _shopAccActionText = accActBtn.GetComponentInChildren<Text>();
+
+            CreateText("CoinInfo", leftPanel.transform, new Vector2(0f, -186f), new Vector2(276f, 52f), "Coins durch Matches (+15), Kills (+8),\nSiege (+45) & Ranked-Siege (+15 bis +105)", 11, FontStyle.Normal, new Color(0.68f, 0.74f, 0.82f), TextAnchor.MiddleCenter);
+
+            _shopBrowseColorIdx = CosmeticShopSystem.Data.selectedColorIndex;
+            _shopBrowseAccIdx = CosmeticShopSystem.GetSelectedAccessoryIndex();
+        }
+
+        private void RefreshLeftShopPanel()
+        {
+            if (_shopCoinsText == null) return;
+            var data = CosmeticShopSystem.Data;
+            _shopCoinsText.text = $"COINS: {data.coins}";
+
+            var colOpt = CosmeticShopSystem.Colors[Mathf.Clamp(_shopBrowseColorIdx, 0, CosmeticShopSystem.Colors.Length - 1)];
+            if (_shopPreviewCircle != null) _shopPreviewCircle.color = colOpt.color;
+            if (_shopColorNameText != null)
+            {
+                _shopColorNameText.text = colOpt.name;
+                _shopColorNameText.color = colOpt.color;
+            }
+            bool colOwned = CosmeticShopSystem.IsColorUnlocked(_shopBrowseColorIdx);
+            bool colEquipped = data.selectedColorIndex == _shopBrowseColorIdx;
+            if (_shopColorActionText != null && _shopColorActionImg != null)
+            {
+                if (colEquipped) { _shopColorActionText.text = "Ausgerüstet"; _shopColorActionImg.color = new Color(0.18f, 0.54f, 0.38f); }
+                else if (colOwned) { _shopColorActionText.text = "Auswählen"; _shopColorActionImg.color = new Color(0.26f, 0.50f, 0.82f); }
+                else
+                {
+                    _shopColorActionText.text = $"Kaufen ({colOpt.price} Coins)";
+                    _shopColorActionImg.color = data.coins >= colOpt.price ? new Color(0.84f, 0.58f, 0.16f) : new Color(0.32f, 0.24f, 0.24f);
+                }
+            }
+
+            var accOpt = CosmeticShopSystem.Accessories[Mathf.Clamp(_shopBrowseAccIdx, 0, CosmeticShopSystem.Accessories.Length - 1)];
+            if (_shopAccNameText != null)
+            {
+                _shopAccNameText.text = accOpt.name;
+                _shopAccNameText.color = accOpt.previewColor;
+            }
+            if (_shopPreviewAcc != null)
+            {
+                _shopPreviewAcc.enabled = _shopBrowseAccIdx > 0;
+                _shopPreviewAcc.color = Color.white;
+                if (_shopBrowseAccIdx > 0)
+                    _shopPreviewAcc.sprite = ProceduralAssetFactory.GetAccessoryPreviewSprite(_shopBrowseAccIdx);
+                RectTransform rt = _shopPreviewAcc.rectTransform;
+                rt.localRotation = Quaternion.identity;
+                if (_shopBrowseAccIdx == 6 || _shopBrowseAccIdx == 9 || _shopBrowseAccIdx == 15 || _shopBrowseAccIdx == 16 || _shopBrowseAccIdx == 17)
+                {
+                    rt.anchoredPosition = Vector2.zero;
+                    rt.sizeDelta = new Vector2(58f, 58f);
+                }
+                else if (_shopBrowseAccIdx == 2 || _shopBrowseAccIdx == 11)
+                {
+                    rt.anchoredPosition = new Vector2(0f, 6f);
+                    rt.sizeDelta = new Vector2(36f, 24f);
+                }
+                else
+                {
+                    rt.anchoredPosition = new Vector2(0f, 22f);
+                    rt.sizeDelta = new Vector2(34f, 34f);
+                }
+            }
+            bool accOwned = CosmeticShopSystem.IsAccessoryUnlocked(_shopBrowseAccIdx);
+            bool accEquipped = data.selectedAccessoryIndex == _shopBrowseAccIdx;
+            if (_shopAccActionText != null && _shopAccActionImg != null)
+            {
+                if (accEquipped) { _shopAccActionText.text = "Ausgerüstet"; _shopAccActionImg.color = new Color(0.18f, 0.54f, 0.38f); }
+                else if (accOwned) { _shopAccActionText.text = "Auswählen"; _shopAccActionImg.color = new Color(0.26f, 0.50f, 0.82f); }
+                else
+                {
+                    _shopAccActionText.text = $"Kaufen ({accOpt.price} Coins)";
+                    _shopAccActionImg.color = data.coins >= accOpt.price ? new Color(0.84f, 0.58f, 0.16f) : new Color(0.32f, 0.24f, 0.24f);
+                }
+            }
+        }
+
+        private void RefreshOnlinePanel()
+        {
+            if (_onlineStatusText == null) return;
+            var net = NetworkSessionManager.Instance;
+            if (net == null)
+            {
+                _onlineStatusText.text = "Status: Offline";
+                return;
+            }
+            string relayState = net.IsRelayPackageActive ? "Relay SDK: Aktiv" : "Relay SDK: Setup im Editor-Menü";
+            string membersStr = net.LobbyMembers.Count > 0 ? "\nMitglieder: " + string.Join(", ", net.LobbyMembers) : "";
+            _onlineStatusText.text =
+                $"{net.StatusMessage}\n" +
+                $"Rolle: {net.Role}  •  Spieler: {net.ConnectedPlayersCount}\n" +
+                $"Lag-Compensation: 200ms Aktiv  •  {relayState}{membersStr}";
+            if (_lobbyBrowserPanel != null && _lobbyBrowserPanel.activeSelf)
+                RefreshLobbyBrowserList();
+        }
+
+        private void CycleRankedCosmetic()
+        {
+            int cur = RankedSystem.Data.selectedCosmeticTier;
+            for (int step = 1; step <= 8; step++)
+            {
+                int next = ((cur + 1 + step - 1) % 8) - 1; // -1..6
+                if (RankedSystem.IsCosmeticUnlocked(next))
+                {
+                    RankedSystem.SelectCosmetic(next);
+                    RefreshRankedPanel();
+                    return;
+                }
+            }
+        }
+
+        private void BuildLobbyBrowserPanel()
+        {
+            _lobbyBrowserPanel = CreateRoundedBox("LobbyBrowserPanel", _lobbyPanel.transform, Vector2.zero, new Vector2(620f, 480f), new Color(0.10f, 0.12f, 0.17f, 0.97f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.14f, addShadow: true);
+            CreateText("BrowserTitle", _lobbyBrowserPanel.transform, new Vector2(0f, 202f), new Vector2(560f, 34f), "MULTIPLAYER LOBBY-BROWSER (LAN & CODE)", 20, FontStyle.Bold, new Color(0.42f, 0.88f, 0.98f), TextAnchor.MiddleCenter);
+
+            var rowsGo = new GameObject("LobbyRows");
+            rowsGo.transform.SetParent(_lobbyBrowserPanel.transform, false);
+            var rRt = rowsGo.AddComponent<RectTransform>();
+            rRt.anchoredPosition = new Vector2(0f, 32f);
+            rRt.sizeDelta = new Vector2(560f, 240f);
+            _lobbyBrowserRowsRoot = rowsGo.transform;
+
+            _lobbyBrowserEmptyText = CreateText("EmptyLbl", _lobbyBrowserPanel.transform, new Vector2(0f, 32f), new Vector2(520f, 60f), "Suche nach Lobbys im lokalen Netzwerk...\nOder unten direkt per Join-Code beitreten.", 14, FontStyle.Normal, new Color(0.70f, 0.76f, 0.84f), TextAnchor.MiddleCenter);
+
+            _browserCodeInput = CreateInputField("BrowserCodeInput", _lobbyBrowserPanel.transform, new Vector2(-80f, -128f), new Vector2(340f, 40f), "", "Relay Join-Code eingeben...");
+            CreateButton("BrowserJoinCodeBtn", _lobbyBrowserPanel.transform, new Vector2(185f, -128f), new Vector2(160f, 40f), "Per Code Joinen", 14, new Color(0.24f, 0.56f, 0.88f), Color.white, async () =>
+            {
+                string pname = string.IsNullOrWhiteSpace(_nameInput.text) ? "Spieler_1" : _nameInput.text.Trim();
+                if (NetworkSessionManager.Instance != null)
+                    await NetworkSessionManager.Instance.JoinClientRelayAsync(pname, _browserCodeInput.text);
+                _lobbyBrowserPanel.SetActive(false);
+                SwitchSideTab(2);
+                RefreshOnlinePanel();
+            });
+
+            CreateButton("RefreshBrowserBtn", _lobbyBrowserPanel.transform, new Vector2(-120f, -190f), new Vector2(200f, 38f), "Aktualisieren", 14, new Color(0.22f, 0.48f, 0.36f), Color.white, RefreshLobbyBrowserList);
+            CreateButton("CloseBrowserBtn", _lobbyBrowserPanel.transform, new Vector2(120f, -190f), new Vector2(200f, 38f), "Schließen", 14, new Color(0.32f, 0.36f, 0.44f), Color.white, () => _lobbyBrowserPanel.SetActive(false));
+            _lobbyBrowserPanel.SetActive(false);
+        }
+
+        private void OpenLobbyBrowser()
+        {
+            NetworkSessionManager.Instance?.StartLanListener();
+            _lobbyBrowserPanel.SetActive(true);
+            RefreshLobbyBrowserList();
+        }
+
+        private void RefreshLobbyBrowserList()
+        {
+            if (_lobbyBrowserRowsRoot == null) return;
+            for (int i = _lobbyBrowserRowsRoot.childCount - 1; i >= 0; i--)
+                Destroy(_lobbyBrowserRowsRoot.GetChild(i).gameObject);
+
+            var net = NetworkSessionManager.Instance;
+            var list = net != null ? net.DiscoveredLobbies : null;
+            bool empty = list == null || list.Count == 0;
+            if (_lobbyBrowserEmptyText != null) _lobbyBrowserEmptyText.gameObject.SetActive(empty);
+            if (empty) return;
+
+            int max = Mathf.Min(list.Count, 5);
+            for (int i = 0; i < max; i++)
+            {
+                var lobby = list[i];
+                float y = 92f - i * 46f;
+                GameObject row = CreateRoundedBox($"LobbyRow_{i}", _lobbyBrowserRowsRoot, new Vector2(0f, y), new Vector2(548f, 40f), new Color(0.14f, 0.17f, 0.23f, 0.95f), ProceduralAssetFactory.UiRoundedCardSprite);
+                CreateText("Lbl", row.transform, new Vector2(-80f, 0f), new Vector2(360f, 32f), $"{lobby.hostName}  •  {lobby.modeName}  •  {lobby.playerCount} Sp.  [{lobby.joinCode}]", 13, FontStyle.Bold, Color.white, TextAnchor.MiddleLeft);
+                string code = lobby.joinCode;
+                CreateButton("JoinBtn", row.transform, new Vector2(198f, 0f), new Vector2(120f, 30f), "Beitreten", 13, new Color(0.22f, 0.64f, 0.42f), Color.white, async () =>
+                {
+                    string pname = string.IsNullOrWhiteSpace(_nameInput.text) ? "Spieler_1" : _nameInput.text.Trim();
+                    if (NetworkSessionManager.Instance != null)
+                        await NetworkSessionManager.Instance.JoinClientRelayAsync(pname, code);
+                    _lobbyBrowserPanel.SetActive(false);
+                    SwitchSideTab(2);
+                    RefreshOnlinePanel();
+                });
+            }
+        }
+
+        private void RefreshRankedPanel()
+        {
+            if (_rankedTierText == null) return;
+            var tier = RankedSystem.CurrentTier;
+            var data = RankedSystem.Data;
+            Color col = RankedSystem.GetTierColor(tier);
+            _rankedTierText.text = RankedSystem.GetTierDisplayName(tier).ToUpper();
+            _rankedTierText.color = col;
+            _rankedPointsText.text = $"{data.points} / 100 Punkte";
+            if (_rankedProgressFill != null)
+            {
+                _rankedProgressFill.fillAmount = Mathf.Clamp01(data.points / 100f);
+                _rankedProgressFill.color = col;
+            }
+            if (_rankedDetailsText != null)
+            {
+                RankedSystem.GetTierScoring(tier, out int kPts, out int sPts, out int wPts, out int dMin, out int dMax);
+                string deathStr = dMax <= 0 ? "0 (Welpenschutz)" : $"-{dMin} bis -{dMax}";
+                _rankedDetailsText.text =
+                    $"Ranked-Matches: {data.rankedMatches}\n" +
+                    $"Ranked-Siege: {data.rankedWins}\n" +
+                    $"Ranked-Kills: {data.rankedKills}\n\n" +
+                    $"Punkte-Regeln ({RankedSystem.GetTierDisplayName(tier)}):\n" +
+                    $"• Kill: +{kPts}   • Überleben: +{sPts}\n" +
+                    $"• Win: +{wPts}   • Tod: {deathStr}";
+            }
+            if (_cosmeticBtnText != null)
+            {
+                int sel = RankedSystem.Data.selectedCosmeticTier;
+                _cosmeticBtnText.text = $"Ring-Skin: {RankedSystem.GetCosmeticName(sel)}";
+                _cosmeticBtnText.color = sel >= 0 ? RankedSystem.GetCosmeticColor(sel) : Color.white;
+            }
+        }
+
+        private void RefreshDifficultyButtons()
+        {
+            for (int i = 0; i < 6; i++)
+            {
+                if (_diffBtnImgs[i] == null) continue;
+                bool active = (int)_selectedDifficulty == i;
+                Color activeCol = i == (int)BotDifficulty.Pro
+                    ? new Color(0.86f, 0.30f, 0.22f)
+                    : (i == (int)BotDifficulty.Ranked ? new Color(0.88f, 0.54f, 0.18f) : new Color(0.28f, 0.56f, 0.86f));
+                _diffBtnImgs[i].color = active ? activeCol : new Color(0.22f, 0.25f, 0.30f);
+            }
+            if (_diffDescText != null)
+            {
+                _diffDescText.text = _selectedDifficulty switch
+                {
+                    BotDifficulty.Entspannt => "Entspannt: Gemütliche Bots (Fortnite-Bot Niveau)",
+                    BotDifficulty.Normal => "Normal: Ausgewogene Gegner wie durchschnittliche Spieler",
+                    BotDifficulty.Schwitzer => "Schwitzer: Schnelle Reaktion & Taktik (ohne Aimbot)",
+                    BotDifficulty.Pro => "Pro: E-Sport-Niveau — Vorhalten, Cover-Peeking & Jiggle-Strafe",
+                    BotDifficulty.Mixed => "Mixed: Gemischte KI-Stärken von Entspannt bis Pro",
+                    BotDifficulty.Ranked => $"Ranked ({RankedSystem.GetTierDisplayName(RankedSystem.CurrentTier)}): KI skaliert mit deinem Rang",
+                    _ => ""
+                };
+            }
+        }
+
+        // =====================================================================
+        // IN-GAME HUD & MINIMAP
+        // =====================================================================
+        private void BuildHud()
+        {
+            _hudPanel = CreatePanel("HudPanel", _canvas.transform, Vector2.zero, Vector2.one, Color.clear);
+            _hudPanel.GetComponent<Image>().raycastTarget = false;
+
+            // Fullscreen Damage Vignette Overlay (underneath HUD panels)
+            GameObject vigObj = CreatePanel("DamageVignette", _hudPanel.transform, Vector2.zero, Vector2.one, new Color(0.88f, 0.10f, 0.10f, 0f));
+            _damageVignetteImg = vigObj.GetComponent<Image>();
+            _damageVignetteImg.sprite = ProceduralAssetFactory.VignetteSprite;
+            _damageVignetteImg.raycastTarget = false;
+
+            // Dynamic Hitmarker X-Reticle
+            GameObject hmObj = new GameObject("Hitmarker");
+            hmObj.transform.SetParent(_hudPanel.transform, false);
+            var hmRt = hmObj.AddComponent<RectTransform>();
+            hmRt.sizeDelta = new Vector2(36, 36);
+            _hitmarkerImg = hmObj.AddComponent<Image>();
+            _hitmarkerImg.sprite = ProceduralAssetFactory.HitmarkerSprite;
+            _hitmarkerImg.color = new Color(1f, 1f, 1f, 0f);
+            _hitmarkerImg.raycastTarget = false;
+            _hitmarkerImg.enabled = false;
+
+            // Dynamic Tactical Crosshair
+            GameObject chObj = new GameObject("DynamicCrosshair");
+            chObj.transform.SetParent(_hudPanel.transform, false);
+            _crosshairRoot = chObj.AddComponent<RectTransform>();
+            _crosshairRoot.sizeDelta = new Vector2(40, 40);
+
+            _chDotImg = CreateCrosshairPiece("Dot", _crosshairRoot, Vector2.zero, new Vector2(3.5f, 3.5f), ProceduralAssetFactory.UiRoundedPillSprite);
+            _chTop = CreateCrosshairPiece("Top", _crosshairRoot, new Vector2(0, 10), new Vector2(2.5f, 9f), ProceduralAssetFactory.UiRoundedPillSprite).rectTransform;
+            _chBottom = CreateCrosshairPiece("Bottom", _crosshairRoot, new Vector2(0, -10), new Vector2(2.5f, 9f), ProceduralAssetFactory.UiRoundedPillSprite).rectTransform;
+            _chLeft = CreateCrosshairPiece("Left", _crosshairRoot, new Vector2(-10, 0), new Vector2(9f, 2.5f), ProceduralAssetFactory.UiRoundedPillSprite).rectTransform;
+            _chRight = CreateCrosshairPiece("Right", _crosshairRoot, new Vector2(10, 0), new Vector2(9f, 2.5f), ProceduralAssetFactory.UiRoundedPillSprite).rectTransform;
+            _chTickImgs[0] = _chTop.GetComponent<Image>();
+            _chTickImgs[1] = _chBottom.GetComponent<Image>();
+            _chTickImgs[2] = _chLeft.GetComponent<Image>();
+            _chTickImgs[3] = _chRight.GetComponent<Image>();
+
+            // Directional Damage Indicator arrow orbiting crosshair
+            GameObject dmgDirObj = new GameObject("DamageDirIndicator");
+            dmgDirObj.transform.SetParent(_hudPanel.transform, false);
+            _damageDirRt = dmgDirObj.AddComponent<RectTransform>();
+            _damageDirRt.sizeDelta = new Vector2(30f, 30f);
+            _damageDirImg = dmgDirObj.AddComponent<Image>();
+            _damageDirImg.sprite = ProceduralAssetFactory.UiRoundedPillSprite;
+            _damageDirImg.color = new Color(1f, 0.16f, 0.16f, 0f);
+            _damageDirImg.raycastTarget = false;
+            _damageDirImg.enabled = false;
+
+            // Dash & Bush Stealth Badges (Bottom-Left above Vitals)
+            GameObject dashChip = CreateRoundedBox("DashBadge", _hudPanel.transform, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(114f, 118f), new Vector2(188f, 24f), new Color(0.06f, 0.08f, 0.11f, 0.84f), ProceduralAssetFactory.UiRoundedPillSprite);
+            _dashStatusText = CreateText("DashTxt", dashChip.transform, Vector2.zero, new Vector2(176f, 20f), "[SPACE] Dash Bereit", 11, FontStyle.Bold, new Color(0.50f, 0.90f, 1f), TextAnchor.MiddleCenter);
+
+            _bushBadgeObj = CreateRoundedBox("BushBadge", _hudPanel.transform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 128f), new Vector2(176f, 24f), new Color(0.10f, 0.28f, 0.14f, 0.88f), ProceduralAssetFactory.UiRoundedPillSprite);
+            CreateText("BushTxt", _bushBadgeObj.transform, Vector2.zero, new Vector2(164f, 20f), "IM BUSCH VERSTECKT", 11, FontStyle.Bold, new Color(0.62f, 1f, 0.65f), TextAnchor.MiddleCenter);
+            _bushBadgeObj.SetActive(false);
+
+            // Spectator Banner (Top-Center when dead / spectating)
+            _spectatorBannerObj = CreateRoundedBox("SpectatorBanner", _hudPanel.transform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -68f), new Vector2(410f, 36f), new Color(0.08f, 0.10f, 0.15f, 0.92f), ProceduralAssetFactory.UiRoundedPillSprite);
+            _spectatorBannerText = CreateText("SpecTxt", _spectatorBannerObj.transform, Vector2.zero, new Vector2(390f, 28f), "Zuschauen  •  A/D Wechseln", 13, FontStyle.Bold, new Color(0.96f, 0.84f, 0.36f), TextAnchor.MiddleCenter);
+            _spectatorBannerObj.SetActive(false);
+
+            // Kill / Elimination Pop-up Banner
+            _killBannerObj = CreateRoundedBox("KillBanner", _hudPanel.transform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -124f), new Vector2(340f, 56f), new Color(0.09f, 0.10f, 0.14f, 0.94f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.22f, addShadow: true);
+            _killBannerRt = _killBannerObj.GetComponent<RectTransform>();
+            _killBannerBg = _killBannerObj.GetComponent<Image>();
+            _killBannerCg = _killBannerObj.AddComponent<CanvasGroup>();
+            _killBannerTitleText = CreateText("KillTitle", _killBannerObj.transform, new Vector2(0f, 10f), new Vector2(320f, 24f), "ELIMINIERT!", 16, FontStyle.Bold, new Color(1f, 0.82f, 0.24f), TextAnchor.MiddleCenter);
+            _killBannerSubText = CreateText("KillSub", _killBannerObj.transform, new Vector2(0f, -12f), new Vector2(320f, 20f), "", 12, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+            _killBannerObj.SetActive(false);
+
+            // Shooting Range Control Bar (Top-Center in Shooting Range)
+            _shootingRangeBar = CreateRoundedBox("ShootingRangeBar", _hudPanel.transform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -34f), new Vector2(560f, 44f), new Color(0.08f, 0.10f, 0.15f, 0.94f), ProceduralAssetFactory.UiRoundedCardSprite);
+            CreateButton("RangePrevWpn", _shootingRangeBar.transform, new Vector2(-225f, 0f), new Vector2(44f, 30f), "<", 16, new Color(0.24f, 0.28f, 0.36f), Color.white, () => CycleRangeWeapon(-1));
+            _rangeWeaponLabel = CreateText("RangeWpnLbl", _shootingRangeBar.transform, new Vector2(-95f, 0f), new Vector2(205f, 30f), "AR M4 • Schwarz-Weiß", 13, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+            CreateButton("RangeNextWpn", _shootingRangeBar.transform, new Vector2(35f, 0f), new Vector2(44f, 30f), ">", 16, new Color(0.24f, 0.28f, 0.36f), Color.white, () => CycleRangeWeapon(1));
+            CreateButton("RangeRarityBtn", _shootingRangeBar.transform, new Vector2(128f, 0f), new Vector2(118f, 30f), "Rarity", 12, new Color(0.32f, 0.24f, 0.46f), Color.white, CycleRangeRarity);
+            CreateButton("RangeExitBtn", _shootingRangeBar.transform, new Vector2(232f, 0f), new Vector2(76f, 30f), "Lobby", 12, new Color(0.62f, 0.22f, 0.24f), Color.white, () => GameManager.Instance.ReturnToLobby());
+            _shootingRangeBar.SetActive(false);
+
+            // Roguelike 4-Kill Augment Picker Overlay (1, 2, 3 or Click)
+            _augmentPickerPanel = CreateRoundedBox("AugmentPicker", _hudPanel.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 165f), new Vector2(676f, 206f), new Color(0.07f, 0.08f, 0.12f, 0.95f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.22f, addShadow: true);
+            CreateText("AugHeader", _augmentPickerPanel.transform, new Vector2(0f, 80f), new Vector2(640f, 28f), "KILL-MEILENSTEIN!  WÄHLE EIN AUGMENT  ([1] [2] [3] oder Klick)", 14, FontStyle.Bold, new Color(0.98f, 0.80f, 0.30f), TextAnchor.MiddleCenter);
+            for (int i = 0; i < 3; i++)
+            {
+                int optIdx = i;
+                float cx = (i - 1) * 216f;
+                GameObject augCard = CreateRoundedBox($"AugCard_{i}", _augmentPickerPanel.transform, new Vector2(cx, -14f), new Vector2(204f, 138f), new Color(0.13f, 0.15f, 0.20f, 0.96f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.14f);
+                _augCardBg[i] = augCard.GetComponent<Image>();
+                var aBtn = augCard.AddComponent<Button>();
+                aBtn.onClick.AddListener(() => _boundPlayer?.ChooseAugmentOption(optIdx));
+
+                GameObject kBadge = CreateRoundedBox($"AugKey_{i}", augCard.transform, new Vector2(-78f, 48f), new Vector2(26f, 22f), new Color(0.05f, 0.06f, 0.09f, 0.95f), ProceduralAssetFactory.UiRoundedPillSprite);
+                CreateText($"AugKeyLbl_{i}", kBadge.transform, Vector2.zero, new Vector2(22f, 18f), (i + 1).ToString(), 12, FontStyle.Bold, new Color(0.98f, 0.82f, 0.34f), TextAnchor.MiddleCenter);
+                _augRankText[i] = CreateText($"AugRank_{i}", augCard.transform, new Vector2(30f, 48f), new Vector2(118f, 20f), "NEU", 11, FontStyle.Bold, new Color(0.45f, 0.95f, 0.65f), TextAnchor.MiddleRight);
+                _augTitleText[i] = CreateText($"AugTitle_{i}", augCard.transform, new Vector2(0f, 14f), new Vector2(188f, 28f), "", 15, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+                _augDescText[i] = CreateText($"AugDesc_{i}", augCard.transform, new Vector2(0f, -26f), new Vector2(186f, 48f), "", 12, FontStyle.Normal, new Color(0.84f, 0.88f, 0.94f), TextAnchor.MiddleCenter);
+            }
+            _augmentPickerPanel.SetActive(false);
+
+            // Top-Right: Minimap with compass + Telemetry Pills
+            GameObject mapFrame = CreateRoundedBox("MinimapFrame", _hudPanel.transform, new Vector2(1, 1), new Vector2(1, 1), new Vector2(-122, -122), new Vector2(214, 214), new Color(0.05f, 0.06f, 0.09f, 0.94f), ProceduralAssetFactory.UiRoundedCardSprite, addShadow: true);
+            GameObject mapRawObj = new GameObject("MinimapRaw");
+            mapRawObj.transform.SetParent(mapFrame.transform, false);
+            var rawRt = mapRawObj.AddComponent<RectTransform>();
+            rawRt.sizeDelta = new Vector2(192, 192);
+            var rawImg = mapRawObj.AddComponent<RawImage>();
+            rawImg.color = new Color(1f, 1f, 1f, 0.96f);
+            _minimap = gameObject.AddComponent<MinimapRenderer>();
+            _minimap.Initialize(rawImg, _font);
+            GameObject northChip = CreateRoundedBox("NorthChip", mapFrame.transform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -6f), new Vector2(24f, 16f), new Color(0.08f, 0.10f, 0.14f, 0.98f), ProceduralAssetFactory.UiRoundedPillSprite);
+            CreateText("NorthTxt", northChip.transform, Vector2.zero, new Vector2(22f, 16f), "N", 10, FontStyle.Bold, new Color(0.96f, 0.78f, 0.28f), TextAnchor.MiddleCenter);
+
+            GameObject fpsPill = CreateRoundedBox("FpsPill", _hudPanel.transform, new Vector2(0, 1), new Vector2(0, 1), new Vector2(66, -24), new Vector2(92, 24), new Color(0.05f, 0.06f, 0.09f, 0.90f), ProceduralAssetFactory.UiRoundedPillSprite);
+            _fpsText = CreateText("FpsText", fpsPill.transform, Vector2.zero, new Vector2(84, 22), "FPS: 60", 12, FontStyle.Bold, new Color(0.72f, 0.96f, 0.64f, 0.96f), TextAnchor.MiddleCenter);
+            _showFps = PlayerPrefs.GetInt("CR_ShowFps", 1) == 1;
+            fpsPill.SetActive(_showFps);
+
+            // Top-Left: Team Roster Cards (Duo/Trio/Squad)
+            for (int m = 0; m < 3; m++)
+            {
+                GameObject mCard = CreateRoundedBox($"MateCard_{m}", _hudPanel.transform, new Vector2(0, 1), new Vector2(0, 1), new Vector2(124f, -60f - m * 36f), new Vector2(208f, 30f), new Color(0.05f, 0.06f, 0.09f, 0.92f), ProceduralAssetFactory.UiRoundedPillSprite, addShadow: true);
+                _mateCards[m] = mCard;
+                _mateNames[m] = CreateText($"MateName_{m}", mCard.transform, new Vector2(-46f, 6f), new Vector2(104f, 16f), "", 11, FontStyle.Bold, new Color(0.86f, 0.94f, 1.0f), TextAnchor.MiddleLeft);
+                GameObject mHpBg = CreateRoundedBox($"MateHpBg_{m}", mCard.transform, new Vector2(0f, -6f), new Vector2(182f, 6f), new Color(0.03f, 0.04f, 0.06f, 0.95f), ProceduralAssetFactory.UiRoundedPillSprite);
+                mHpBg.AddComponent<Mask>().showMaskGraphic = true;
+                _mateHpFills[m] = CreateFillBar(mHpBg.transform, new Color(0.24f, 0.82f, 0.42f));
+                GameObject mShBg = CreateRoundedBox($"MateShBg_{m}", mCard.transform, new Vector2(46f, 6f), new Vector2(84f, 5f), new Color(0.03f, 0.04f, 0.06f, 0.95f), ProceduralAssetFactory.UiRoundedPillSprite);
+                mShBg.AddComponent<Mask>().showMaskGraphic = true;
+                _mateShieldFills[m] = CreateFillBar(mShBg.transform, new Color(0.96f, 0.28f, 0.74f));
+                mCard.SetActive(false);
+            }
+
+            GameObject infoStrip = CreateRoundedBox("ZoneInfoBox", _hudPanel.transform, new Vector2(1, 1), new Vector2(1, 1), new Vector2(-122, -264), new Vector2(214, 62), new Color(0.05f, 0.06f, 0.09f, 0.92f), ProceduralAssetFactory.UiRoundedCardSprite, addShadow: true);
+            _zoneTimerText = CreateText("ZoneTimer", infoStrip.transform, new Vector2(0, 14), new Vector2(198, 22), "Phase 1 • 0:25", 13, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+            GameObject aliveChip = CreateRoundedBox("AliveChip", infoStrip.transform, new Vector2(-50, -13), new Vector2(96, 22), new Color(0.96f, 0.78f, 0.22f, 0.18f), ProceduralAssetFactory.UiRoundedPillSprite);
+            _aliveText = CreateText("AliveTxt", aliveChip.transform, Vector2.zero, new Vector2(88, 20), "50 Übrig", 12, FontStyle.Bold, new Color(0.98f, 0.86f, 0.34f), TextAnchor.MiddleCenter);
+            GameObject killsChip = CreateRoundedBox("KillsChip", infoStrip.transform, new Vector2(50, -13), new Vector2(96, 22), new Color(0.92f, 0.30f, 0.32f, 0.20f), ProceduralAssetFactory.UiRoundedPillSprite);
+            _killsText = CreateText("KillsTxt", killsChip.transform, Vector2.zero, new Vector2(88, 20), "0 Kills", 12, FontStyle.Bold, new Color(0.96f, 0.94f, 0.96f), TextAnchor.MiddleCenter);
+
+            // Top-Left: Kill Feed with readable shadow
+            _killFeedText = CreateText("KillFeed", _hudPanel.transform, new Vector2(0, 0), new Vector2(440, 120), "", 14, FontStyle.Bold, new Color(0.95f, 0.96f, 0.98f, 0.92f), TextAnchor.UpperLeft);
+            var kfRt = _killFeedText.GetComponent<RectTransform>();
+            kfRt.anchorMin = new Vector2(0, 1);
+            kfRt.anchorMax = new Vector2(0, 1);
+            kfRt.anchoredPosition = new Vector2(240, -196);
+            var kfShadow = _killFeedText.gameObject.AddComponent<Shadow>();
+            kfShadow.effectColor = new Color(0f, 0f, 0f, 0.75f);
+            kfShadow.effectDistance = new Vector2(1f, -1f);
+
+            // Center-Bottom: Rounded [E] Prompt & Pill Action Cast Bar
+            _interactPromptBox = CreateRoundedBox("InteractPrompt", _hudPanel.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 132), new Vector2(420, 40), new Color(0.05f, 0.06f, 0.09f, 0.92f), ProceduralAssetFactory.UiRoundedPillSprite, addShadow: true);
+            _interactPromptText = CreateText("PromptTxt", _interactPromptBox.transform, Vector2.zero, new Vector2(394, 34), "[E] Kiste öffnen", 15, FontStyle.Bold, new Color(1f, 0.88f, 0.35f), TextAnchor.MiddleCenter);
+            _interactPromptBox.SetActive(false);
+
+            _actionBarRoot = CreateRoundedBox("ActionBar", _hudPanel.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 84), new Vector2(276, 26), new Color(0.05f, 0.06f, 0.09f, 0.94f), ProceduralAssetFactory.UiRoundedPillSprite, addShadow: true);
+            _actionBarRoot.AddComponent<Mask>().showMaskGraphic = true;
+            _actionBarFill = CreateFillBar(_actionBarRoot.transform, new Color(0.95f, 0.80f, 0.25f));
+            _actionBarText = CreateText("ActionTxt", _actionBarRoot.transform, Vector2.zero, new Vector2(256, 22), "Nachladen...", 13, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+            _actionBarRoot.SetActive(false);
+
+            // Bottom-Left: Pro Dark Vitals Card with tagged pill bars
+            GameObject vitals = CreateRoundedBox("Vitals", _hudPanel.transform, new Vector2(0, 0), new Vector2(0, 0), new Vector2(222, 56), new Vector2(404, 72), new Color(0.05f, 0.06f, 0.09f, 0.92f), ProceduralAssetFactory.UiRoundedCardSprite, addShadow: true);
+            _vitalsBgImg = vitals.GetComponent<Image>();
+
+            CreateText("OvTag", vitals.transform, new Vector2(-166, 23), new Vector2(46, 12), "OV", 10, FontStyle.Bold, new Color(0.86f, 0.56f, 1f), TextAnchor.MiddleLeft);
+            GameObject overBg = CreateRoundedBox("OvershieldBg", vitals.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(22, 23), new Vector2(326, 7), new Color(0.02f, 0.03f, 0.05f, 0.95f), ProceduralAssetFactory.UiRoundedPillSprite);
+            overBg.AddComponent<Mask>().showMaskGraphic = true;
+            _overshieldFill = CreateFillBar(overBg.transform, new Color(0.86f, 0.42f, 1.00f, 1f));
+            _overshieldFill.fillAmount = 0f;
+
+            CreateText("ShdTag", vitals.transform, new Vector2(-166, 7), new Vector2(46, 16), "SHD", 11, FontStyle.Bold, new Color(0.98f, 0.44f, 0.82f), TextAnchor.MiddleLeft);
+            GameObject shieldBg = CreateRoundedBox("ShieldBg", vitals.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(22, 7), new Vector2(326, 16), new Color(0.02f, 0.03f, 0.05f, 0.95f), ProceduralAssetFactory.UiRoundedPillSprite);
+            shieldBg.AddComponent<Mask>().showMaskGraphic = true;
+            _shieldFill = CreateFillBar(shieldBg.transform, new Color(0.96f, 0.28f, 0.74f));
+            _shieldText = CreateText("ShieldVal", shieldBg.transform, Vector2.zero, new Vector2(314, 16), "0 / 100", 12, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+
+            CreateText("HpTag", vitals.transform, new Vector2(-166, -16), new Vector2(46, 18), "HP", 12, FontStyle.Bold, new Color(0.36f, 0.90f, 0.48f), TextAnchor.MiddleLeft);
+            GameObject hpBg = CreateRoundedBox("HpBg", vitals.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(22, -16), new Vector2(326, 20), new Color(0.02f, 0.03f, 0.05f, 0.95f), ProceduralAssetFactory.UiRoundedPillSprite);
+            hpBg.AddComponent<Mask>().showMaskGraphic = true;
+            _hpFill = CreateFillBar(hpBg.transform, new Color(0.24f, 0.78f, 0.34f));
+            _hpText = CreateText("HpVal", hpBg.transform, Vector2.zero, new Vector2(314, 18), "100 / 100", 13, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+
+            // Bottom-Right: Active Weapon Pill + Rounded 5-Slot Hotbar
+            _activeWeaponPill = CreateRoundedBox("ActiveWeaponPill", _hudPanel.transform, new Vector2(1, 0), new Vector2(1, 0), new Vector2(-148, 114), new Vector2(256, 30), new Color(0.05f, 0.06f, 0.09f, 0.92f), ProceduralAssetFactory.UiRoundedPillSprite, addShadow: true);
+            GameObject rDot = CreateRoundedBox("ActiveDot", _activeWeaponPill.transform, new Vector2(-112, 0), new Vector2(10, 10), Color.white, ProceduralAssetFactory.UiRoundedPillSprite);
+            _activeWeaponRarityDot = rDot.GetComponent<Image>();
+            _activeWeaponNameText = CreateText("ActiveWName", _activeWeaponPill.transform, new Vector2(-24, 0), new Vector2(154, 24), "", 13, FontStyle.Bold, Color.white, TextAnchor.MiddleLeft);
+            _activeWeaponAmmoText = CreateText("ActiveWAmmo", _activeWeaponPill.transform, new Vector2(82, 0), new Vector2(76, 24), "", 13, FontStyle.Bold, new Color(0.98f, 0.86f, 0.36f), TextAnchor.MiddleRight);
+
+            GameObject hotbar = CreateBox("Hotbar", _hudPanel.transform, new Vector2(1, 0), new Vector2(1, 0), new Vector2(-254, 54), new Vector2(468, 88), Color.clear);
+            for (int i = 0; i < InventorySystem.SlotCount; i++)
+            {
+                int slotIdx = i;
+                float x = (i - 2) * 92f;
+                GameObject slotGo = CreateRoundedBox($"Slot_{i}", hotbar.transform, new Vector2(x, 0), new Vector2(84, 78), new Color(0.05f, 0.06f, 0.09f, 0.90f), ProceduralAssetFactory.UiRoundedCardSprite, addShadow: true);
+                _slotRts[i] = slotGo.GetComponent<RectTransform>();
+                _slotBg[i] = slotGo.GetComponent<Image>();
+                var slotOutline = slotGo.AddComponent<Outline>();
+                slotOutline.effectColor = new Color(0.28f, 0.32f, 0.38f, 0.55f);
+                slotOutline.effectDistance = new Vector2(1.8f, 1.8f);
+                _slotOutline[i] = slotOutline;
+
+                var clickHandler = slotGo.AddComponent<HotbarSlotClickHandler>();
+                clickHandler.Init(() =>
+                {
+                    if (_boundPlayer != null) _boundPlayer.Inventory.SelectSlot(slotIdx);
+                }, () =>
+                {
+                    if (_boundPlayer != null)
+                        _boundPlayer.Inventory.SwapSlots(_boundPlayer.Inventory.activeSlotIndex, slotIdx);
+                });
+
+                GameObject auraGo = CreateBox("RarityAura", slotGo.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, 3), new Vector2(72, 54), Color.clear);
+                _slotRarityAura[i] = auraGo.GetComponent<Image>();
+                _slotRarityAura[i].sprite = ProceduralAssetFactory.SoftGlowSprite;
+                _slotRarityAura[i].raycastTarget = false;
+
+                GameObject bar = CreateRoundedBox("Rarity", slotGo.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 5), new Vector2(68, 5), Color.clear, ProceduralAssetFactory.UiRoundedPillSprite);
+                _slotRarityBar[i] = bar.GetComponent<Image>();
+
+                GameObject iconGo = new GameObject("Icon");
+                iconGo.transform.SetParent(slotGo.transform, false);
+                var iconRt = iconGo.AddComponent<RectTransform>();
+                iconRt.sizeDelta = new Vector2(62, 34);
+                iconRt.anchoredPosition = new Vector2(0, 3);
+                _slotIcon[i] = iconGo.AddComponent<Image>();
+                _slotIcon[i].preserveAspect = true;
+                _slotIcon[i].enabled = false;
+
+                GameObject keyChip = CreateRoundedBox($"KeyChip_{i}", slotGo.transform, new Vector2(-28, 26), new Vector2(18, 17), new Color(0.04f, 0.05f, 0.08f, 0.85f), ProceduralAssetFactory.UiRoundedPillSprite);
+                CreateText($"Key_{i}", keyChip.transform, Vector2.zero, new Vector2(18, 16), (i + 1).ToString(), 11, FontStyle.Bold, new Color(0.82f, 0.86f, 0.92f), TextAnchor.MiddleCenter);
+                _slotAmmoText[i] = CreateText($"Ammo_{i}", slotGo.transform, new Vector2(14, 25), new Vector2(48, 18), "", 12, FontStyle.Bold, Color.white, TextAnchor.MiddleRight);
+                _slotNameText[i] = CreateText($"Name_{i}", slotGo.transform, new Vector2(0, -21), new Vector2(78, 20), "", 10, FontStyle.Normal, new Color(0.88f, 0.90f, 0.92f), TextAnchor.MiddleCenter);
+            }
+        }
+
+        // =====================================================================
+        // 5-SLOT INVENTORY MANAGEMENT OVERLAY (TAB / I)
+        // =====================================================================
+        private void BuildInventoryPanel()
+        {
+            _inventoryPanel = CreateRoundedBox("InventoryPanel", _canvas.transform, Vector2.zero, new Vector2(716, 498), new Color(0.09f, 0.11f, 0.15f, 0.92f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.12f, addShadow: true);
+            CreateText("InvTitle", _inventoryPanel.transform, new Vector2(0, 212), new Vector2(660, 36), "INVENTAR & AUGMENTS (TAB zum Schließen)", 22, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+            CreateText("InvHint", _inventoryPanel.transform, new Vector2(0, 182), new Vector2(660, 24), "Klicke auf zwei Slots um sie zu tauschen (Rechtsklick in Hotbar tauscht direkt)", 13, FontStyle.Normal, new Color(0.72f, 0.76f, 0.82f), TextAnchor.MiddleCenter);
+
+            for (int i = 0; i < InventorySystem.SlotCount; i++)
+            {
+                int slotIdx = i;
+                float x = (i - 2) * 128f;
+                GameObject sBox = CreateRoundedBox($"InvSlot_{i}", _inventoryPanel.transform, new Vector2(x, 94), new Vector2(114, 114), new Color(0.16f, 0.19f, 0.25f, 0.90f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.10f);
+                _invSlotBg[i] = sBox.GetComponent<Image>();
+
+                var btn = sBox.AddComponent<Button>();
+                btn.onClick.AddListener(() => OnInventorySlotClicked(slotIdx));
+
+                GameObject ic = new GameObject("Icon");
+                ic.transform.SetParent(sBox.transform, false);
+                var rt = ic.AddComponent<RectTransform>();
+                rt.sizeDelta = new Vector2(76, 44);
+                rt.anchoredPosition = new Vector2(0, 10);
+                _invSlotIcon[i] = ic.AddComponent<Image>();
+                _invSlotIcon[i].preserveAspect = true;
+                _invSlotIcon[i].enabled = false;
+
+                _invSlotLabel[i] = CreateText($"InvLbl_{i}", sBox.transform, new Vector2(0, -34), new Vector2(106, 36), "Leer", 12, FontStyle.Normal, Color.white, TextAnchor.MiddleCenter);
+
+                CreateButton($"DropBtn_{i}", _inventoryPanel.transform, new Vector2(x, 22), new Vector2(104, 28), "Ablegen", 13, new Color(0.45f, 0.22f, 0.22f), Color.white, () =>
+                {
+                    if (_boundPlayer != null)
+                    {
+                        _boundPlayer.Inventory.DropSlot(slotIdx, _boundPlayer.transform.position);
+                        _selectedSwapIndex = -1;
+                        RefreshInventoryModal();
+                    }
+                });
+            }
+
+            _invAmmoSummaryText = CreateText("AmmoSummary", _inventoryPanel.transform, new Vector2(-170, -68), new Vector2(310, 104), "", 13, FontStyle.Normal, new Color(0.85f, 0.88f, 0.92f), TextAnchor.UpperLeft);
+            _invWeaponStatsText = CreateText("StatsSummary", _inventoryPanel.transform, new Vector2(155, -68), new Vector2(350, 114), "", 12, FontStyle.Normal, new Color(0.88f, 0.92f, 0.96f), TextAnchor.UpperLeft);
+            _invAugmentsText = CreateText("AugmentsSummary", _inventoryPanel.transform, new Vector2(0, -172), new Vector2(660, 104), "", 12, FontStyle.Normal, new Color(0.98f, 0.86f, 0.42f), TextAnchor.UpperLeft);
+            _inventoryPanel.SetActive(false);
+        }
+
+        private void OnInventorySlotClicked(int idx)
+        {
+            if (_boundPlayer == null) return;
+            if (_selectedSwapIndex < 0)
+            {
+                _selectedSwapIndex = idx;
+            }
+            else
+            {
+                _boundPlayer.Inventory.SwapSlots(_selectedSwapIndex, idx);
+                _selectedSwapIndex = -1;
+            }
+            RefreshInventoryModal();
+        }
+
+        // =====================================================================
+        // VICTORY / ELIMINATION END SCREEN
+        // =====================================================================
+        private void BuildGlobalMapAndPause()
+        {
+            // Global Map (M)
+            _globalMapPanel = CreateRoundedBox("GlobalMapPanel", _canvas.transform, Vector2.zero, new Vector2(566f, 596f), new Color(0.08f, 0.10f, 0.14f, 0.94f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.12f, addShadow: true);
+            CreateText("GlobalMapTitle", _globalMapPanel.transform, new Vector2(0f, 272f), new Vector2(520f, 32f), "TAKTISCHE KARTE (M zum Schließen)", 19, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+            GameObject gMapRaw = new GameObject("GlobalMapRaw");
+            gMapRaw.transform.SetParent(_globalMapPanel.transform, false);
+            var gRt = gMapRaw.AddComponent<RectTransform>();
+            gRt.anchoredPosition = new Vector2(0f, -12f);
+            gRt.sizeDelta = new Vector2(520f, 520f);
+            var gImg = gMapRaw.AddComponent<RawImage>();
+            _minimap?.SetGlobalMapImage(gImg);
+            _globalMapPanel.SetActive(false);
+
+            // Pause & Settings Menu (ESC)
+            _pausePanel = CreateRoundedBox("PausePanel", _canvas.transform, Vector2.zero, new Vector2(368f, 330f), new Color(0.10f, 0.12f, 0.17f, 0.96f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.12f, addShadow: true);
+            CreateText("PauseTitle", _pausePanel.transform, new Vector2(0f, 122f), new Vector2(320f, 36f), "PAUSE & EINSTELLUNGEN", 20, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+
+            float savedVol = PlayerPrefs.GetFloat("CR_Volume", 1f);
+            AudioListener.volume = savedVol;
+            Text volLbl = CreateText("VolLbl", _pausePanel.transform, new Vector2(0f, 68f), new Vector2(300f, 24f), $"Lautstärke: {Mathf.RoundToInt(savedVol * 100f)}%", 14, FontStyle.Bold, new Color(0.86f, 0.90f, 0.94f), TextAnchor.MiddleCenter);
+            CreateButton("VolDown", _pausePanel.transform, new Vector2(-95f, 34f), new Vector2(85f, 32f), "- 15%", 14, new Color(0.24f, 0.28f, 0.34f), Color.white, () =>
+            {
+                float v = Mathf.Clamp01(AudioListener.volume - 0.15f);
+                AudioListener.volume = v;
+                PlayerPrefs.SetFloat("CR_Volume", v);
+                volLbl.text = $"Lautstärke: {Mathf.RoundToInt(v * 100f)}%";
+            });
+            CreateButton("VolUp", _pausePanel.transform, new Vector2(95f, 34f), new Vector2(85f, 32f), "+ 15%", 14, new Color(0.24f, 0.28f, 0.34f), Color.white, () =>
+            {
+                float v = Mathf.Clamp01(AudioListener.volume + 0.15f);
+                AudioListener.volume = v;
+                PlayerPrefs.SetFloat("CR_Volume", v);
+                volLbl.text = $"Lautstärke: {Mathf.RoundToInt(v * 100f)}%";
+            });
+
+            CreateButton("FpsToggle", _pausePanel.transform, new Vector2(0f, -18f), new Vector2(260f, 36f), "FPS-Anzeige umschalten", 14, new Color(0.24f, 0.28f, 0.34f), Color.white, () =>
+            {
+                _showFps = !_showFps;
+                PlayerPrefs.SetInt("CR_ShowFps", _showFps ? 1 : 0);
+                if (_fpsText != null) _fpsText.transform.parent.gameObject.SetActive(_showFps);
+            });
+            CreateButton("ResumeBtn", _pausePanel.transform, new Vector2(0f, -72f), new Vector2(260f, 40f), "Weiterspielen", 16, new Color(0.22f, 0.65f, 0.38f), Color.white, () => _pausePanel.SetActive(false));
+            CreateButton("LeaveBtn", _pausePanel.transform, new Vector2(0f, -122f), new Vector2(260f, 36f), "Match verlassen", 15, new Color(0.62f, 0.22f, 0.22f), Color.white, () =>
+            {
+                _pausePanel.SetActive(false);
+                GameManager.Instance.ReturnToLobby();
+            });
+            _pausePanel.SetActive(false);
+        }
+
+        private void BuildEndScreen()
+        {
+            _endPanel = CreatePanel("EndPanel", _canvas.transform, Vector2.zero, Vector2.one, new Color(0.03f, 0.05f, 0.08f, 0.86f));
+
+            GameObject glowObj = CreateBox("VictoryGlow", _endPanel.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 60f), new Vector2(680f, 680f), new Color(1f, 0.78f, 0.18f, 0.22f));
+            _endVictoryGlow = glowObj.GetComponent<Image>();
+            _endVictoryGlow.sprite = ProceduralAssetFactory.SoftGlowSprite;
+            _endVictoryGlow.raycastTarget = false;
+
+            GameObject card = CreateRoundedBox("EndCard", _endPanel.transform, Vector2.zero, new Vector2(560, 496), new Color(0.10f, 0.12f, 0.17f, 0.97f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.15f, addShadow: true);
+            _endCardRt = card.GetComponent<RectTransform>();
+            _endCardCg = card.AddComponent<CanvasGroup>();
+
+            GameObject banner = CreateRoundedBox("Banner", card.transform, new Vector2(0, 182), new Vector2(524, 92), new Color(0.94f, 0.66f, 0.16f), ProceduralAssetFactory.UiRoundedCardSprite);
+            _endBannerImg = banner.GetComponent<Image>();
+            banner.AddComponent<Mask>().showMaskGraphic = true;
+
+            // Diagonal moving Shine beam clipped inside banner
+            GameObject shineObj = CreateBox("BannerShine", banner.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-360f, 0f), new Vector2(180f, 180f), Color.white);
+            var shineImg = shineObj.GetComponent<Image>();
+            shineImg.sprite = ProceduralAssetFactory.UiShineSweepSprite;
+            shineImg.raycastTarget = false;
+            _endShineRt = shineObj.GetComponent<RectTransform>();
+
+            _endTitleText = CreateText("EndTitle", banner.transform, Vector2.zero, new Vector2(500, 80), "VICTORY ROYALE!", 38, FontStyle.Bold, new Color(0.08f, 0.08f, 0.10f), TextAnchor.MiddleCenter);
+            var endTitleShadow = _endTitleText.gameObject.AddComponent<Shadow>();
+            endTitleShadow.effectColor = new Color(1f, 1f, 1f, 0.22f);
+            endTitleShadow.effectDistance = new Vector2(0f, -1.5f);
+
+            // Crown emblem sitting proudly above card banner in Victory mode
+            _endVictoryCrown = new GameObject("VictoryCrown");
+            _endVictoryCrown.transform.SetParent(card.transform, false);
+            var cRt = _endVictoryCrown.AddComponent<RectTransform>();
+            cRt.anchoredPosition = new Vector2(0f, 252f);
+            cRt.sizeDelta = new Vector2(74f, 74f);
+            var cImg = _endVictoryCrown.AddComponent<Image>();
+            cImg.sprite = ProceduralAssetFactory.UiCrownSprite;
+            cImg.preserveAspect = true;
+            cImg.raycastTarget = false;
+
+            _endSubtitleText = CreateText("EndSub", card.transform, new Vector2(0, 108), new Vector2(490, 34), "", 18, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+
+            // Ranked Progress / Decrease Bar (only shown in Ranked mode)
+            _endRankedRoot = CreateRoundedBox("EndRankedBox", card.transform, new Vector2(0f, 64f), new Vector2(486f, 44f), new Color(0.06f, 0.08f, 0.12f, 0.94f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.12f);
+            _endRankedLabel = CreateText("EndRankedLbl", _endRankedRoot.transform, new Vector2(0f, 10f), new Vector2(464f, 20f), "RANKED", 12, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+            GameObject rBarBg = CreateRoundedBox("EndRankedBarBg", _endRankedRoot.transform, new Vector2(0f, -10f), new Vector2(452f, 12f), new Color(0.03f, 0.04f, 0.07f, 1f), ProceduralAssetFactory.UiRoundedPillSprite);
+            rBarBg.AddComponent<Mask>().showMaskGraphic = true;
+            _endRankedFill = CreateFillBar(rBarBg.transform, new Color(0.96f, 0.76f, 0.22f));
+            _endRankedRoot.SetActive(false);
+
+            // 5 sleek rounded stat cards (3 top + 2 bottom)
+            _endKillsValText = CreateEndStatBox(card.transform, -162f, "ELIMINIERUNGEN", new Color(0.96f, 0.42f, 0.36f), -16f);
+            _endDmgValText = CreateEndStatBox(card.transform, 0f, "SCHADEN", new Color(0.42f, 0.84f, 1.0f), -16f);
+            _endTimeValText = CreateEndStatBox(card.transform, 162f, "ÜBERLEBENSZEIT", new Color(0.96f, 0.78f, 0.28f), -16f);
+            _endAccValText = CreateEndStatBox(card.transform, -84f, "TREFFERQUOTE", new Color(0.46f, 0.92f, 0.56f), -100f, 70f);
+            _endChestsValText = CreateEndStatBox(card.transform, 84f, "KISTEN", new Color(0.86f, 0.54f, 1.0f), -100f, 70f);
+
+            _endSpectateBtn = CreateButton("SpectateBtn", card.transform, new Vector2(-168f, -196f), new Vector2(152f, 46f), "ZUSCHAUEN", 15, new Color(0.24f, 0.48f, 0.78f), Color.white, () =>
+            {
+                _endPanel.SetActive(false);
+                _hudPanel.SetActive(true);
+            }).gameObject;
+            CreateButton("NextTryBtn", card.transform, new Vector2(0f, -196f), new Vector2(168f, 46f), "NÄCHSTER VERSUCH", 15, new Color(0.18f, 0.78f, 0.42f), new Color(0.06f, 0.12f, 0.08f), () =>
+            {
+                if (_endAnimCoroutine != null) { StopCoroutine(_endAnimCoroutine); _endAnimCoroutine = null; }
+                GameManager.Instance.RestartMatchInstant();
+            });
+            CreateButton("BackLobbyBtn", card.transform, new Vector2(168f, -196f), new Vector2(156f, 46f), "ZUR LOBBY", 15, new Color(0.94f, 0.66f, 0.16f), new Color(0.09f, 0.10f, 0.12f), () =>
+            {
+                if (_endAnimCoroutine != null) { StopCoroutine(_endAnimCoroutine); _endAnimCoroutine = null; }
+                GameManager.Instance.ReturnToLobby();
+            });
+        }
+
+        private Text CreateEndStatBox(Transform parent, float x, string label, Color accent, float y = -26f, float height = 92f)
+        {
+            GameObject box = CreateRoundedBox($"Stat_{label}", parent, new Vector2(x, y), new Vector2(150f, height), new Color(0.07f, 0.09f, 0.13f, 0.92f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.10f);
+            CreateText("Lbl", box.transform, new Vector2(0f, height * 0.24f), new Vector2(140f, 20f), label, 11, FontStyle.Bold, accent, TextAnchor.MiddleCenter);
+            return CreateText("Val", box.transform, new Vector2(0f, -height * 0.14f), new Vector2(140f, 34f), "0", height < 80f ? 20 : 26, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+        }
+
+        // =====================================================================
+        // STATE TRANSITIONS & LIVE UPDATES
+        // =====================================================================
+        public void ShowLobby()
+        {
+            Cursor.visible = true;
+            _lobbyPanel.SetActive(true);
+            _guidePanel.SetActive(false);
+            if (_lobbyBrowserPanel != null) _lobbyBrowserPanel.SetActive(false);
+            if (_shootingRangeBar != null) _shootingRangeBar.SetActive(false);
+            if (_spectatorBannerObj != null) _spectatorBannerObj.SetActive(false);
+            if (_augmentPickerPanel != null) _augmentPickerPanel.SetActive(false);
+            _hudPanel.SetActive(false);
+            _inventoryPanel.SetActive(false);
+            if (_globalMapPanel != null) _globalMapPanel.SetActive(false);
+            if (_pausePanel != null) _pausePanel.SetActive(false);
+            _endPanel.SetActive(false);
+            if (_dropBannerRoot != null) _dropBannerRoot.SetActive(false);
+            if (_dropFadeCurtain != null) _dropFadeCurtain.gameObject.SetActive(false);
+            if (_earthShaftRoot != null) _earthShaftRoot.SetActive(false);
+            _killFeedLines.Clear();
+            RefreshCareerStats();
+            RefreshRankedPanel();
+            RefreshLeftShopPanel();
+            if (_lobbyFlyInCoroutine != null) StopCoroutine(_lobbyFlyInCoroutine);
+            _lobbyFlyInCoroutine = StartCoroutine(LobbyFlyInRoutine());
+        }
+
+        private System.Collections.IEnumerator LobbyFlyInRoutine()
+        {
+            if (_lobbyCardRt == null || _sidePanelRt == null) yield break;
+            // Hauptmenü liegt vorne, damit linkes & rechtes Panel darunter hervorfliegen können
+            _lobbyCardRt.SetAsLastSibling();
+
+            Vector2 cardEnd = new Vector2(0f, 0f);
+            Vector2 cardStart = new Vector2(0f, -720f);
+            Vector2 sideEnd = new Vector2(468f, 0f);
+            Vector2 leftEnd = new Vector2(-468f, 0f);
+
+            _lobbyCardRt.anchoredPosition = cardStart;
+            _sidePanelRt.anchoredPosition = cardEnd;
+            _sidePanelRt.gameObject.SetActive(false);
+            if (_leftShopPanelRt != null)
+            {
+                _leftShopPanelRt.anchoredPosition = cardEnd;
+                _leftShopPanelRt.gameObject.SetActive(false);
+            }
+
+            // 0. Schwarz-Fade-In zum Hintergrund-Match
+            GameObject blackFadeObj = CreatePanel("LobbyIntroBlackFade", _lobbyPanel.transform, Vector2.zero, Vector2.one, Color.black);
+            Image blackImg = blackFadeObj.GetComponent<Image>();
+            blackImg.raycastTarget = false;
+            blackFadeObj.transform.SetAsLastSibling();
+
+            float elapsed = 0f;
+            const float fadeDur = 0.55f;
+            while (elapsed < fadeDur)
+            {
+                elapsed += Time.unscaledDeltaTime;
+                float t = Mathf.Clamp01(elapsed / fadeDur);
+                blackImg.color = new Color(0f, 0f, 0f, 1f - t * t);
+                yield return null;
+            }
+            Destroy(blackFadeObj);
+
+            // 1. Hauptmenü fliegt von unten hoch
+            elapsed = 0f;
+            const float cardDur = 0.36f;
+            while (elapsed < cardDur)
+            {
+                elapsed += Time.unscaledDeltaTime;
+                float t = Mathf.Clamp01(elapsed / cardDur);
+                float ease = 1f - Mathf.Pow(1f - t, 3.2f);
+                _lobbyCardRt.anchoredPosition = Vector2.Lerp(cardStart, cardEnd, ease);
+                yield return null;
+            }
+            _lobbyCardRt.anchoredPosition = cardEnd;
+
+            // 2. Linkes Panel fliegt unter dem Hauptmenü hervor
+            if (_leftShopPanelRt != null)
+            {
+                _leftShopPanelRt.gameObject.SetActive(true);
+                elapsed = 0f;
+                const float sideDur = 0.26f;
+                while (elapsed < sideDur)
+                {
+                    elapsed += Time.unscaledDeltaTime;
+                    float t = Mathf.Clamp01(elapsed / sideDur);
+                    float ease = 1f - Mathf.Pow(1f - t, 3.0f);
+                    _leftShopPanelRt.anchoredPosition = Vector2.Lerp(cardEnd, leftEnd, ease);
+                    yield return null;
+                }
+                _leftShopPanelRt.anchoredPosition = leftEnd;
+            }
+
+            // 3. Rechtes Panel fliegt unter dem Hauptmenü hervor
+            _sidePanelRt.gameObject.SetActive(true);
+            elapsed = 0f;
+            const float rightDur = 0.26f;
+            while (elapsed < rightDur)
+            {
+                elapsed += Time.unscaledDeltaTime;
+                float t = Mathf.Clamp01(elapsed / rightDur);
+                float ease = 1f - Mathf.Pow(1f - t, 3.0f);
+                _sidePanelRt.anchoredPosition = Vector2.Lerp(cardEnd, sideEnd, ease);
+                yield return null;
+            }
+            _sidePanelRt.anchoredPosition = sideEnd;
+            _lobbyFlyInCoroutine = null;
+        }
+
+        public void ShowDropTransition(string zoneName)
+        {
+            if (_dropFadeOutCoroutine != null)
+            {
+                StopCoroutine(_dropFadeOutCoroutine);
+                _dropFadeOutCoroutine = null;
+            }
+
+            if (_dropFadeCurtain == null)
+            {
+                GameObject curtainObj = CreatePanel("DropFadeCurtain", _canvas.transform, Vector2.zero, Vector2.one, new Color(0.03f, 0.04f, 0.06f, 1f));
+                _dropFadeCurtain = curtainObj.GetComponent<Image>();
+                _dropFadeCurtain.raycastTarget = false;
+            }
+            _dropFadeCurtain.gameObject.SetActive(true);
+            _dropFadeCurtain.color = new Color(0.03f, 0.04f, 0.06f, 0.96f);
+
+            if (_earthShaftRoot == null)
+            {
+                _earthShaftRoot = CreatePanel("EarthShaftOverlay", _canvas.transform, Vector2.zero, Vector2.one, new Color(0.08f, 0.05f, 0.03f, 0.92f));
+                _earthShaftRoot.GetComponent<Image>().raycastTarget = false;
+                _earthShaftCg = _earthShaftRoot.AddComponent<CanvasGroup>();
+
+                // Side rock walls framing the vertical drill shaft
+                CreatePanel("ShaftWallLeft", _earthShaftRoot.transform, new Vector2(0f, 0f), new Vector2(0.18f, 1f), new Color(0.14f, 0.10f, 0.07f, 0.96f)).GetComponent<Image>().raycastTarget = false;
+                CreatePanel("ShaftWallRight", _earthShaftRoot.transform, new Vector2(0.82f, 0f), new Vector2(1f, 1f), new Color(0.14f, 0.10f, 0.07f, 0.96f)).GetComponent<Image>().raycastTarget = false;
+
+                Color[] strataCols =
+                {
+                    new Color(0.32f, 0.21f, 0.12f, 0.85f), // Humus / Topsoil
+                    new Color(0.26f, 0.17f, 0.10f, 0.85f), // Lehm
+                    new Color(0.22f, 0.20f, 0.19f, 0.88f), // Schiefer
+                    new Color(0.17f, 0.17f, 0.20f, 0.90f), // Basalt
+                    new Color(0.24f, 0.19f, 0.14f, 0.85f), // Sandstein
+                    new Color(0.14f, 0.15f, 0.18f, 0.90f)  // Tiefen-Gestein
+                };
+                for (int i = 0; i < _earthStrataRts.Length; i++)
+                {
+                    GameObject band = CreateBox($"StrataBand_{i}", _earthShaftRoot.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -450f + i * 190f), new Vector2(1400f, 74f), strataCols[i]);
+                    band.GetComponent<Image>().raycastTarget = false;
+                    _earthStrataRts[i] = band.GetComponent<RectTransform>();
+                }
+            }
+            _earthShaftRoot.SetActive(true);
+            if (_earthShaftCg != null) _earthShaftCg.alpha = 1f;
+
+            if (_dropBannerRoot == null)
+            {
+                _dropBannerRoot = CreateRoundedBox("DropBanner", _canvas.transform, new Vector2(0f, 185f), new Vector2(468f, 78f), new Color(0.07f, 0.09f, 0.13f, 0.90f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.14f, addShadow: true);
+                _dropTitleText = CreateText("DropTitle", _dropBannerRoot.transform, new Vector2(0f, 13f), new Vector2(440f, 34f), "", 21, FontStyle.Bold, new Color(0.38f, 0.86f, 1f), TextAnchor.MiddleCenter);
+                _dropAltitudeText = CreateText("DropAlt", _dropBannerRoot.transform, new Vector2(0f, -17f), new Vector2(440f, 24f), "", 14, FontStyle.Bold, new Color(0.92f, 0.94f, 0.98f), TextAnchor.MiddleCenter);
+            }
+
+            _dropBannerRoot.SetActive(true);
+            _dropTitleText.text = $"ABSTIEG: {zoneName.ToUpper()}";
+            _dropAltitudeText.text = "TIEFE: -0 m  —  SEILSCHACHT";
+        }
+
+        public void UpdateDropTransition(float progress, int depthMeters)
+        {
+            // Scroll Earth/Rock strata upward rapidly while plunging through the earth (0.0 -> 0.58)
+            if (_earthShaftRoot != null && _earthShaftRoot.activeSelf)
+            {
+                float scrollOffset = progress * 2200f;
+                for (int i = 0; i < _earthStrataRts.Length; i++)
+                {
+                    if (_earthStrataRts[i] == null) continue;
+                    float baseY = -520f + i * 190f + scrollOffset;
+                    float wrappedY = Mathf.Repeat(baseY + 570f, 1140f) - 570f;
+                    _earthStrataRts[i].anchoredPosition = new Vector2(0f, wrappedY);
+                }
+
+                if (_earthShaftCg != null)
+                {
+                    float shaftAlpha = progress < 0.42f ? 1f : Mathf.Clamp01(1f - (progress - 0.42f) / 0.18f);
+                    _earthShaftCg.alpha = shaftAlpha;
+                    if (shaftAlpha <= 0.01f) _earthShaftRoot.SetActive(false);
+                }
+            }
+
+            if (_dropFadeCurtain != null)
+            {
+                float alpha = progress < 0.55f ? Mathf.Lerp(0.85f, 0.25f, progress / 0.55f) : Mathf.Lerp(0.25f, 0f, (progress - 0.55f) / 0.22f);
+                _dropFadeCurtain.color = new Color(0.02f, 0.02f, 0.04f, alpha);
+                if (alpha <= 0.01f && _dropFadeCurtain.gameObject.activeSelf)
+                    _dropFadeCurtain.gameObject.SetActive(false);
+            }
+            if (_dropAltitudeText != null)
+            {
+                string phase = progress < 0.52f ? "ERDSCHICHTEN DURCHDRINGEN" : "DURCHBRUCH IN DIE HÖHLE";
+                _dropAltitudeText.text = $"TIEFE: -{depthMeters} m  —  {phase}";
+            }
+        }
+
+        public void FinishDropTransition()
+        {
+            if (_dropFadeCurtain != null) _dropFadeCurtain.gameObject.SetActive(false);
+            if (_earthShaftRoot != null) _earthShaftRoot.SetActive(false);
+            if (_dropTitleText != null) _dropTitleText.text = "IM UNTERGRUND GELANDET!";
+            if (_dropAltitudeText != null) _dropAltitudeText.text = "ÜBERLEBE IN DER DUNKELHEIT";
+            if (_dropBannerRoot != null)
+                _dropFadeOutCoroutine = StartCoroutine(HideDropBannerDelayed(1.25f));
+        }
+
+        private System.Collections.IEnumerator HideDropBannerDelayed(float delay)
+        {
+            yield return new WaitForSeconds(delay);
+            if (_dropBannerRoot != null) _dropBannerRoot.SetActive(false);
+            _dropFadeOutCoroutine = null;
+        }
+
+        public void ShowGameplay(CharacterEntity player)
+        {
+            _boundPlayer = player;
+            _boundPlayerController = player != null ? player.GetComponent<PlayerController>() : null;
+            _lastDispHp = -1;
+            _lastDispShield = -1;
+            _lastDispOv = -1;
+            _lastDispOvSec = -1;
+            _lastDispAlive = -1;
+            _lastDispKills = -1;
+            _lastDispZoneSec = -1;
+            _lastDispZonePhase = -1;
+            _lastInteractPrompt = null;
+            _lobbyPanel.SetActive(false);
+            _hudPanel.SetActive(true);
+            _inventoryPanel.SetActive(false);
+            if (_globalMapPanel != null) _globalMapPanel.SetActive(false);
+            if (_pausePanel != null) _pausePanel.SetActive(false);
+            _endPanel.SetActive(false);
+            _killFeedLines.Clear();
+            _killFeedText.text = "";
+            _vignetteAlpha = 0f;
+            _vitalsFlashTimer = 0f;
+            _hitmarkerTimer = 0f;
+            if (_damageVignetteImg != null) _damageVignetteImg.color = new Color(0.88f, 0.10f, 0.10f, 0f);
+            if (_hitmarkerImg != null) _hitmarkerImg.enabled = false;
+            if (_overshieldFill != null) _overshieldFill.fillAmount = 0f;
+            _lastActiveId = null;
+            _lastActiveAmmo = -1;
+            _lastActiveReserve = -1;
+            if (_killFeedText != null && GameManager.Instance != null)
+            {
+                float kfY = GameManager.Instance.SelectedTeamMode == TeamMode.Solo ? -64f : -178f;
+                _killFeedText.GetComponent<RectTransform>().anchoredPosition = new Vector2(240f, kfY);
+            }
+            if (_boundPlayer != null)
+            {
+                _boundPlayer.Inventory.OnInventoryChanged += RefreshHotbar;
+                RefreshHotbar();
+                RefreshSquadRosterHud();
+            }
+        }
+
+        public void ShowShootingRangeHud()
+        {
+            _lobbyPanel.SetActive(false);
+            _hudPanel.SetActive(true);
+            _inventoryPanel.SetActive(false);
+            if (_globalMapPanel != null) _globalMapPanel.SetActive(false);
+            if (_pausePanel != null) _pausePanel.SetActive(false);
+            _endPanel.SetActive(false);
+            if (_shootingRangeBar != null) _shootingRangeBar.SetActive(true);
+            if (_spectatorBannerObj != null) _spectatorBannerObj.SetActive(false);
+            _boundPlayer = GameManager.Instance != null ? GameManager.Instance.LocalPlayer : null;
+            _boundPlayerController = _boundPlayer != null ? _boundPlayer.GetComponent<PlayerController>() : null;
+            ApplyRangeWeaponSelection();
+        }
+
+        private void CycleRangeWeapon(int dir)
+        {
+            var all = WeaponDatabase.Instance.weapons;
+            if (all == null || all.Count == 0) return;
+            _rangeWeaponIdx = (_rangeWeaponIdx + dir + all.Count) % all.Count;
+            ApplyRangeWeaponSelection();
+        }
+
+        private void CycleRangeRarity()
+        {
+            _rangeRarityIdx = (_rangeRarityIdx + 1) % 7;
+            ApplyRangeWeaponSelection();
+        }
+
+        private void ApplyRangeWeaponSelection()
+        {
+            var all = WeaponDatabase.Instance.weapons;
+            if (all == null || all.Count == 0 || _boundPlayer == null) return;
+            var def = all[_rangeWeaponIdx % all.Count];
+            var rar = (ItemRarity)_rangeRarityIdx;
+            var slot0 = _boundPlayer.Inventory.slots[0];
+            slot0.itemType = SlotItemType.Weapon;
+            slot0.itemId = def.id;
+            slot0.rarity = rar;
+            slot0.ammoInMag = Mathf.Max(1, def.magazineSize);
+            slot0.stackCount = 1;
+            _boundPlayer.Inventory.SelectSlot(0);
+            _boundPlayer.Inventory.NotifyChanged();
+            _boundPlayer.RefreshEquippedVisual();
+            if (_rangeWeaponLabel != null)
+            {
+                _rangeWeaponLabel.text = $"{def.displayName} • {RarityUtility.GetGermanName(rar)}";
+                _rangeWeaponLabel.color = RarityUtility.GetColor(rar);
+            }
+        }
+
+        public void ShowAugmentPicker(List<AugmentId> options, CharacterEntity player)
+        {
+            if (_augmentPickerPanel == null || options == null || options.Count < 3 || player == null) return;
+            for (int i = 0; i < 3; i++)
+            {
+                var def = AugmentDatabase.Get(options[i]);
+                int curRank = player.GetAugmentRank(options[i]);
+                if (_augTitleText[i] != null)
+                {
+                    _augTitleText[i].text = def.title;
+                    _augTitleText[i].color = def.accentColor;
+                }
+                if (_augDescText[i] != null)
+                    _augDescText[i].text = def.description;
+                if (_augRankText[i] != null)
+                {
+                    _augRankText[i].text = curRank <= 0 ? "NEU" : $"Stufe {curRank} → {curRank + 1}";
+                    _augRankText[i].color = curRank <= 0 ? new Color(0.45f, 0.95f, 0.65f) : new Color(1f, 0.82f, 0.26f);
+                }
+                if (_augCardBg[i] != null)
+                    _augCardBg[i].color = Color.Lerp(new Color(0.13f, 0.15f, 0.20f, 0.96f), def.accentColor, 0.12f);
+            }
+            _augmentPickerPanel.SetActive(true);
+            SoundLibrary.Play2D("rank_up", 0.36f, 0.04f);
+        }
+
+        public void HideAugmentPicker()
+        {
+            if (_augmentPickerPanel != null)
+                _augmentPickerPanel.SetActive(false);
+        }
+
+        public void TriggerDamageDirectionIndicator(Vector2 attackerWorldPos)
+        {
+            _damageSourceWorldPos = attackerWorldPos;
+            _damageDirTimer = 0.85f;
+        }
+
+        public void TriggerKillBanner(string victimName, int totalKills)
+        {
+            if (_killBannerObj == null) return;
+            _killBannerBg.color = new Color(0.10f, 0.11f, 0.15f, 0.94f);
+            _killBannerTitleText.text = "ELIMINIERT!";
+            _killBannerTitleText.color = new Color(1f, 0.82f, 0.24f);
+            _killBannerSubText.text = $"{victimName}  •  {totalKills} Kills";
+            if (_killBannerCoroutine != null) StopCoroutine(_killBannerCoroutine);
+            _killBannerCoroutine = StartCoroutine(KillBannerPopRoutine());
+        }
+
+        public void TriggerDeathBanner(string killerName)
+        {
+            if (_killBannerObj == null) return;
+            _killBannerBg.color = new Color(0.24f, 0.07f, 0.09f, 0.95f);
+            _killBannerTitleText.text = "WEGGERATZT!";
+            _killBannerTitleText.color = new Color(1f, 0.34f, 0.30f);
+            _killBannerSubText.text = $"Eliminiert von {killerName}";
+            if (_killBannerCoroutine != null) StopCoroutine(_killBannerCoroutine);
+            _killBannerCoroutine = StartCoroutine(KillBannerPopRoutine());
+        }
+
+        private System.Collections.IEnumerator KillBannerPopRoutine()
+        {
+            _killBannerObj.SetActive(true);
+            _killBannerCg.alpha = 1f;
+            float t = 0f;
+            const float popDur = 0.22f;
+            while (t < popDur)
+            {
+                t += Time.unscaledDeltaTime;
+                float p = Mathf.Clamp01(t / popDur);
+                float sc = p < 0.65f ? Mathf.Lerp(0.55f, 1.12f, p / 0.65f) : Mathf.Lerp(1.12f, 1.0f, (p - 0.65f) / 0.35f);
+                _killBannerRt.localScale = new Vector3(sc, sc, 1f);
+                yield return null;
+            }
+            _killBannerRt.localScale = Vector3.one;
+            yield return new WaitForSecondsRealtime(1.45f);
+            float fade = 0f;
+            while (fade < 0.35f)
+            {
+                fade += Time.unscaledDeltaTime;
+                _killBannerCg.alpha = Mathf.Clamp01(1f - fade / 0.35f);
+                yield return null;
+            }
+            _killBannerObj.SetActive(false);
+            _killBannerCoroutine = null;
+        }
+
+        public void ShowEndScreen(bool victory, int placement, string killerName, int kills, float dmgDealt, float survivalSeconds, int shotsFired = 0, int shotsHit = 0, int chestsOpened = 0)
+        {
+            Cursor.visible = true;
+            _hudPanel.SetActive(false);
+            _inventoryPanel.SetActive(false);
+            _endPanel.SetActive(true);
+
+            if (victory)
+            {
+                _endBannerImg.color = new Color(0.96f, 0.70f, 0.16f);
+                _endTitleText.text = "VICTORY ROYALE!";
+                _endTitleText.color = new Color(0.08f, 0.08f, 0.10f);
+                string coinTag = CosmeticShopSystem.LastEarnedCoins > 0 ? $"  •  +{CosmeticShopSystem.LastEarnedCoins} Coins" : "";
+                _endSubtitleText.text = $"Platz #1  —  Du hast den Untergrund dominiert!{coinTag}";
+                if (_endVictoryCrown != null) _endVictoryCrown.SetActive(true);
+                if (_endVictoryGlow != null) _endVictoryGlow.gameObject.SetActive(true);
+                SoundLibrary.Play2D("victory", 0.82f, 0.0f);
+            }
+            else
+            {
+                _endBannerImg.color = new Color(0.72f, 0.22f, 0.24f);
+                _endTitleText.text = $"PLATZ #{placement}";
+                _endTitleText.color = Color.white;
+                string coinTag = CosmeticShopSystem.LastEarnedCoins > 0 ? $"  •  +{CosmeticShopSystem.LastEarnedCoins} Coins" : "";
+                _endSubtitleText.text = (string.IsNullOrEmpty(killerName) ? "Im Sturm eliminiert" : $"Eliminiert von {killerName}") + coinTag;
+                if (_endVictoryCrown != null) _endVictoryCrown.SetActive(false);
+                if (_endVictoryGlow != null) _endVictoryGlow.gameObject.SetActive(false);
+                SoundLibrary.Play2D("defeat", 0.72f, 0.0f);
+            }
+
+            int mins = Mathf.FloorToInt(survivalSeconds / 60f);
+            int secs = Mathf.FloorToInt(survivalSeconds % 60f);
+            if (_endKillsValText != null) _endKillsValText.text = kills.ToString();
+            if (_endDmgValText != null) _endDmgValText.text = Mathf.RoundToInt(dmgDealt).ToString();
+            if (_endTimeValText != null) _endTimeValText.text = $"{mins:00}:{secs:00}";
+            if (_endAccValText != null)
+            {
+                int acc = shotsFired > 0 ? Mathf.Clamp(Mathf.RoundToInt((shotsHit / (float)shotsFired) * 100f), 0, 100) : 0;
+                _endAccValText.text = $"{acc}%";
+            }
+            if (_endChestsValText != null) _endChestsValText.text = chestsOpened.ToString();
+            if (_endSpectateBtn != null)
+                _endSpectateBtn.SetActive(!victory && GameManager.Instance != null && GameManager.Instance.SpectateTarget != null && GameManager.Instance.SpectateTarget.IsAlive);
+
+            if (_endRankedRoot != null)
+            {
+                var rep = RankedSystem.LastMatchReport;
+                _endRankedRoot.SetActive(rep.active);
+                if (rep.active)
+                {
+                    string tierName = RankedSystem.GetTierDisplayName(rep.newTier).ToUpper();
+                    string deltaStr = rep.delta >= 0 ? $"+{rep.delta}" : rep.delta.ToString();
+                    string rankUpTag = rep.newTier > rep.oldTier ? "  •  RANG-AUFSTIEG!" : "";
+                    _endRankedLabel.text = $"RANKED: {tierName}  ({rep.newPoints}/100 Pkt)   {deltaStr}{rankUpTag}";
+                    _endRankedLabel.color = rep.delta < 0 ? new Color(1f, 0.42f, 0.38f) : RankedSystem.GetTierColor(rep.newTier);
+                    if (_endRankedFill != null)
+                    {
+                        _endRankedFill.color = rep.delta < 0 ? new Color(0.92f, 0.28f, 0.28f) : RankedSystem.GetTierColor(rep.newTier);
+                        _endRankedFill.fillAmount = Mathf.Clamp01(rep.oldPoints / 100f);
+                        StartCoroutine(AnimateEndRankedBarRoutine(rep));
+                    }
+                }
+            }
+
+            if (_endAnimCoroutine != null) StopCoroutine(_endAnimCoroutine);
+            _endAnimCoroutine = StartCoroutine(EndScreenPopAndShineRoutine(victory));
+        }
+
+        private System.Collections.IEnumerator AnimateEndRankedBarRoutine(RankedDeltaReport rep)
+        {
+            if (_endRankedFill == null) yield break;
+            float startFill = Mathf.Clamp01(rep.oldPoints / 100f);
+            float endFill = Mathf.Clamp01(rep.newPoints / 100f);
+            yield return new WaitForSecondsRealtime(0.28f);
+            float t = 0f;
+            const float dur = 0.75f;
+            while (t < dur && _endRankedFill != null && _endPanel.activeSelf)
+            {
+                t += Time.unscaledDeltaTime;
+                float p = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / dur));
+                _endRankedFill.fillAmount = Mathf.Lerp(startFill, endFill, p);
+                yield return null;
+            }
+            if (_endRankedFill != null) _endRankedFill.fillAmount = endFill;
+        }
+
+        private System.Collections.IEnumerator EndScreenPopAndShineRoutine(bool isVictory)
+        {
+            if (_endCardRt == null || _endCardCg == null) yield break;
+
+            // Springy pop-in overshoot (0.50 -> 1.07 -> 1.0)
+            const float popDur = 0.42f;
+            float elapsed = 0f;
+            _endCardCg.alpha = 0f;
+            _endCardRt.localScale = new Vector3(0.50f, 0.50f, 1f);
+            while (elapsed < popDur)
+            {
+                elapsed += Time.unscaledDeltaTime;
+                float t = Mathf.Clamp01(elapsed / popDur);
+                // Elastic-style overshoot back curve
+                float s = t - 1f;
+                float overshoot = 1f + 2.4f * s * s * s + 1.4f * s * s;
+                float sc = Mathf.LerpUnclamped(0.50f, 1.0f, overshoot);
+                _endCardRt.localScale = new Vector3(sc, sc, 1f);
+                _endCardCg.alpha = Mathf.Clamp01(t * 2.4f);
+                yield return null;
+            }
+            _endCardRt.localScale = Vector3.one;
+            _endCardCg.alpha = 1f;
+
+            // Sweeping diagonal shine & golden halo pulse while EndScreen is visible
+            if (_endShineRt != null)
+            {
+                if (!isVictory)
+                {
+                    _endShineRt.gameObject.SetActive(false);
+                    yield break;
+                }
+                _endShineRt.gameObject.SetActive(true);
+                float cycle = 0f;
+                while (_endPanel != null && _endPanel.activeSelf)
+                {
+                    cycle += Time.unscaledDeltaTime;
+                    float sweepT = (cycle % 2.1f) / 0.85f;
+                    float sx = sweepT <= 1f ? Mathf.Lerp(-380f, 380f, sweepT) : 450f;
+                    _endShineRt.anchoredPosition = new Vector2(sx, 0f);
+
+                    if (_endVictoryGlow != null)
+                    {
+                        float pulse = 1.0f + Mathf.Sin(cycle * 3.2f) * 0.08f;
+                        _endVictoryGlow.transform.localScale = new Vector3(pulse, pulse, 1f);
+                        Color gc = _endVictoryGlow.color;
+                        gc.a = 0.18f + (Mathf.Sin(cycle * 3.2f) * 0.5f + 0.5f) * 0.14f;
+                        _endVictoryGlow.color = gc;
+                    }
+                    yield return null;
+                }
+            }
+        }
+
+        public void TriggerPlayerDamageFeedback(float damageAmount, bool isStorm, bool hitShield)
+        {
+            float strength = isStorm ? 0.36f : Mathf.Clamp(0.28f + damageAmount * 0.012f, 0.32f, 0.78f);
+            _vignetteAlpha = Mathf.Max(_vignetteAlpha, strength);
+            _vignetteColor = isStorm
+                ? new Color(0.68f, 0.18f, 0.92f)
+                : (hitShield ? new Color(0.96f, 0.28f, 0.74f) : new Color(0.90f, 0.10f, 0.12f));
+            _vitalsFlashTimer = 0.22f;
+        }
+
+        public void TriggerHitmarker(bool hitShield, bool shieldBreak, bool isKill)
+        {
+            _hitmarkerDuration = isKill ? 0.26f : 0.17f;
+            _hitmarkerTimer = _hitmarkerDuration;
+            _hitmarkerBaseScale = isKill ? 1.65f : (shieldBreak ? 1.48f : 1.25f);
+            _hitmarkerColor = isKill
+                ? new Color(1f, 0.24f, 0.20f)
+                : (shieldBreak ? new Color(1.0f, 0.42f, 0.86f) : (hitShield ? new Color(0.98f, 0.36f, 0.78f) : Color.white));
+            _crosshairHitTintTimer = isKill ? 0.24f : 0.14f;
+            _crosshairHitTintCol = _hitmarkerColor;
+        }
+
+        public void TriggerCrosshairRecoil(WeaponDefinition def)
+        {
+            if (def == null) return;
+            float kick = def.category == WeaponCategory.Shotgun ? 11f
+                : (def.category == WeaponCategory.SniperRifle || def.category == WeaponCategory.RocketLauncher ? 13f
+                : Mathf.Clamp(3.5f + def.spreadDegrees * 0.7f, 3.5f, 9f));
+            _crosshairRecoil = Mathf.Min(20f, _crosshairRecoil + kick);
+        }
+
+        public void PushKillFeed(string line)
+        {
+            _killFeedLines.Add(line);
+            if (_killFeedLines.Count > 4) _killFeedLines.RemoveAt(0);
+            if (_killFeedText != null) _killFeedText.text = string.Join("\n", _killFeedLines);
+        }
+
+        private void RefreshCareerStats()
+        {
+            int wins = PlayerPrefs.GetInt("CR_Wins", 0);
+            int kills = PlayerPrefs.GetInt("CR_Kills", 0);
+            int matches = PlayerPrefs.GetInt("CR_Matches", 0);
+            _careerStatsText.text = $"Karriere:   {wins} Siege   •   {kills} Kills   •   {matches} Matches";
+        }
+
+        private void Update()
+        {
+            bool isSpectatingDefeat = GameManager.Instance != null && GameManager.Instance.State == GameState.Defeat && _endPanel != null && !_endPanel.activeSelf;
+            if (GameManager.Instance == null || (GameManager.Instance.State != GameState.Playing && !isSpectatingDefeat) || _boundPlayer == null)
+            {
+                if (!Cursor.visible) Cursor.visible = true;
+                return;
+            }
+
+            if (Input.GetKeyDown(KeyCode.M) && _globalMapPanel != null)
+            {
+                _globalMapPanel.SetActive(!_globalMapPanel.activeSelf);
+            }
+            if (Input.GetKeyDown(KeyCode.Escape))
+            {
+                if (_globalMapPanel != null && _globalMapPanel.activeSelf)
+                    _globalMapPanel.SetActive(false);
+                else if (_pausePanel != null)
+                    _pausePanel.SetActive(!_pausePanel.activeSelf);
+            }
+
+            if (_showFps && _fpsText != null)
+            {
+                _fpsFrames++;
+                _fpsTimer += Time.unscaledDeltaTime;
+                if (_fpsTimer >= 0.4f)
+                {
+                    int fps = Mathf.RoundToInt(_fpsFrames / _fpsTimer);
+                    _fpsText.text = $"FPS: {fps}";
+                    _fpsFrames = 0;
+                    _fpsTimer = 0f;
+                }
+            }
+
+            // Update Damage Vignette & Vitals Flash
+            if (_damageVignetteImg != null)
+            {
+                if (_vignetteAlpha > 0.002f)
+                {
+                    _vignetteAlpha = Mathf.MoveTowards(_vignetteAlpha, 0f, Time.deltaTime * 1.45f);
+                    Color vc = _vignetteColor;
+                    vc.a = _vignetteAlpha;
+                    _damageVignetteImg.color = vc;
+                }
+                else if (_damageVignetteImg.color.a > 0f)
+                {
+                    _damageVignetteImg.color = new Color(_vignetteColor.r, _vignetteColor.g, _vignetteColor.b, 0f);
+                }
+            }
+
+            if (_vitalsBgImg != null)
+            {
+                if (_vitalsFlashTimer > 0f)
+                {
+                    _vitalsFlashTimer -= Time.deltaTime;
+                    _vitalsBgImg.color = Color.Lerp(new Color(0.05f, 0.06f, 0.09f, 0.92f), new Color(_vignetteColor.r * 0.7f, _vignetteColor.g * 0.4f, _vignetteColor.b * 0.4f, 0.95f), Mathf.Clamp01(_vitalsFlashTimer / 0.22f));
+                }
+                else
+                {
+                    _vitalsBgImg.color = new Color(0.05f, 0.06f, 0.09f, 0.92f);
+                }
+            }
+
+            // Update Cursor Hitmarker & Dynamic Tactical Crosshair
+            bool showOsCursor = (_pausePanel != null && _pausePanel.activeSelf) ||
+                                (_inventoryPanel != null && _inventoryPanel.activeSelf) ||
+                                (_globalMapPanel != null && _globalMapPanel.activeSelf) ||
+                                IsAugmentPickerOpen ||
+                                !_boundPlayer.IsAlive;
+            if (Cursor.visible != showOsCursor)
+                Cursor.visible = showOsCursor;
+
+            UpdateDynamicCrosshair(!showOsCursor);
+
+            if (_hitmarkerImg != null)
+            {
+                if (_hitmarkerTimer > 0f)
+                {
+                    _hitmarkerTimer -= Time.deltaTime;
+                    float t = Mathf.Clamp01(_hitmarkerTimer / _hitmarkerDuration);
+                    _hitmarkerImg.enabled = true;
+                    _hitmarkerImg.rectTransform.position = InputAdapter.GetMouseScreenPosition();
+                    float s = Mathf.Lerp(0.85f, _hitmarkerBaseScale, t);
+                    _hitmarkerImg.rectTransform.localScale = new Vector3(s, s, 1f);
+                    Color hc = _hitmarkerColor;
+                    hc.a = t;
+                    _hitmarkerImg.color = hc;
+                }
+                else if (_hitmarkerImg.enabled)
+                {
+                    _hitmarkerImg.enabled = false;
+                }
+            }
+
+            // Directional Damage Indicator orbiting crosshair
+            if (_damageDirImg != null && _damageDirRt != null)
+            {
+                if (_damageDirTimer > 0f && _boundPlayer != null && Camera.main != null)
+                {
+                    _damageDirTimer -= Time.deltaTime;
+                    Vector2 dir = (_damageSourceWorldPos - (Vector2)_boundPlayer.transform.position).normalized;
+                    float angle = Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg;
+                    _damageDirRt.position = InputAdapter.GetMouseScreenPosition() + dir * 48f;
+                    _damageDirRt.rotation = Quaternion.Euler(0f, 0f, angle);
+                    _damageDirImg.enabled = true;
+                    _damageDirImg.color = new Color(1f, 0.16f, 0.16f, Mathf.Clamp01(_damageDirTimer / 0.85f));
+                }
+                else if (_damageDirImg.enabled)
+                {
+                    _damageDirImg.enabled = false;
+                }
+            }
+
+            // Dash cooldown & Bush stealth badges
+            if (_dashStatusText != null)
+            {
+                float cd = _boundPlayer.DashCooldownNormalized;
+                _dashStatusText.text = cd <= 0.01f ? "[SPACE] Dash Bereit" : $"Dash: {Mathf.CeilToInt(cd * 2.4f)}s";
+                _dashStatusText.color = cd <= 0.01f ? new Color(0.50f, 0.90f, 1f) : new Color(0.65f, 0.70f, 0.78f);
+            }
+            if (_bushBadgeObj != null)
+                _bushBadgeObj.SetActive(_boundPlayer.IsInBush);
+
+            // Spectator banner when dead
+            if (_spectatorBannerObj != null)
+            {
+                var spec = GameManager.Instance != null ? GameManager.Instance.SpectateTarget : null;
+                bool showSpec = !_boundPlayer.IsAlive && spec != null && spec.IsAlive;
+                _spectatorBannerObj.SetActive(showSpec);
+                if (showSpec && _spectatorBannerText != null)
+                    _spectatorBannerText.text = $"Zuschauen: {spec.PlayerName}  •  A/D Wechseln";
+            }
+
+            // Infinite ammo in Shooting Range
+            if (GameManager.Instance != null && GameManager.Instance.IsShootingRange)
+            {
+                var rangeSlot = _boundPlayer.Inventory.ActiveSlot;
+                var wDef = !rangeSlot.IsEmpty && rangeSlot.itemType == SlotItemType.Weapon ? WeaponDatabase.Instance.GetWeapon(rangeSlot.itemId) : null;
+                if (wDef != null && wDef.ammoType != AmmoType.None && _boundPlayer.Inventory.GetAmmoReserve(wDef.ammoType) < 60)
+                    _boundPlayer.Inventory.AddAmmo(wDef.ammoType, 120);
+            }
+
+            // Vitals (+ Temporary Overshield & Downed Health) — only allocate strings when displayed integers change
+            if (_boundPlayer.IsDowned)
+            {
+                _hpFill.fillAmount = _boundPlayer.DownedHealth / 100f;
+                _hpFill.color = new Color(0.96f, 0.34f, 0.16f);
+                int dispDown = Mathf.CeilToInt(_boundPlayer.DownedHealth);
+                if (dispDown != _lastDispHp || !_lastDispDowned)
+                {
+                    _lastDispHp = dispDown;
+                    _lastDispDowned = true;
+                    _hpText.text = $"KNOCKED • {dispDown}%";
+                }
+            }
+            else
+            {
+                _hpFill.fillAmount = _boundPlayer.Health / CharacterEntity.MaxHealth;
+                _hpFill.color = new Color(0.24f, 0.78f, 0.34f);
+                int dispHp = Mathf.CeilToInt(_boundPlayer.Health);
+                if (dispHp != _lastDispHp || _lastDispDowned)
+                {
+                    _lastDispHp = dispHp;
+                    _lastDispDowned = false;
+                    _hpText.text = $"{dispHp} / 100";
+                }
+            }
+            _shieldFill.fillAmount = _boundPlayer.Shield / CharacterEntity.MaxShield;
+
+            int dispShield = Mathf.CeilToInt(_boundPlayer.Shield);
+            if (_boundPlayer.Overshield > 0.1f)
+            {
+                _overshieldFill.fillAmount = _boundPlayer.Overshield / CharacterEntity.MaxOvershield;
+                int dispOv = Mathf.CeilToInt(_boundPlayer.Overshield);
+                int dispOvSec = Mathf.CeilToInt(_boundPlayer.OvershieldTimeLeft);
+                if (dispShield != _lastDispShield || dispOv != _lastDispOv || dispOvSec != _lastDispOvSec)
+                {
+                    _lastDispShield = dispShield;
+                    _lastDispOv = dispOv;
+                    _lastDispOvSec = dispOvSec;
+                    _shieldText.text = $"{dispShield} / 100  (+{dispOv} OV • {dispOvSec}s)";
+                }
+            }
+            else
+            {
+                _overshieldFill.fillAmount = 0f;
+                if (dispShield != _lastDispShield || _lastDispOv != 0)
+                {
+                    _lastDispShield = dispShield;
+                    _lastDispOv = 0;
+                    _shieldText.text = $"{dispShield} / 100";
+                }
+            }
+
+            // Alive & Kills
+            int dispAlive = GameManager.Instance.AliveCount;
+            if (dispAlive != _lastDispAlive)
+            {
+                _lastDispAlive = dispAlive;
+                _aliveText.text = $"{dispAlive} Übrig";
+            }
+            int dispKills = _boundPlayer.Kills;
+            if (dispKills != _lastDispKills)
+            {
+                _lastDispKills = dispKills;
+                _killsText.text = $"{dispKills} Kills";
+            }
+
+            // Zone Timer
+            var zone = GameManager.Instance.StormZone;
+            if (zone != null)
+            {
+                int t = Mathf.CeilToInt(Mathf.Max(0f, zone.PhaseTimer));
+                bool rev = zone.IsZoneRevealed;
+                bool shr = zone.IsShrinking;
+                int ph = zone.CurrentPhaseIndex;
+                if (t != _lastDispZoneSec || rev != _lastDispZoneRevealed || shr != _lastDispZoneShrinking || ph != _lastDispZonePhase)
+                {
+                    _lastDispZoneSec = t;
+                    _lastDispZoneRevealed = rev;
+                    _lastDispZoneShrinking = shr;
+                    _lastDispZonePhase = ph;
+                    int m = t / 60;
+                    int s = t % 60;
+                    if (!rev)
+                    {
+                        _zoneTimerText.text = $"Zone erscheint in {m}:{s:00}";
+                        _zoneTimerText.color = new Color(0.75f, 0.92f, 1.0f);
+                    }
+                    else
+                    {
+                        string verb = shr ? "Sturm bewegt sich" : "Nächste Zone";
+                        _zoneTimerText.text = $"Phase {ph + 1} • {verb} {m}:{s:00}";
+                        _zoneTimerText.color = shr ? new Color(0.88f, 0.55f, 1.0f) : Color.white;
+                    }
+                }
+            }
+
+            // Active weapon ammo pill quick-refresh + Top-Left Squad Roster (~10 Hz)
+            var activeSlot = _boundPlayer.Inventory.ActiveSlot;
+            if (!activeSlot.IsEmpty && activeSlot.itemType == SlotItemType.Weapon)
+            {
+                var def = WeaponDatabase.Instance.GetWeapon(activeSlot.itemId);
+                if (def != null)
+                {
+                    int res = def.ammoType != AmmoType.None && def.ammoType != AmmoType.Consumable ? _boundPlayer.Inventory.GetAmmoReserve(def.ammoType) : -1;
+                    int cur = def.maxStackCount > 1 ? activeSlot.stackCount : activeSlot.ammoInMag;
+                    if (cur != _lastActiveAmmo || res != _lastActiveReserve || activeSlot.itemId != _lastActiveId)
+                    {
+                        _lastActiveAmmo = cur;
+                        _lastActiveReserve = res;
+                        _lastActiveId = activeSlot.itemId;
+                        if (_activeWeaponAmmoText != null)
+                            _activeWeaponAmmoText.text = def.maxStackCount > 1 ? $"x{cur}" : (res >= 0 ? $"{cur} / {res}" : "∞");
+                    }
+                }
+            }
+
+            _mateHudRefreshTimer -= Time.deltaTime;
+            if (_mateHudRefreshTimer <= 0f)
+            {
+                _mateHudRefreshTimer = 0.10f;
+                RefreshSquadRosterHud();
+            }
+
+            // Interact Prompt / Downed / Respawn Countdown Banner
+            if (_boundPlayerController == null && _boundPlayer != null) _boundPlayerController = _boundPlayer.GetComponent<PlayerController>();
+            var pc = _boundPlayerController;
+            string prompt = null;
+            if (!_boundPlayer.IsAlive && GameManager.Instance.LocalRespawnSecondsLeft > 0f)
+            {
+                int secLeft = Mathf.CeilToInt(GameManager.Instance.LocalRespawnSecondsLeft);
+                prompt = $"ELIMINIERT — Respawn in {secLeft}s (Beobachte Teammate)";
+            }
+            else if (_boundPlayer.IsAlive && _boundPlayer.IsDowned)
+            {
+                prompt = _boundPlayer.ReviveProgress > 0.01f
+                    ? $"WIRD WIEDERBELEBT ({Mathf.RoundToInt(_boundPlayer.ReviveProgress * 100f)}%)"
+                    : "AM BODEN (KNOCKED) — Teammate kann dich mit [E] wiederbeleben!";
+            }
+            else if (pc != null)
+            {
+                prompt = pc.CurrentInteractPrompt;
+            }
+
+            bool hasPrompt = !string.IsNullOrEmpty(prompt);
+            if (_interactPromptBox.activeSelf != hasPrompt)
+                _interactPromptBox.SetActive(hasPrompt);
+            if (hasPrompt && prompt != _lastInteractPrompt)
+            {
+                _lastInteractPrompt = prompt;
+                _interactPromptText.text = prompt;
+            }
+
+            if (pc != null)
+            {
+                if (_inventoryPanel.activeSelf != pc.IsInventoryOpen)
+                {
+                    _inventoryPanel.SetActive(pc.IsInventoryOpen);
+                    _selectedSwapIndex = -1;
+                    if (pc.IsInventoryOpen) RefreshInventoryModal();
+                }
+            }
+
+            // Reload / Heal progress bar
+            if (_boundPlayer.IsReloading)
+            {
+                _actionBarRoot.SetActive(true);
+                _actionBarFill.color = new Color(0.95f, 0.78f, 0.22f);
+                _actionBarFill.fillAmount = _boundPlayer.ReloadProgress;
+                _actionBarText.text = "Nachladen...";
+            }
+            else if (_boundPlayer.IsHealing)
+            {
+                _actionBarRoot.SetActive(true);
+                _actionBarFill.color = new Color(0.28f, 0.85f, 0.48f);
+                _actionBarFill.fillAmount = _boundPlayer.HealProgress;
+                _actionBarText.text = $"{_boundPlayer.ActiveHealName}...";
+            }
+            else
+            {
+                _actionBarRoot.SetActive(false);
+            }
+        }
+
+        private void RefreshHotbar()
+        {
+            if (_boundPlayer == null) return;
+            var inv = _boundPlayer.Inventory;
+
+            for (int i = 0; i < InventorySystem.SlotCount; i++)
+            {
+                bool active = i == inv.activeSlotIndex;
+                _slotBg[i].color = active ? new Color(0.09f, 0.12f, 0.17f, 0.96f) : new Color(0.05f, 0.06f, 0.09f, 0.90f);
+                if (_slotRts[i] != null)
+                    _slotRts[i].anchoredPosition = new Vector2((i - 2) * 92f, active ? 6f : 0f);
+
+                var slot = inv.slots[i];
+                if (slot.IsEmpty)
+                {
+                    _slotIcon[i].enabled = false;
+                    _slotRarityBar[i].color = Color.clear;
+                    _slotRarityAura[i].color = Color.clear;
+                    _slotOutline[i].effectColor = active ? new Color(0.85f, 0.90f, 1f, 0.85f) : new Color(0.25f, 0.28f, 0.34f, 0.45f);
+                    _slotOutline[i].effectDistance = active ? new Vector2(2.5f, 2.5f) : new Vector2(1.5f, 1.5f);
+                    _slotAmmoText[i].text = "";
+                    _slotNameText[i].text = "";
+                    continue;
+                }
+
+                _slotIcon[i].enabled = true;
+                Color rarityCol = RarityUtility.GetColor(slot.rarity);
+                if (slot.rarity == ItemRarity.Legendary)
+                {
+                    _slotBg[i].color = active ? new Color(0.05f, 0.05f, 0.06f, 0.98f) : new Color(0.01f, 0.01f, 0.02f, 0.96f);
+                    _slotRarityBar[i].sprite = ProceduralAssetFactory.BlackWhiteBarSprite;
+                    _slotRarityBar[i].type = Image.Type.Simple;
+                    _slotRarityBar[i].color = Color.white;
+                    _slotRarityAura[i].color = new Color(1f, 1f, 1f, active ? 0.56f : 0.36f);
+                    _slotOutline[i].effectColor = Color.white;
+                    _slotOutline[i].effectDistance = active ? new Vector2(3f, 3f) : new Vector2(2f, 2f);
+                }
+                else
+                {
+                    _slotRarityBar[i].sprite = ProceduralAssetFactory.UiRoundedPillSprite;
+                    _slotRarityBar[i].type = Image.Type.Sliced;
+                    _slotRarityBar[i].color = rarityCol;
+                    float auraAlpha = slot.rarity == ItemRarity.Common ? 0.10f : Mathf.Clamp(0.16f + (int)slot.rarity * 0.06f, 0.16f, 0.48f);
+                    _slotRarityAura[i].color = new Color(rarityCol.r, rarityCol.g, rarityCol.b, auraAlpha);
+                    _slotOutline[i].effectColor = new Color(rarityCol.r, rarityCol.g, rarityCol.b, active ? 0.98f : 0.72f);
+                    _slotOutline[i].effectDistance = active ? new Vector2(3f, 3f) : new Vector2(2f, 2f);
+                }
+
+                if (slot.itemType == SlotItemType.Weapon)
+                {
+                    var def = WeaponDatabase.Instance.GetWeapon(slot.itemId);
+                    _slotIcon[i].sprite = def != null ? ProceduralAssetFactory.GetDetailedWeaponSprite(def.category, def) : null;
+                    _slotIcon[i].color = Color.white;
+                    _slotNameText[i].text = def != null ? def.displayName : slot.itemId;
+                    if (def != null && def.maxStackCount > 1)
+                        _slotAmmoText[i].text = $"x{slot.stackCount}";
+                    else if (def != null && def.ammoType != AmmoType.None)
+                        _slotAmmoText[i].text = $"{slot.ammoInMag}/{inv.GetAmmoReserve(def.ammoType)}";
+                    else
+                        _slotAmmoText[i].text = "∞";
+                }
+                else if (slot.itemType == SlotItemType.Heal)
+                {
+                    var h = WeaponDatabase.Instance.GetHeal(slot.itemId);
+                    _slotIcon[i].sprite = h != null ? ProceduralAssetFactory.GetHealSprite(h.healType) : ProceduralAssetFactory.HealCrossSprite;
+                    _slotIcon[i].color = Color.white;
+                    _slotNameText[i].text = h != null ? h.displayName : slot.itemId;
+                    _slotAmmoText[i].text = $"x{slot.stackCount}";
+                }
+            }
+
+            if (_activeWeaponPill != null)
+            {
+                var cur = inv.ActiveSlot;
+                if (cur.IsEmpty)
+                {
+                    _activeWeaponPill.SetActive(false);
+                }
+                else
+                {
+                    _activeWeaponPill.SetActive(true);
+                    Color rc = RarityUtility.GetColor(cur.rarity);
+                    if (_activeWeaponRarityDot != null)
+                    {
+                        _activeWeaponRarityDot.sprite = cur.rarity == ItemRarity.Legendary ? ProceduralAssetFactory.BlackWhiteAuraSprite : ProceduralAssetFactory.UiRoundedPillSprite;
+                        _activeWeaponRarityDot.type = cur.rarity == ItemRarity.Legendary ? Image.Type.Simple : Image.Type.Sliced;
+                        _activeWeaponRarityDot.color = rc;
+                    }
+                    if (cur.itemType == SlotItemType.Weapon)
+                    {
+                        var def = WeaponDatabase.Instance.GetWeapon(cur.itemId);
+                        if (_activeWeaponNameText != null) _activeWeaponNameText.text = def != null ? def.displayName : cur.itemId;
+                        if (_activeWeaponAmmoText != null)
+                        {
+                            if (def != null && def.maxStackCount > 1) _activeWeaponAmmoText.text = $"x{cur.stackCount}";
+                            else if (def != null && def.ammoType != AmmoType.None) _activeWeaponAmmoText.text = $"{cur.ammoInMag} / {inv.GetAmmoReserve(def.ammoType)}";
+                            else _activeWeaponAmmoText.text = "∞";
+                        }
+                    }
+                    else if (cur.itemType == SlotItemType.Heal)
+                    {
+                        var h = WeaponDatabase.Instance.GetHeal(cur.itemId);
+                        if (_activeWeaponNameText != null) _activeWeaponNameText.text = h != null ? h.displayName : cur.itemId;
+                        if (_activeWeaponAmmoText != null) _activeWeaponAmmoText.text = $"x{cur.stackCount}";
+                    }
+                }
+            }
+
+            if (_inventoryPanel.activeSelf) RefreshInventoryModal();
+        }
+
+        private void RefreshSquadRosterHud()
+        {
+            var gm = GameManager.Instance;
+            if (gm == null || _boundPlayer == null || gm.SelectedTeamMode == TeamMode.Solo)
+            {
+                for (int i = 0; i < 3; i++)
+                    if (_mateCards[i] != null && _mateCards[i].activeSelf) _mateCards[i].SetActive(false);
+                return;
+            }
+
+            int slot = 0;
+            var all = gm.AllCombatants;
+            for (int i = 0; i < all.Count && slot < 3; i++)
+            {
+                var c = all[i];
+                if (c == null || c == _boundPlayer || !c.IsSameTeam(_boundPlayer)) continue;
+                var card = _mateCards[slot];
+                if (card == null) { slot++; continue; }
+                card.SetActive(true);
+
+                if (!c.IsAlive)
+                {
+                    _mateNames[slot].text = $"{c.PlayerName} (TOT)";
+                    _mateNames[slot].color = new Color(0.65f, 0.65f, 0.70f);
+                    _mateHpFills[slot].fillAmount = 0f;
+                    _mateShieldFills[slot].fillAmount = 0f;
+                }
+                else if (c.IsDowned)
+                {
+                    _mateNames[slot].text = $"{c.PlayerName} [KNOCKED]";
+                    _mateNames[slot].color = new Color(1f, 0.48f, 0.25f);
+                    _mateHpFills[slot].color = new Color(0.96f, 0.36f, 0.16f);
+                    _mateHpFills[slot].fillAmount = c.DownedHealth / 100f;
+                    _mateShieldFills[slot].fillAmount = 0f;
+                }
+                else
+                {
+                    _mateNames[slot].text = c.PlayerName;
+                    _mateNames[slot].color = new Color(0.88f, 0.96f, 1f);
+                    _mateHpFills[slot].color = new Color(0.24f, 0.84f, 0.44f);
+                    _mateHpFills[slot].fillAmount = c.Health / CharacterEntity.MaxHealth;
+                    _mateShieldFills[slot].fillAmount = c.Shield / CharacterEntity.MaxShield;
+                }
+                slot++;
+            }
+            for (int i = slot; i < 3; i++)
+                if (_mateCards[i] != null && _mateCards[i].activeSelf) _mateCards[i].SetActive(false);
+        }
+
+        private void RefreshInventoryModal()
+        {
+            if (_boundPlayer == null) return;
+            var inv = _boundPlayer.Inventory;
+
+            for (int i = 0; i < InventorySystem.SlotCount; i++)
+            {
+                _invSlotBg[i].color = (_selectedSwapIndex == i) ? new Color(0.88f, 0.64f, 0.16f, 0.9f) : new Color(0.18f, 0.21f, 0.26f, 1f);
+                var s = inv.slots[i];
+                if (s.IsEmpty)
+                {
+                    _invSlotIcon[i].enabled = false;
+                    _invSlotLabel[i].text = "Leer";
+                    continue;
+                }
+                _invSlotIcon[i].enabled = true;
+                if (s.itemType == SlotItemType.Weapon)
+                {
+                    var def = WeaponDatabase.Instance.GetWeapon(s.itemId);
+                    _invSlotIcon[i].sprite = def != null ? ProceduralAssetFactory.GetDetailedWeaponSprite(def.category, def) : null;
+                    _invSlotIcon[i].color = Color.white;
+                    _invSlotLabel[i].text = def != null ? $"{def.displayName}\n({RarityUtility.GetGermanName(s.rarity)})" : s.itemId;
+                }
+                else
+                {
+                    var h = WeaponDatabase.Instance.GetHeal(s.itemId);
+                    _invSlotIcon[i].sprite = h != null ? ProceduralAssetFactory.GetHealSprite(h.healType) : ProceduralAssetFactory.HealCrossSprite;
+                    _invSlotIcon[i].color = Color.white;
+                    _invSlotLabel[i].text = h != null ? $"{h.displayName}\nx{s.stackCount}" : s.itemId;
+                }
+            }
+
+            _invAmmoSummaryText.text =
+                $"MUNITIONSRESERVE\n" +
+                $"• Leicht: {inv.GetAmmoReserve(AmmoType.Light)}   • Mittel: {inv.GetAmmoReserve(AmmoType.Medium)}\n" +
+                $"• Schwer: {inv.GetAmmoReserve(AmmoType.Heavy)}   • Schrot: {inv.GetAmmoReserve(AmmoType.Shells)}   • Explosiv: {inv.GetAmmoReserve(AmmoType.Explosive)}";
+
+            if (_invAugmentsText != null)
+            {
+                if (_boundPlayer.Augments.Count == 0)
+                {
+                    _invAugmentsText.text = "AKTIVE AUGMENTS: Keine (alle 4 Kills gibt es 3 Optionen zur Auswahl)";
+                }
+                else
+                {
+                    var sb = new System.Text.StringBuilder("AKTIVE AUGMENTS:  ");
+                    int idx = 0;
+                    foreach (var kvp in _boundPlayer.Augments)
+                    {
+                        var aDef = AugmentDatabase.Get(kvp.Key);
+                        if (idx > 0) sb.Append("   |   ");
+                        sb.Append($"{aDef.title} (Stufe {kvp.Value}: {aDef.description})");
+                        idx++;
+                    }
+                    _invAugmentsText.text = sb.ToString();
+                }
+            }
+
+            var inspectSlot = (_selectedSwapIndex >= 0 && _selectedSwapIndex < InventorySystem.SlotCount && !inv.slots[_selectedSwapIndex].IsEmpty)
+                ? inv.slots[_selectedSwapIndex]
+                : inv.ActiveSlot;
+            if (inspectSlot.itemType == SlotItemType.Weapon)
+            {
+                var def = WeaponDatabase.Instance.GetWeapon(inspectSlot.itemId);
+                if (def != null)
+                {
+                    float mult = RarityUtility.GetDamageMultiplier(inspectSlot.rarity);
+                    float dmg = def.baseDamage * mult;
+                    int pellets = Mathf.Max(1, def.pelletsPerShot);
+                    float dps = dmg * pellets * def.fireRate;
+                    string dmgStr = pellets > 1 ? $"{dmg:0.#}x{pellets} ({dmg * pellets:0.#})" : $"{dmg:0.#}";
+                    string specialStr = def.specialEffect != WeaponSpecialEffect.None ? $"\n• Spezial: {def.specialEffect}" : "";
+                    _invWeaponStatsText.text =
+                        $"WAFFEN-DETAILS: {def.displayName} ({RarityUtility.GetGermanName(inspectSlot.rarity)})\n" +
+                        $"• Schaden: {dmgStr}   • DPS: {dps:0.#}   • Rate: {def.fireRate:0.#}/s\n" +
+                        $"• Magazin: {def.magazineSize}   • Reload: {def.reloadTime:0.#}s   • Reichweite: {def.range:0}m\n" +
+                        $"• Streuung: {def.spreadDegrees:0.#}°   • Tempo: {Mathf.RoundToInt(def.moveSpeedMultiplier * 100f)}%{specialStr}";
+                    return;
+                }
+            }
+            else if (inspectSlot.itemType == SlotItemType.Heal)
+            {
+                var h = WeaponDatabase.Instance.GetHeal(inspectSlot.itemId);
+                if (h != null)
+                {
+                    _invWeaponStatsText.text =
+                        $"KRISTALL / HEAL: {h.displayName}\n" +
+                        $"• HP: +{h.healthRestore:0} (bis {h.maxHealthCap:0})   • Schild: +{h.shieldRestore:0} (bis {h.maxShieldCap:0})\n" +
+                        $"• Anwendung: {h.castTime:0.#}s   • Tempo dabei: {Mathf.RoundToInt(h.moveSpeedMultiplier * 100f)}%";
+                    return;
+                }
+            }
+            _invWeaponStatsText.text = "SLOT-DETAILS\nKlicke einen Slot an für detaillierte Werte.";
+        }
+
+        // =====================================================================
+        // UI BUILDER HELPERS
+        // =====================================================================
+        private Image CreateCrosshairPiece(string name, Transform parent, Vector2 pos, Vector2 size, Sprite sprite)
+        {
+            GameObject go = CreateBox(name, parent, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), pos, size, new Color(0.96f, 0.98f, 1.0f, 0.94f));
+            var img = go.GetComponent<Image>();
+            img.sprite = sprite;
+            img.type = Image.Type.Sliced;
+            img.raycastTarget = false;
+            var sh = go.AddComponent<Shadow>();
+            sh.effectColor = new Color(0f, 0f, 0f, 0.85f);
+            sh.effectDistance = new Vector2(1f, -1f);
+            return img;
+        }
+
+        private void UpdateDynamicCrosshair(bool visible)
+        {
+            if (_crosshairRoot == null) return;
+            if (_crosshairRoot.gameObject.activeSelf != visible)
+                _crosshairRoot.gameObject.SetActive(visible);
+            if (!visible) return;
+
+            _crosshairRoot.position = InputAdapter.GetMouseScreenPosition();
+            _crosshairRecoil = Mathf.MoveTowards(_crosshairRecoil, 0f, Time.deltaTime * 42f);
+            if (_crosshairHitTintTimer > 0f)
+                _crosshairHitTintTimer = Mathf.Max(0f, _crosshairHitTintTimer - Time.deltaTime);
+
+            float targetGap = 8f;
+            bool emptyMag = false;
+            var slot = _boundPlayer.Inventory.ActiveSlot;
+            if (!slot.IsEmpty && slot.itemType == SlotItemType.Weapon)
+            {
+                var def = WeaponDatabase.Instance.GetWeapon(slot.itemId);
+                if (def != null)
+                {
+                    float spreadMult = _boundPlayer.IsSprinting ? 1.48f : (!_boundPlayer.IsMoving ? 0.68f : 1.0f);
+                    float baseGap = def.category == WeaponCategory.Melee || def.category == WeaponCategory.Placeable
+                        ? 8f
+                        : Mathf.Clamp(5.5f + def.spreadDegrees * 2.2f, 5.5f, 34f);
+                    targetGap = baseGap * spreadMult + _crosshairRecoil;
+                    emptyMag = def.ammoType != AmmoType.None && def.ammoType != AmmoType.Consumable && slot.ammoInMag <= 0;
+                }
+            }
+
+            _crosshairCurrentGap = Mathf.Lerp(_crosshairCurrentGap, targetGap, Time.deltaTime * 18f);
+            if (_chTop != null) _chTop.anchoredPosition = new Vector2(0f, _crosshairCurrentGap);
+            if (_chBottom != null) _chBottom.anchoredPosition = new Vector2(0f, -_crosshairCurrentGap);
+            if (_chLeft != null) _chLeft.anchoredPosition = new Vector2(-_crosshairCurrentGap, 0f);
+            if (_chRight != null) _chRight.anchoredPosition = new Vector2(_crosshairCurrentGap, 0f);
+
+            Color chColor = _crosshairHitTintTimer > 0f
+                ? _crosshairHitTintCol
+                : (_boundPlayer.IsReloading ? new Color(0.96f, 0.78f, 0.24f, 0.92f)
+                : (_boundPlayer.IsHealing ? new Color(0.32f, 0.92f, 0.52f, 0.92f)
+                : (emptyMag ? new Color(0.96f, 0.32f, 0.28f, 0.92f)
+                : new Color(0.96f, 0.98f, 1.0f, 0.94f))));
+
+            if (_chDotImg != null) _chDotImg.color = chColor;
+            for (int i = 0; i < _chTickImgs.Length; i++)
+            {
+                if (_chTickImgs[i] != null) _chTickImgs[i].color = chColor;
+            }
+        }
+
+        private void DecorateMineshaftBox(Transform parent, Vector2 boxSize, bool includeLanterns)
+        {
+            float halfW = boxSize.x * 0.5f;
+            float halfH = boxSize.y * 0.5f;
+            Color timberCol = new Color(0.30f, 0.20f, 0.12f, 0.98f);
+            Color ironCol = new Color(0.24f, 0.26f, 0.30f, 0.98f);
+            Color rockCol = new Color(0.18f, 0.19f, 0.22f, 0.96f);
+
+            // Timber mineshaft support beams (Left, Right, Top Crossbeam)
+            CreateBox("BeamLeft", parent, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-halfW + 6f, 0f), new Vector2(14f, boxSize.y + 8f), timberCol).GetComponent<Image>().raycastTarget = false;
+            CreateBox("BeamRight", parent, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(halfW - 6f, 0f), new Vector2(14f, boxSize.y + 8f), timberCol).GetComponent<Image>().raycastTarget = false;
+            CreateBox("BeamTop", parent, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, halfH - 5f), new Vector2(boxSize.x + 14f, 16f), timberCol).GetComponent<Image>().raycastTarget = false;
+            CreateBox("BeamBottom", parent, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, -halfH + 4f), new Vector2(boxSize.x + 10f, 10f), rockCol).GetComponent<Image>().raycastTarget = false;
+
+            // Iron corner brackets
+            Vector2[] corners = { new Vector2(-halfW + 8f, halfH - 7f), new Vector2(halfW - 8f, halfH - 7f), new Vector2(-halfW + 8f, -halfH + 7f), new Vector2(halfW - 8f, -halfH + 7f) };
+            for (int i = 0; i < corners.Length; i++)
+                CreateBox($"IronBracket_{i}", parent, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), corners[i], new Vector2(22f, 22f), ironCol).GetComponent<Image>().raycastTarget = false;
+
+            // Cavern rocks & glowing crystal shards at bottom corners
+            for (int i = 0; i < 2; i++)
+            {
+                float sx = i == 0 ? -halfW + 18f : halfW - 18f;
+                var rock = CreateBox($"CaveRock_{i}", parent, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(sx, -halfH + 14f), new Vector2(36f, 30f), rockCol).GetComponent<Image>();
+                rock.sprite = ProceduralAssetFactory.RockSprite;
+                rock.raycastTarget = false;
+
+                var crys = CreateBox($"Crystal_{i}", parent, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(sx + (i == 0 ? 12f : -12f), -halfH + 16f), new Vector2(12f, 22f), i == 0 ? new Color(0.28f, 0.86f, 0.98f, 0.88f) : new Color(0.72f, 0.38f, 0.98f, 0.88f)).GetComponent<Image>();
+                crys.rectTransform.rotation = Quaternion.Euler(0f, 0f, i == 0 ? -18f : 18f);
+                crys.raycastTarget = false;
+            }
+
+            if (includeLanterns)
+            {
+                for (int i = 0; i < 2; i++)
+                {
+                    float lx = i == 0 ? -halfW + 46f : halfW - 46f;
+                    CreateBox($"LanternChain_{i}", parent, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(lx, halfH - 22f), new Vector2(3f, 22f), ironCol).GetComponent<Image>().raycastTarget = false;
+                    var halo = CreateBox($"LanternHalo_{i}", parent, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(lx, halfH - 36f), new Vector2(64f, 64f), new Color(1f, 0.68f, 0.20f, 0.36f)).GetComponent<Image>();
+                    halo.sprite = ProceduralAssetFactory.SoftGlowSprite;
+                    halo.raycastTarget = false;
+                    var bulb = CreateBox($"LanternBulb_{i}", parent, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(lx, halfH - 36f), new Vector2(12f, 16f), new Color(1f, 0.84f, 0.36f, 0.98f)).GetComponent<Image>();
+                    bulb.sprite = ProceduralAssetFactory.UiRoundedPillSprite;
+                    bulb.raycastTarget = false;
+                }
+            }
+        }
+
+        private GameObject CreatePanel(string name, Transform parent, Vector2 minA, Vector2 maxA, Color color)
+        {
+            GameObject go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            var rt = go.AddComponent<RectTransform>();
+            rt.anchorMin = minA;
+            rt.anchorMax = maxA;
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
+            var img = go.AddComponent<Image>();
+            img.color = color;
+            return go;
+        }
+
+        private GameObject CreateBox(string name, Transform parent, Vector2 anchorMin, Vector2 anchorMax, Vector2 anchoredPos, Vector2 size, Color color)
+        {
+            GameObject go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            var rt = go.AddComponent<RectTransform>();
+            rt.anchorMin = anchorMin;
+            rt.anchorMax = anchorMax;
+            rt.anchoredPosition = anchoredPos;
+            rt.sizeDelta = size;
+            var img = go.AddComponent<Image>();
+            img.color = color;
+            return go;
+        }
+
+        private GameObject CreateRoundedBox(string name, Transform parent, Vector2 anchoredPos, Vector2 size, Color color, Sprite sprite, float borderAlpha = 0f, bool addShadow = false)
+            => CreateRoundedBox(name, parent, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), anchoredPos, size, color, sprite, borderAlpha, addShadow);
+
+        private GameObject CreateRoundedBox(string name, Transform parent, Vector2 anchorMin, Vector2 anchorMax, Vector2 anchoredPos, Vector2 size, Color color, Sprite sprite, float borderAlpha = 0f, bool addShadow = false)
+        {
+            GameObject go = CreateBox(name, parent, anchorMin, anchorMax, anchoredPos, size, color);
+            var img = go.GetComponent<Image>();
+            img.sprite = sprite;
+            img.type = Image.Type.Sliced;
+
+            if (addShadow)
+            {
+                var sh = go.AddComponent<Shadow>();
+                sh.effectColor = new Color(0f, 0f, 0f, 0.55f);
+                sh.effectDistance = new Vector2(0f, -5f);
+            }
+            return go;
+        }
+
+        private Image CreateFillBar(Transform parent, Color color)
+        {
+            GameObject go = new GameObject("Fill");
+            go.transform.SetParent(parent, false);
+            var rt = go.AddComponent<RectTransform>();
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
+            var img = go.AddComponent<Image>();
+            img.sprite = ProceduralAssetFactory.SquareSprite;
+            img.type = Image.Type.Filled;
+            img.fillMethod = Image.FillMethod.Horizontal;
+            img.color = color;
+            return img;
+        }
+
+        private Text CreateText(string name, Transform parent, Vector2 pos, Vector2 size, string content, int fontSize, FontStyle style, Color color, TextAnchor align)
+        {
+            GameObject go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            var rt = go.AddComponent<RectTransform>();
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = size;
+            var txt = go.AddComponent<Text>();
+            txt.font = _font;
+            txt.text = content;
+            txt.fontSize = fontSize;
+            txt.fontStyle = style;
+            txt.color = color;
+            txt.alignment = align;
+            txt.raycastTarget = false;
+            return txt;
+        }
+
+        private Button CreateButton(string name, Transform parent, Vector2 pos, Vector2 size, string label, int fontSize, Color bgColor, Color textColor, UnityEngine.Events.UnityAction onClick)
+        {
+            GameObject go = CreateRoundedBox(name, parent, pos, size, bgColor, ProceduralAssetFactory.UiRoundedButtonSprite, borderAlpha: 0.08f);
+            var btn = go.AddComponent<Button>();
+            var cb = btn.colors;
+            cb.normalColor = Color.white;
+            cb.highlightedColor = new Color(1.14f, 1.14f, 1.14f, 1f);
+            cb.pressedColor = new Color(0.84f, 0.84f, 0.84f, 1f);
+            cb.fadeDuration = 0.08f;
+            btn.colors = cb;
+            btn.onClick.AddListener(onClick);
+            CreateText("Label", go.transform, Vector2.zero, size, label, fontSize, FontStyle.Bold, textColor, TextAnchor.MiddleCenter);
+            return btn;
+        }
+
+        private InputField CreateInputField(string name, Transform parent, Vector2 pos, Vector2 size, string defaultText, string placeholder = "")
+        {
+            GameObject go = CreateRoundedBox(name, parent, pos, size, new Color(0.07f, 0.09f, 0.12f, 1f), ProceduralAssetFactory.UiRoundedButtonSprite, borderAlpha: 0.14f);
+            var txt = CreateText("Text", go.transform, Vector2.zero, size - new Vector2(24, 8), defaultText, 17, FontStyle.Normal, Color.white, TextAnchor.MiddleLeft);
+            txt.supportRichText = false;
+            var input = go.AddComponent<InputField>();
+            input.textComponent = txt;
+            if (!string.IsNullOrEmpty(placeholder))
+            {
+                var phTxt = CreateText("Placeholder", go.transform, Vector2.zero, size - new Vector2(24, 8), placeholder, 15, FontStyle.Italic, new Color(0.48f, 0.54f, 0.62f), TextAnchor.MiddleLeft);
+                input.placeholder = phTxt;
+            }
+            input.text = defaultText;
+            input.characterLimit = 18;
+            return input;
+        }
+    }
+
+    public class HotbarSlotClickHandler : MonoBehaviour, IPointerClickHandler
+    {
+        private System.Action _onLeftClick;
+        private System.Action _onRightClick;
+
+        public void Init(System.Action onLeftClick, System.Action onRightClick)
+        {
+            _onLeftClick = onLeftClick;
+            _onRightClick = onRightClick;
+        }
+
+        public void OnPointerClick(PointerEventData eventData)
+        {
+            if (eventData.button == PointerEventData.InputButton.Right)
+                _onRightClick?.Invoke();
+            else if (eventData.button == PointerEventData.InputButton.Left)
+                _onLeftClick?.Invoke();
+        }
+    }
+}

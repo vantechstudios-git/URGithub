@@ -1,0 +1,123 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace CircleRoyale
+{
+    [Serializable]
+    public class AudioOverrideEntry
+    {
+        public string key;
+        public string description;
+        public AudioClip overrideClip;
+    }
+
+    /// <summary>
+    /// Holds optional AudioClip overrides for every sound key used in Simple Royale.
+    /// Any slot left empty (null) automatically falls back to SoundLibrary's procedural audio.
+    /// </summary>
+    [CreateAssetMenu(fileName = "AudioOverrideBank", menuName = "Simple Royale/Audio Override Bank")]
+    public class AudioOverrideBank : ScriptableObject
+    {
+        public static readonly (string key, string desc)[] AllUsedKeys =
+        {
+            ("shoot_pistol", "Pistolen-Schuss"),
+            ("shoot_silenced", "Schallgedämpfter Schuss"),
+            ("shoot_smg", "SMG-Schuss"),
+            ("shoot_ar", "Sturmgewehr-Schuss"),
+            ("shoot_lmg", "LMG-Schuss"),
+            ("shoot_minigun", "Minigun-Schuss"),
+            ("shoot_shotgun", "Schrotflinten-Schuss"),
+            ("shoot_sniper", "Scharfschützen- / DMR-Schuss"),
+            ("shoot_launcher", "Granat- / Raketenwerfer"),
+            ("shoot_flame", "Flammenwerfer"),
+            ("shoot_tesla", "Tesla- / Kettenblitz-Schuss"),
+            ("shoot_laser", "Laser- / Railgun-Schuss"),
+            ("shoot_cryo", "Kryo- / Frost-Schuss"),
+            ("melee_swing", "Nahkampf-Schwung"),
+            ("throw_grenade", "Granate werfen"),
+            ("place_shield", "Barriere / Schild platzieren"),
+            ("explosion", "Explosion (Granate / Rakete)"),
+            ("hit_flesh", "Treffer (Leben)"),
+            ("hit_shield", "Treffer (Schild)"),
+            ("shield_break", "Schild gebrochen"),
+            ("kill_confirm", "Kill-Bestätigung"),
+            ("hurt_player", "Eigener Treffer erhalten"),
+            ("reload_start", "Nachladen Start"),
+            ("door_open", "Tür öffnen / schließen"),
+            ("reload_finish", "Nachladen Fertig"),
+            ("empty_click", "Leeres Magazin Klick"),
+            ("chest_open", "Loot-Kiste öffnen"),
+            ("pickup", "Item / Waffe aufheben"),
+            ("ammo_pickup", "Munition aufheben"),
+            ("heal_finish", "Heilung / Kristall abgeschlossen"),
+            ("victory", "Victory Royale Fanfare"),
+            ("defeat", "Niederlage"),
+            ("revive", "Teammate wiederbelebt"),
+            ("downed", "Ausgeknockt (Downed)"),
+            ("rank_up", "Ranked Rang-Aufstieg"),
+            ("footstep", "Sprint-Schritt"),
+            ("music_lobby", "Lobby- & Schießstand-Musik"),
+            ("music_match", "Normale Match-Musik"),
+            ("music_combat", "Kampf-Musik (Combat)"),
+            ("music_near_death", "Near-Death-Musik (Sehr wenig Leben)")
+        };
+
+        public List<AudioOverrideEntry> entries = new List<AudioOverrideEntry>();
+
+        private static AudioOverrideBank _instance;
+        private Dictionary<string, AudioClip> _lookup;
+
+        public static AudioOverrideBank Instance
+        {
+            get
+            {
+                if (_instance == null)
+                    _instance = Resources.Load<AudioOverrideBank>("AudioOverrideBank");
+                return _instance;
+            }
+        }
+
+        public void SyncAllKeys()
+        {
+            var existing = new Dictionary<string, AudioOverrideEntry>();
+            foreach (var e in entries)
+            {
+                if (e != null && !string.IsNullOrEmpty(e.key) && !existing.ContainsKey(e.key))
+                    existing[e.key] = e;
+            }
+
+            var synced = new List<AudioOverrideEntry>(AllUsedKeys.Length);
+            foreach (var (key, desc) in AllUsedKeys)
+            {
+                if (existing.TryGetValue(key, out var found))
+                {
+                    found.description = desc;
+                    synced.Add(found);
+                }
+                else
+                {
+                    synced.Add(new AudioOverrideEntry { key = key, description = desc, overrideClip = null });
+                }
+            }
+            entries = synced;
+            RebuildLookup();
+        }
+
+        public void RebuildLookup()
+        {
+            _lookup = new Dictionary<string, AudioClip>(entries.Count);
+            foreach (var e in entries)
+            {
+                if (e != null && !string.IsNullOrEmpty(e.key) && e.overrideClip != null)
+                    _lookup[e.key] = e.overrideClip;
+            }
+        }
+
+        public AudioClip GetOverride(string key)
+        {
+            if (_lookup == null) RebuildLookup();
+            return _lookup.TryGetValue(key, out var clip) ? clip : null;
+        }
+    }
+}
