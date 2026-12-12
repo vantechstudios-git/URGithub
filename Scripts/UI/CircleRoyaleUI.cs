@@ -2179,7 +2179,7 @@ namespace CircleRoyale
             if (!_boundPlayer.IsAlive && GameManager.Instance.LocalRespawnSecondsLeft > 0f)
             {
                 int secLeft = Mathf.CeilToInt(GameManager.Instance.LocalRespawnSecondsLeft);
-                prompt = isFfaMode
+                prompt = isArenaBoard
                     ? $"ELIMINIERT — Respawn in {secLeft}s"
                     : $"ELIMINIERT — Respawn in {secLeft}s (Beobachte Teammate)";
             }

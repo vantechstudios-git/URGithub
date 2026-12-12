@@ -90,6 +90,8 @@ namespace CircleRoyale
         private float _matchStartTime;
         private float _nextSupplyDropTimer;
         private float _ffaLootCheckTimer;
+        private float _lastTdmFlipAnnounceTime = -99f;
+        private readonly int[] _tdmActiveBaseIndex = { 0, 1, 2, 3 };
         private bool _localEndScreenShown;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -179,6 +181,7 @@ namespace CircleRoyale
             CleanupMatchObjects();
             IsFfaMode = false;
             TdmTeamCount = 0;
+            MapGenerator.tdmTeamCount = 0;
             MapGenerator.disableChests = false;
             MapGenerator.denseFfaLayout = false;
             MapGenerator.ClearMap();
@@ -222,6 +225,7 @@ namespace CircleRoyale
             MapGenerator.looseLootCount = 14;
             MapGenerator.disableChests = false;
             MapGenerator.denseFfaLayout = false;
+            MapGenerator.tdmTeamCount = 0;
             MapGenerator.GenerateMap();
             StormZone.StopZone();
             FogOfWar?.SetFogActive(false);
@@ -364,13 +368,14 @@ namespace CircleRoyale
             bool isArena = IsFfaMode || IsTdmMode;
             if (isArena)
             {
-                MapGenerator.mapSize = IsTdmMode ? 166f : 158f;
+                MapGenerator.mapSize = IsTdmMode ? 156f : 158f;
                 MapGenerator.rockCount = 34;
                 MapGenerator.treeCount = 72;
                 MapGenerator.extraWildChests = 0;
                 MapGenerator.looseLootCount = 120;
                 MapGenerator.disableChests = true;
                 MapGenerator.denseFfaLayout = true;
+                MapGenerator.tdmTeamCount = IsTdmMode ? TdmTeamCount : 0;
             }
             else
             {
@@ -381,7 +386,10 @@ namespace CircleRoyale
                 MapGenerator.looseLootCount = 140;
                 MapGenerator.disableChests = false;
                 MapGenerator.denseFfaLayout = false;
+                MapGenerator.tdmTeamCount = 0;
             }
+            for (int t = 0; t < _tdmActiveBaseIndex.Length; t++) _tdmActiveBaseIndex[t] = t;
+            _lastTdmFlipAnnounceTime = -99f;
 
             int seed = (NetSession != null && NetSession.Role != NetSessionRole.Offline) ? NetSession.SyncedMapSeed : -1;
             MapGenerator.GenerateMap(seed);
@@ -559,7 +567,9 @@ namespace CircleRoyale
                 : (IsFfaMode ? 1 : Mathf.Max(1, (int)SelectedTeamMode));
             int totalPlayers = teamCount * teamSize;
 
-            List<Vector2> teamSpawns = MapGenerator.GenerateBalancedSpawnPoints(teamCount);
+            List<Vector2> teamSpawns = (IsTdmMode && MapGenerator.TdmHomeSpawns.Count >= teamCount)
+                ? MapGenerator.TdmHomeSpawns
+                : MapGenerator.GenerateBalancedSpawnPoints(teamCount);
             List<string> botNames = GamerNameGenerator.GenerateUniqueNames(totalPlayers);
 
             int humanTeamIndex = _syncedHumanTeamIndex >= 0 ? _syncedHumanTeamIndex : (IsTdmMode ? 0 : Random.Range(0, teamCount));
@@ -639,9 +649,14 @@ namespace CircleRoyale
                     }
 
                     Vector2 spawnPos = teamSpawns[t];
-                    if (teamSize > 1)
+                    if (IsTdmMode && t < MapGenerator.TdmSpawnZones.Count && MapGenerator.TdmSpawnZones[t].pads != null && MapGenerator.TdmSpawnZones[t].pads.Length > 0)
                     {
-                        Vector2 cand = teamSpawns[t] + Random.insideUnitCircle * (IsTdmMode ? 4.2f : 3.0f);
+                        var pads = MapGenerator.TdmSpawnZones[t].pads;
+                        spawnPos = pads[m % pads.Length];
+                    }
+                    else if (teamSize > 1)
+                    {
+                        Vector2 cand = teamSpawns[t] + Random.insideUnitCircle * 3.0f;
                         if (MapGenerator.IsInsidePlayableMap(cand, 3f) && Physics2D.OverlapCircle(cand, 0.55f) == null)
                             spawnPos = cand;
                     }
@@ -887,6 +902,7 @@ namespace CircleRoyale
 
             IsLobbyDemo = false;
             IsShootingRange = true;
+            MapGenerator.tdmTeamCount = 0;
             _localEndScreenShown = false;
             AudioListener.volume = PlayerPrefs.GetFloat("CR_Volume", 1f);
             State = GameState.Playing;
@@ -1411,26 +1427,112 @@ namespace CircleRoyale
 
         private Vector2 FindTdmRespawnPoint(int teamId)
         {
-            Vector2 best = MapGenerator.FindClearPoint(1.2f);
-            float bestMinEnemyDistSq = -1f;
-            for (int c = 0; c < 18; c++)
+            var zones = MapGenerator.TdmSpawnZones;
+            if (zones == null || zones.Count == 0)
+                return MapGenerator.FindClearPoint(1.2f);
+
+            int clampedTeam = Mathf.Clamp(teamId, 0, _tdmActiveBaseIndex.Length - 1);
+            int curBase = Mathf.Clamp(_tdmActiveBaseIndex[clampedTeam], 0, zones.Count - 1);
+
+            void EvalZone(int zIdx, out float minEnemyDistSq, out int nearEnemies, out int nearAllies)
             {
-                Vector2 cand = MapGenerator.FindClearPoint(1.2f);
-                float minEnemyDistSq = float.MaxValue;
+                Vector2 zCenter = zones[zIdx].center;
+                minEnemyDistSq = float.MaxValue;
+                nearEnemies = 0;
+                nearAllies = 0;
                 for (int i = 0; i < AllCombatants.Count; i++)
                 {
                     var other = AllCombatants[i];
-                    if (other == null || !other.IsAlive || other.TeamId == teamId) continue;
-                    float dSq = ((Vector2)other.transform.position - cand).sqrMagnitude;
-                    if (dSq < minEnemyDistSq) minEnemyDistSq = dSq;
-                }
-                if (minEnemyDistSq > bestMinEnemyDistSq)
-                {
-                    bestMinEnemyDistSq = minEnemyDistSq;
-                    best = cand;
+                    if (other == null || !other.IsAlive) continue;
+                    float dSq = ((Vector2)other.transform.position - zCenter).sqrMagnitude;
+                    if (other.TeamId == teamId)
+                    {
+                        if (dSq < 22f * 22f) nearAllies++;
+                    }
+                    else
+                    {
+                        if (dSq < minEnemyDistSq) minEnemyDistSq = dSq;
+                        if (dSq < 25f * 25f) nearEnemies++;
+                    }
                 }
             }
-            return best;
+
+            EvalZone(curBase, out float curMinEnemySq, out int curNearEnemies, out _);
+            int chosenZone = curBase;
+
+            // Fixed team base holds until enemy pressure forces a tactical Spawn-Flip
+            if (curMinEnemySq < 19f * 19f || curNearEnemies >= 2)
+            {
+                float bestScore = float.NegativeInfinity;
+                for (int z = 0; z < zones.Count; z++)
+                {
+                    EvalZone(z, out float minESq, out int nearE, out int nearA);
+                    float score = Mathf.Min(minESq, 72f * 72f);
+                    if (minESq < 16f * 16f) score -= 5000f;
+                    if (nearE >= 2) score -= 2400f * nearE;
+                    score += nearA * 180f;
+
+                    // Classic East <-> West flip preference when main opposite base is clear
+                    if (TdmTeamCount == 2 && curBase < 2 && z == (1 - curBase) && nearE == 0 && minESq >= 22f * 22f)
+                        score += 650f;
+
+                    // Avoid flipping directly on top of another team's actively held base
+                    for (int ot = 0; ot < TdmTeamCount; ot++)
+                    {
+                        if (ot != clampedTeam && _tdmActiveBaseIndex[ot] == z && nearE > 0)
+                            score -= 900f;
+                    }
+
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        chosenZone = z;
+                    }
+                }
+
+                if (chosenZone != curBase)
+                {
+                    _tdmActiveBaseIndex[clampedTeam] = chosenZone;
+                    if (Time.time - _lastTdmFlipAnnounceTime > 12f)
+                    {
+                        _lastTdmFlipAnnounceTime = Time.time;
+                        string flipMsg = $"SPAWN-FLIP! {GetTdmTeamName(teamId)} -> {zones[chosenZone].label}";
+                        UI.PushKillFeed(flipMsg);
+#if UNITY_RELAY_ENABLED
+                        if (NetSession != null && NetSession.Role == NetSessionRole.Host)
+                            RelayMatchSync.Instance?.BroadcastKillFeed(flipMsg, AliveCount);
+#endif
+                    }
+                }
+            }
+
+            var targetZone = zones[chosenZone];
+            if (targetZone.pads != null && targetZone.pads.Length > 0)
+            {
+                Vector2 bestPad = targetZone.pads[0];
+                float bestPadScore = float.NegativeInfinity;
+                int startIdx = Random.Range(0, targetZone.pads.Length);
+                for (int p = 0; p < targetZone.pads.Length; p++)
+                {
+                    Vector2 cand = targetZone.pads[(startIdx + p) % targetZone.pads.Length];
+                    if (Physics2D.OverlapCircle(cand, 0.55f) != null) continue;
+                    float minESq = float.MaxValue;
+                    for (int i = 0; i < AllCombatants.Count; i++)
+                    {
+                        var other = AllCombatants[i];
+                        if (other == null || !other.IsAlive || other.TeamId == teamId) continue;
+                        float dSq = ((Vector2)other.transform.position - cand).sqrMagnitude;
+                        if (dSq < minESq) minESq = dSq;
+                    }
+                    if (minESq > bestPadScore)
+                    {
+                        bestPadScore = minESq;
+                        bestPad = cand;
+                    }
+                }
+                return bestPad;
+            }
+            return targetZone.center;
         }
 
         private Vector2 FindFfaRespawnPoint()
@@ -1473,11 +1575,32 @@ namespace CircleRoyale
                 else if (p.kind == PickupKind.Heal) healCount++;
             }
 
+            Vector2 PickArenaDropPoint()
+            {
+                if (IsTdmMode)
+                {
+                    float r = Random.value;
+                    if (r < 0.35f)
+                    {
+                        Vector2 cand = MapGenerator.TdmCenter + Random.insideUnitCircle * 10f;
+                        if (MapGenerator.IsInsidePlayableMap(cand, 3f) && Physics2D.OverlapCircle(cand, 0.9f) == null)
+                            return cand;
+                    }
+                    else if (r < 0.72f && MapGenerator.TdmRouteNodes.Count > 0)
+                    {
+                        Vector2 node = MapGenerator.TdmRouteNodes[Random.Range(0, MapGenerator.TdmRouteNodes.Count)] + Random.insideUnitCircle * 4f;
+                        if (MapGenerator.IsInsidePlayableMap(node, 3f) && Physics2D.OverlapCircle(node, 0.9f) == null)
+                            return node;
+                    }
+                }
+                return MapGenerator.FindClearPoint(1.1f);
+            }
+
             bool spawnedAny = false;
             int neededWeapons = Mathf.Clamp(targetFloorWeapons - weaponCount, 0, 8);
             for (int i = 0; i < neededWeapons; i++)
             {
-                Vector2 pos = MapGenerator.FindClearPoint(1.1f);
+                Vector2 pos = PickArenaDropPoint();
                 var w = WeaponDatabase.Instance.GetRandomWeapon(allowHighTier: true, allowMelee: true);
                 if (w == null) continue;
                 var rar = WeaponDatabase.RollRarity(Random.value < 0.42f);

@@ -150,6 +150,43 @@ namespace CircleRoyale
                 }
             }
 
+            // TDM Base Team Markers + Mitte Indicator
+            if (map.tdmTeamCount > 0)
+            {
+                for (int t = 0; t < map.TdmHomeSpawns.Count; t++)
+                {
+                    Color tc = GameManager.GetTdmTeamColor(t);
+                    int cx = WorldToPix(map.TdmHomeSpawns[t].x);
+                    int cy = WorldToPix(map.TdmHomeSpawns[t].y);
+                    for (int dy = -5; dy <= 5; dy++)
+                    {
+                        for (int dx = -5; dx <= 5; dx++)
+                        {
+                            int px = cx + dx;
+                            int py = cy + dy;
+                            if (px < 0 || px >= Res || py < 0 || py >= Res) continue;
+                            bool border = Mathf.Abs(dx) == 5 || Mathf.Abs(dy) == 5;
+                            Color blended = Color.Lerp(_basePixels[py * Res + px], tc, border ? 0.85f : 0.35f);
+                            _basePixels[py * Res + px] = blended;
+                        }
+                    }
+                }
+                int mx = WorldToPix(map.TdmCenter.x);
+                int my = WorldToPix(map.TdmCenter.y);
+                Color32 mitteGold = new Color32(236, 188, 56, 255);
+                for (int dy = -3; dy <= 3; dy++)
+                {
+                    for (int dx = -3; dx <= 3; dx++)
+                    {
+                        if (Mathf.Abs(dx) + Mathf.Abs(dy) != 3) continue;
+                        int px = mx + dx;
+                        int py = my + dy;
+                        if (px >= 0 && px < Res && py >= 0 && py < Res)
+                            _basePixels[py * Res + px] = mitteGold;
+                    }
+                }
+            }
+
             _baseMapTex.SetPixels32(_basePixels);
             _baseMapTex.Apply();
 

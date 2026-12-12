@@ -1358,16 +1358,41 @@ namespace CircleRoyale
             if (Time.time < _lootWaypointUntilTime && Vector2.Distance(myPos, _moveTarget) > 2.2f)
                 return;
 
-            // Explore map waypoints biased toward safe zone
+            // Explore map waypoints biased toward safe zone (or TDM lanes/Mitte in TDM)
             var gm = GameManager.Instance;
-            if (gm != null && gm.MapGenerator != null && gm.MapGenerator.Waypoints.Count > 0)
+            if (gm != null && gm.MapGenerator != null)
             {
-                Vector2 wp = gm.MapGenerator.Waypoints[Random.Range(0, gm.MapGenerator.Waypoints.Count)];
-                if (gm.StormZone != null && gm.StormZone.IsInsideSafeZone(wp))
-                    _moveTarget = wp;
-                else
-                    _moveTarget = (gm.StormZone != null ? gm.StormZone.TargetCenter : Vector2.zero) + Random.insideUnitCircle * 18f;
-                _lootWaypointUntilTime = Time.time + Random.Range(3.5f, 6.5f);
+                if (gm.IsTdmMode)
+                {
+                    float r = Random.value;
+                    if (r < 0.42f)
+                    {
+                        _moveTarget = gm.MapGenerator.TdmCenter + Random.insideUnitCircle * 9.5f;
+                    }
+                    else if (r < 0.85f && gm.MapGenerator.TdmRouteNodes.Count > 0)
+                    {
+                        _moveTarget = gm.MapGenerator.TdmRouteNodes[Random.Range(0, gm.MapGenerator.TdmRouteNodes.Count)] + Random.insideUnitCircle * 3.5f;
+                    }
+                    else if (gm.MapGenerator.TdmHomeSpawns.Count > 1)
+                    {
+                        int enemyTeam = Random.Range(0, gm.MapGenerator.TdmHomeSpawns.Count);
+                        if (enemyTeam == _entity.TeamId)
+                            enemyTeam = (enemyTeam + 1) % gm.MapGenerator.TdmHomeSpawns.Count;
+                        _moveTarget = gm.MapGenerator.TdmHomeSpawns[enemyTeam] + Random.insideUnitCircle * 5.0f;
+                    }
+                    _lootWaypointUntilTime = Time.time + Random.Range(3.0f, 5.5f);
+                    return;
+                }
+
+                if (gm.MapGenerator.Waypoints.Count > 0)
+                {
+                    Vector2 wp = gm.MapGenerator.Waypoints[Random.Range(0, gm.MapGenerator.Waypoints.Count)];
+                    if (gm.StormZone != null && gm.StormZone.IsInsideSafeZone(wp))
+                        _moveTarget = wp;
+                    else
+                        _moveTarget = (gm.StormZone != null ? gm.StormZone.TargetCenter : Vector2.zero) + Random.insideUnitCircle * 18f;
+                    _lootWaypointUntilTime = Time.time + Random.Range(3.5f, 6.5f);
+                }
             }
         }
 
