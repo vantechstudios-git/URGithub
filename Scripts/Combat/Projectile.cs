@@ -62,11 +62,13 @@ namespace CircleRoyale
         {
             bool isFlame = special == WeaponSpecialEffect.FlameStream;
 
-            Color tracerHeadCol = color;
-            Color tracerTailCol = color;
+            Color baseElementCol = color;
+            Color tracerHeadCol = baseElementCol;
+            Color tracerTailCol = baseElementCol;
             float tracerLenBonus = 1.0f;
             float tracerWidthBonus = 1.0f;
             bool hasCustomTracer = !isFlame && tracerIndex > 0 && tracerIndex < CosmeticShopSystem.TracerOptions.Length;
+            bool isElementalShot = special != WeaponSpecialEffect.None;
             if (hasCustomTracer)
             {
                 if (tracerIndex == 9) // Regenbogen-Prisma
@@ -85,7 +87,8 @@ namespace CircleRoyale
                     tracerLenBonus = tracerIndex >= 7 ? 1.35f : 1.18f;
                     tracerWidthBonus = tracerIndex >= 7 ? 1.22f : 1.12f;
                 }
-                color = tracerHeadCol;
+                // Enhance fired element/ammo instead of covering it up
+                color = Color.Lerp(baseElementCol, tracerHeadCol, isElementalShot ? 0.22f : 0.52f);
             }
 
             GameObject go = new GameObject(isFlame ? "FlamePuff" : "Bullet");
@@ -107,13 +110,16 @@ namespace CircleRoyale
                 sr.sortingOrder = 15;
                 go.transform.localScale = new Vector3(0.72f * lengthScale, 0.55f * widthScale, 1f);
 
-                // Soft glowing halo around bullet
+                // Soft glowing halo around bullet (frames element core with tracer shimmer)
                 GameObject halo = new GameObject("BulletGlow");
                 halo.transform.SetParent(go.transform, false);
                 halo.transform.localScale = new Vector3(1.6f * tracerWidthBonus, 2.2f * tracerWidthBonus, 1f);
                 var hsr = halo.AddComponent<SpriteRenderer>();
                 hsr.sprite = ProceduralAssetFactory.SoftGlowSprite;
-                hsr.color = new Color(color.r, color.g, color.b, hasCustomTracer ? 0.58f : 0.44f);
+                Color haloCol = hasCustomTracer
+                    ? Color.Lerp(baseElementCol, tracerHeadCol, isElementalShot ? 0.48f : 0.78f)
+                    : color;
+                hsr.color = new Color(haloCol.r, haloCol.g, haloCol.b, hasCustomTracer ? 0.56f : 0.44f);
                 hsr.sortingOrder = 14;
 
                 var trail = go.AddComponent<TrailRenderer>();
@@ -126,14 +132,31 @@ namespace CircleRoyale
                 Gradient grad = new Gradient();
                 if (hasCustomTracer)
                 {
+                    Color key0 = isElementalShot
+                        ? Color.Lerp(baseElementCol, Color.white, 0.28f)
+                        : Color.Lerp(Color.Lerp(baseElementCol, tracerHeadCol, 0.65f), Color.white, 0.30f);
+                    Color key1 = Color.Lerp(baseElementCol, tracerHeadCol, isElementalShot ? 0.55f : 0.88f);
+                    Color key2 = isElementalShot
+                        ? Color.Lerp(tracerTailCol, baseElementCol, 0.28f)
+                        : tracerTailCol;
+                    Color key3 = isElementalShot
+                        ? Color.Lerp(tracerTailCol, baseElementCol, 0.36f)
+                        : tracerTailCol;
                     grad.SetKeys(
                         new[]
                         {
-                            new GradientColorKey(Color.Lerp(tracerHeadCol, Color.white, 0.35f), 0f),
-                            new GradientColorKey(tracerHeadCol, 0.45f),
-                            new GradientColorKey(tracerTailCol, 1f)
+                            new GradientColorKey(key0, 0f),
+                            new GradientColorKey(key1, 0.30f),
+                            new GradientColorKey(key2, 0.72f),
+                            new GradientColorKey(key3, 1f)
                         },
-                        new[] { new GradientAlphaKey(0.96f, 0f), new GradientAlphaKey(0.65f, 0.5f), new GradientAlphaKey(0f, 1f) }
+                        new[]
+                        {
+                            new GradientAlphaKey(0.96f, 0f),
+                            new GradientAlphaKey(0.82f, 0.32f),
+                            new GradientAlphaKey(0.45f, 0.72f),
+                            new GradientAlphaKey(0f, 1f)
+                        }
                     );
                 }
                 else
@@ -890,8 +913,9 @@ namespace CircleRoyale
         public float angularVelocity;
         public float drag = 6f;
         public float lifetime = 0.25f;
+        public float scaleRate = 0f;
 
-        private static readonly Queue<QuickParticle> _pool = new Queue<QuickParticle>(96);
+        private static readonly Queue<QuickParticle> _pool = new Queue<QuickParticle>(160);
         private float _age;
         private SpriteRenderer _sr;
         private Color _startColor;
@@ -920,6 +944,7 @@ namespace CircleRoyale
             fx._startColor = color;
             fx._age = 0f;
             fx.angularVelocity = 0f;
+            fx.scaleRate = 0f;
             fx.gameObject.SetActive(true);
             return fx;
         }
@@ -935,7 +960,7 @@ namespace CircleRoyale
             _age += Time.deltaTime;
             if (_age >= lifetime)
             {
-                if (_isPooled && _pool.Count < 96)
+                if (_isPooled && _pool.Count < 160)
                 {
                     gameObject.SetActive(false);
                     _pool.Enqueue(this);
@@ -951,6 +976,12 @@ namespace CircleRoyale
             velocity = Vector2.Lerp(velocity, Vector2.zero, Time.deltaTime * drag);
             if (Mathf.Abs(angularVelocity) > 0.01f)
                 transform.Rotate(0f, 0f, angularVelocity * Time.deltaTime);
+            if (Mathf.Abs(scaleRate) > 0.001f)
+            {
+                Vector3 s = transform.localScale + Vector3.one * (scaleRate * Time.deltaTime);
+                if (s.x > 0.02f && s.y > 0.02f)
+                    transform.localScale = s;
+            }
 
             if (_sr != null)
             {

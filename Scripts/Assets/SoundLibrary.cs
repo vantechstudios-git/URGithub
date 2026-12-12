@@ -268,6 +268,8 @@ namespace CircleRoyale
                 "hit_flesh" or "hitmarker" => CreateHitTick(key, 0.055f, 1380f, 0.38f),
                 "hit_shield" or "shield_hit" => CreateShieldPing(key, 0.075f, 1780f, 2200f, 0.40f),
                 "shield_break" => CreateShieldBreak(key, 0.24f, 0.54f),
+                "glass_break" => CreateShieldBreak(key, 0.21f, 0.50f),
+                "wall_break" => CreateRealisticGunshot(key, 0.24f, 105f, 34f, 0.70f, 0.76f, 0.16f, 0.68f),
                 "kill_confirm" => CreateRichChime(key, 0.22f, 880f, 1318.5f, 0.46f),
                 "hurt_player" => CreateRealisticGunshot(key, 0.12f, 145f, 55f, 0.20f, 0.22f, 0.0f, 0.52f),
                 "reload_start" => CreateMetalClank(key, 0.07f, 640f, 420f, 0.34f),

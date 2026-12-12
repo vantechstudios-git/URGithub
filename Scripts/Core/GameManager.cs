@@ -709,7 +709,7 @@ namespace CircleRoyale
 
                     BotDifficulty botDiff = SelectedDifficulty switch
                     {
-                        BotDifficulty.Mixed => (BotDifficulty)Random.Range(0, 4),
+                        BotDifficulty.Mixed => RollMixedBotDifficulty(),
                         BotDifficulty.Ranked => RankedSystem.RollBotDifficultyForCurrentTier(),
                         _ => SelectedDifficulty
                     };
@@ -733,6 +733,15 @@ namespace CircleRoyale
             }
 
             AliveCount = totalPlayers;
+        }
+
+        private static BotDifficulty RollMixedBotDifficulty()
+        {
+            float roll = Random.value;
+            if (roll < 0.30f) return BotDifficulty.Entspannt; // 30%
+            if (roll < 0.72f) return BotDifficulty.Normal;    // 42%
+            if (roll < 0.94f) return BotDifficulty.Schwitzer; // 22%
+            return BotDifficulty.Pro;                         //  6% (rare!)
         }
 
         public void NotifyTeamAlert(CharacterEntity alerter, Vector2 enemyPos)

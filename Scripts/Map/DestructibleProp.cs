@@ -4,6 +4,15 @@ namespace CircleRoyale
 {
     public class DestructibleProp : MonoBehaviour
     {
+        private enum PropMaterial
+        {
+            Masonry,
+            Wood,
+            Metal,
+            Glass,
+            Barrel
+        }
+
         public float maxHealth = 120f;
         public float currentHealth = 120f;
         public bool blocksLineOfSight = true;
@@ -12,34 +21,171 @@ namespace CircleRoyale
         public bool isExplosiveBarrel;
 
         private SpriteRenderer _sr;
+        private SpriteRenderer _crackSr;
         private Color _baseColor;
+        private Color _damagedColor;
+        private PropMaterial _material;
+        private int _crackStage;
+        private float _flashTimer;
+        private float _shakeTimer;
+        private float _nextHitParticleTime;
+        private float _nextBarrelSmokeTime;
         private bool _exploded;
+        private bool _destroyedHandled;
 
         public void Init(float hp, SpriteRenderer sr, bool blocksLos = true, bool isGlass = false, bool breachable = false, bool explosiveBarrel = false)
         {
-            maxHealth = hp;
-            currentHealth = hp;
+            maxHealth = Mathf.Max(1f, hp);
+            currentHealth = maxHealth;
             _sr = sr;
-            if (_sr != null) _baseColor = _sr.color;
+            if (_sr != null)
+            {
+                _baseColor = _sr.color;
+                _damagedColor = _baseColor;
+            }
             blocksLineOfSight = blocksLos;
             isGlassWindow = isGlass;
             isBreachableStructure = breachable;
             isExplosiveBarrel = explosiveBarrel;
+            _material = ResolveMaterial();
+        }
+
+        private PropMaterial ResolveMaterial()
+        {
+            if (isGlassWindow) return PropMaterial.Glass;
+            if (isExplosiveBarrel) return PropMaterial.Barrel;
+            if (_sr != null)
+            {
+                Sprite sp = _sr.sprite;
+                if (sp == ProceduralAssetFactory.BunkerWallTileSprite ||
+                    sp == ProceduralAssetFactory.BunkerWallTileVertSprite ||
+                    sp == ProceduralAssetFactory.BunkerDoorPanelSprite ||
+                    sp == ProceduralAssetFactory.BunkerDoorPanelVertSprite)
+                    return PropMaterial.Metal;
+
+                if (sp == ProceduralAssetFactory.WoodDoorPanelSprite ||
+                    sp == ProceduralAssetFactory.WoodDoorPanelVertSprite ||
+                    sp == ProceduralAssetFactory.FurnitureCrateTileSprite)
+                    return PropMaterial.Wood;
+            }
+            if (gameObject.name.IndexOf("Furniture", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                gameObject.name.IndexOf("Crate", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                return PropMaterial.Wood;
+
+            return PropMaterial.Masonry;
+        }
+
+        private void EnsureCrackOverlay()
+        {
+            if (_crackSr != null || _sr == null) return;
+
+            GameObject crackObj = new GameObject("DamageCrackOverlay");
+            crackObj.transform.SetParent(transform, false);
+            crackObj.transform.localPosition = Vector3.zero;
+            crackObj.transform.localRotation = Quaternion.identity;
+            crackObj.transform.localScale = Vector3.one;
+
+            _crackSr = crackObj.AddComponent<SpriteRenderer>();
+            _crackSr.sortingLayerID = _sr.sortingLayerID;
+            _crackSr.sortingOrder = _sr.sortingOrder + 1;
+
+            if (_sr.drawMode == SpriteDrawMode.Tiled || _sr.drawMode == SpriteDrawMode.Sliced)
+            {
+                _crackSr.drawMode = SpriteDrawMode.Tiled;
+                _crackSr.tileMode = SpriteTileMode.Continuous;
+                _crackSr.size = _sr.size;
+            }
+            else
+            {
+                Vector2 bsz = _sr.sprite != null ? (Vector2)_sr.sprite.bounds.size : Vector2.one;
+                float fit = _material == PropMaterial.Barrel ? 0.70f : 0.96f;
+                _crackSr.drawMode = SpriteDrawMode.Tiled;
+                _crackSr.tileMode = SpriteTileMode.Continuous;
+                _crackSr.size = new Vector2(Mathf.Max(0.25f, bsz.x * fit), Mathf.Max(0.25f, bsz.y * fit));
+            }
+
+            _crackSr.color = _material == PropMaterial.Glass
+                ? new Color(0.92f, 0.99f, 1f, 0.96f)
+                : (_material == PropMaterial.Barrel ? new Color(1f, 0.92f, 0.85f, 0.92f) : Color.white);
+        }
+
+        private void Update()
+        {
+            if (_sr == null || _destroyedHandled) return;
+
+            float ratio = Mathf.Clamp01(currentHealth / Mathf.Max(1f, maxHealth));
+
+            if (_flashTimer > 0f)
+            {
+                _flashTimer -= Time.deltaTime;
+                float ft = Mathf.Clamp01(_flashTimer / 0.075f);
+                _sr.color = Color.Lerp(_damagedColor, Color.white, ft * 0.65f);
+            }
+            else if (_material == PropMaterial.Barrel && ratio < 0.55f)
+            {
+                float pulse = 0.5f + 0.5f * Mathf.Sin(Time.time * (10f + (1f - ratio) * 14f));
+                _sr.color = Color.Lerp(_damagedColor, new Color(1f, 0.72f, 0.18f, _damagedColor.a), pulse * 0.45f);
+
+                if (Time.time >= _nextBarrelSmokeTime && IsNearViewer(34f))
+                {
+                    _nextBarrelSmokeTime = Time.time + Mathf.Lerp(0.16f, 0.34f, ratio / 0.55f);
+                    Vector2 p = (Vector2)transform.position + Random.insideUnitCircle * 0.28f;
+                    var puff = QuickParticle.Rent(p, Quaternion.identity, new Vector3(0.45f, 0.45f, 1f),
+                        ProceduralAssetFactory.SoftGlowSprite, new Color(0.22f, 0.20f, 0.19f, 0.55f), _sr.sortingOrder + 5);
+                    puff.velocity = new Vector2(Random.Range(-0.5f, 0.5f), Random.Range(0.9f, 1.8f));
+                    puff.drag = 2.5f;
+                    puff.scaleRate = 1.4f;
+                    puff.lifetime = 0.42f;
+                }
+            }
+
+            if (_crackSr != null)
+            {
+                if (_shakeTimer > 0f)
+                {
+                    _shakeTimer -= Time.deltaTime;
+                    _crackSr.transform.localPosition = (Vector3)(Random.insideUnitCircle * (0.045f * Mathf.Clamp01(_shakeTimer / 0.10f)));
+                }
+                else if (_crackSr.transform.localPosition.sqrMagnitude > 0.00001f)
+                {
+                    _crackSr.transform.localPosition = Vector3.zero;
+                }
+            }
         }
 
         public void TakeDamage(float dmg, bool fromNetwork = false, bool isExplosive = false)
         {
-            if (currentHealth <= 0f) return;
+            if (currentHealth <= 0f || _destroyedHandled) return;
             if (isExplosive && isBreachableStructure)
                 dmg *= 2.5f;
 
             currentHealth -= dmg;
+            float ratio = Mathf.Clamp01(currentHealth / Mathf.Max(1f, maxHealth));
+
             if (_sr != null)
             {
-                float ratio = Mathf.Clamp01(currentHealth / maxHealth);
-                Color damagedTint = isGlassWindow ? new Color(0.85f, 0.96f, 1f, 0.85f)
-                    : (isExplosiveBarrel ? new Color(1f, 0.45f, 0.12f) : new Color(0.35f, 0.2f, 0.2f));
-                _sr.color = Color.Lerp(damagedTint, _baseColor, 0.35f + 0.65f * ratio);
+                _damagedColor = ComputeDamagedColor(ratio);
+                _flashTimer = 0.075f;
+                _sr.color = Color.Lerp(_damagedColor, Color.white, 0.65f);
+
+                int newStage = ratio <= 0.26f ? 3 : (ratio <= 0.54f ? 2 : (ratio <= 0.80f ? 1 : 0));
+                bool stageIncreased = newStage > _crackStage;
+                if (newStage > 0)
+                {
+                    EnsureCrackOverlay();
+                    if (_crackSr != null && stageIncreased)
+                    {
+                        _crackStage = newStage;
+                        _crackSr.sprite = ProceduralAssetFactory.GetDamageCrackSprite(_crackStage);
+                        _shakeTimer = 0.11f;
+                    }
+                }
+
+                if (currentHealth > 0f && IsNearViewer(36f) && (stageIncreased || Time.time >= _nextHitParticleTime))
+                {
+                    _nextHitParticleTime = Time.time + 0.06f;
+                    SpawnDamageChips(stageIncreased ? 5 : 2, stageIncreased);
+                }
             }
 #if UNITY_RELAY_ENABLED
             if (!fromNetwork && RelayMatchSync.Instance != null && NetworkSessionManager.Instance != null &&
@@ -50,17 +196,194 @@ namespace CircleRoyale
 #endif
             if (currentHealth <= 0f)
             {
+                _destroyedHandled = true;
                 if (isExplosiveBarrel && !_exploded)
                 {
                     _exploded = true;
                     ExplodeBarrel(fromNetwork);
                 }
-                else if (isGlassWindow)
-                    Projectile.SpawnImpactSparks(transform.position, Vector2.up, new Color(0.70f, 0.94f, 1.0f), 9);
                 else
-                    Projectile.SpawnImpactSparks(transform.position, Vector2.up, _baseColor, 6);
+                {
+                    SpawnDestructionParticles();
+                }
                 Destroy(gameObject);
             }
+        }
+
+        private Color ComputeDamagedColor(float ratio)
+        {
+            if (_material == PropMaterial.Glass)
+            {
+                Color crackedIce = new Color(0.86f, 0.96f, 1f, 0.94f);
+                return Color.Lerp(crackedIce, _baseColor, 0.20f + 0.80f * ratio);
+            }
+            if (_material == PropMaterial.Barrel)
+            {
+                Color hotRed = new Color(1f, 0.34f, 0.08f, _baseColor.a);
+                return Color.Lerp(hotRed, _baseColor, ratio);
+            }
+
+            Color charredTone = Color.Lerp(_baseColor, new Color(0.14f, 0.11f, 0.10f, _baseColor.a), 0.78f);
+            Color baseLerp = Color.Lerp(charredTone, _baseColor, 0.14f + 0.86f * ratio);
+            if (ratio < 0.32f)
+            {
+                float crit = 1f - ratio / 0.32f;
+                baseLerp = Color.Lerp(baseLerp, new Color(0.28f, 0.12f, 0.10f, _baseColor.a), crit * 0.35f);
+            }
+            return baseLerp;
+        }
+
+        private bool IsNearViewer(float maxDist)
+        {
+            Vector2 viewer = Vector2.zero;
+            var gm = GameManager.Instance;
+            if (gm != null && gm.LocalPlayer != null && gm.LocalPlayer.IsAlive)
+                viewer = gm.LocalPlayer.transform.position;
+            else if (gm != null && gm.SpectateTarget != null && gm.SpectateTarget.IsAlive)
+                viewer = gm.SpectateTarget.transform.position;
+            else if (Camera.main != null)
+                viewer = Camera.main.transform.position;
+            return ((Vector2)transform.position - viewer).sqrMagnitude <= maxDist * maxDist;
+        }
+
+        private Vector2 GetPropHalfExtents()
+        {
+            if (_sr == null) return new Vector2(0.45f, 0.45f);
+            Vector2 ext = _sr.bounds.extents;
+            return new Vector2(Mathf.Clamp(ext.x, 0.18f, 3.2f), Mathf.Clamp(ext.y, 0.18f, 3.2f));
+        }
+
+        private Color GetChunkColor(int index)
+        {
+            return _material switch
+            {
+                PropMaterial.Glass => index % 2 == 0
+                    ? new Color(0.76f, 0.96f, 1.0f, 0.92f)
+                    : new Color(0.95f, 0.99f, 1.0f, 0.95f),
+                PropMaterial.Wood => index % 2 == 0
+                    ? Color.Lerp(_baseColor, new Color(0.56f, 0.36f, 0.18f), 0.55f)
+                    : Color.Lerp(_baseColor, new Color(0.82f, 0.64f, 0.40f), 0.45f),
+                PropMaterial.Metal => index % 3 == 0
+                    ? new Color(0.68f, 0.74f, 0.82f)
+                    : Color.Lerp(_baseColor, new Color(0.28f, 0.32f, 0.38f), 0.55f),
+                PropMaterial.Barrel => index % 2 == 0
+                    ? new Color(0.84f, 0.20f, 0.12f)
+                    : new Color(0.22f, 0.20f, 0.20f),
+                _ => index % 3 == 0
+                    ? Color.Lerp(_baseColor, new Color(0.55f, 0.52f, 0.48f), 0.55f)
+                    : Color.Lerp(_baseColor, new Color(0.26f, 0.22f, 0.20f), 0.35f)
+            };
+        }
+
+        private Color GetDustColor()
+        {
+            return _material switch
+            {
+                PropMaterial.Glass => new Color(0.84f, 0.96f, 1.0f, 0.45f),
+                PropMaterial.Wood => new Color(0.78f, 0.66f, 0.48f, 0.50f),
+                PropMaterial.Metal => new Color(0.45f, 0.48f, 0.54f, 0.52f),
+                PropMaterial.Barrel => new Color(0.24f, 0.20f, 0.18f, 0.62f),
+                _ => new Color(0.62f, 0.58f, 0.52f, 0.54f)
+            };
+        }
+
+        private void SpawnDamageChips(int count, bool withDust)
+        {
+            Vector2 center = transform.position;
+            Vector2 ext = GetPropHalfExtents();
+            int order = _sr != null ? _sr.sortingOrder + 8 : 16;
+
+            for (int i = 0; i < count; i++)
+            {
+                Vector2 spawnPos = center + new Vector2(Random.Range(-ext.x * 0.75f, ext.x * 0.75f), Random.Range(-ext.y * 0.75f, ext.y * 0.75f));
+                Vector2 dir = Random.insideUnitCircle.normalized;
+                if (dir.sqrMagnitude < 0.01f) dir = Vector2.up;
+                float scale = Random.Range(0.11f, 0.19f);
+                Vector3 sc = _material == PropMaterial.Wood
+                    ? new Vector3(scale * 1.45f, scale * 0.65f, 1f)
+                    : new Vector3(scale, scale, 1f);
+
+                var fx = QuickParticle.Rent(spawnPos, Quaternion.Euler(0f, 0f, Random.Range(0f, 360f)), sc,
+                    ProceduralAssetFactory.DebrisChunkSprite, GetChunkColor(i), order);
+                fx.velocity = dir * Random.Range(2.4f, 5.4f);
+                fx.angularVelocity = Random.Range(-480f, 480f);
+                fx.drag = 7.5f;
+                fx.lifetime = Random.Range(0.18f, 0.30f);
+            }
+
+            if (withDust)
+            {
+                Vector2 dustPos = center + new Vector2(Random.Range(-ext.x * 0.4f, ext.x * 0.4f), Random.Range(-ext.y * 0.4f, ext.y * 0.4f));
+                var dust = QuickParticle.Rent(dustPos, Quaternion.identity, new Vector3(0.75f, 0.75f, 1f),
+                    ProceduralAssetFactory.SoftGlowSprite, GetDustColor(), order - 1);
+                dust.velocity = Random.insideUnitCircle * 0.8f;
+                dust.drag = 3.5f;
+                dust.scaleRate = 2.0f;
+                dust.lifetime = 0.32f;
+            }
+        }
+
+        private void SpawnDestructionParticles()
+        {
+            if (!IsNearViewer(44f)) return;
+
+            Vector2 center = transform.position;
+            Vector2 ext = GetPropHalfExtents();
+            float span = Mathf.Max(ext.x, ext.y) * 2f;
+            int order = _sr != null ? _sr.sortingOrder + 10 : 18;
+
+            if (_material == PropMaterial.Glass)
+                SoundLibrary.PlaySpatial("glass_break", center, 28f, 0.56f, 0.08f);
+            else if (_material != PropMaterial.Barrel)
+                SoundLibrary.PlaySpatial("wall_break", center, 30f, 0.58f, 0.08f);
+
+            int dustCount = Mathf.Clamp(Mathf.RoundToInt(2.5f + span * 0.85f), 3, 7);
+            Color dustCol = GetDustColor();
+            for (int i = 0; i < dustCount; i++)
+            {
+                float t = dustCount > 1 ? (i / (float)(dustCount - 1)) - 0.5f : 0f;
+                Vector2 offset = new Vector2(
+                    ext.x > ext.y ? t * ext.x * 1.6f : Random.Range(-ext.x * 0.5f, ext.x * 0.5f),
+                    ext.y > ext.x ? t * ext.y * 1.6f : Random.Range(-ext.y * 0.5f, ext.y * 0.5f));
+                float sz = Random.Range(0.85f, 1.45f);
+                var dust = QuickParticle.Rent(center + offset, Quaternion.identity, new Vector3(sz, sz, 1f),
+                    ProceduralAssetFactory.SoftGlowSprite, dustCol, order - 1);
+                dust.velocity = Random.insideUnitCircle * Random.Range(0.6f, 2.0f);
+                dust.drag = 3.2f;
+                dust.scaleRate = Random.Range(2.1f, 3.1f);
+                dust.lifetime = Random.Range(0.38f, 0.56f);
+            }
+
+            int chunkCount = Mathf.Clamp(Mathf.RoundToInt(8f + span * 1.6f), 9, 18);
+            for (int i = 0; i < chunkCount; i++)
+            {
+                Vector2 spawnPos = center + new Vector2(Random.Range(-ext.x * 0.85f, ext.x * 0.85f), Random.Range(-ext.y * 0.85f, ext.y * 0.85f));
+                Vector2 outward = (spawnPos - center);
+                if (outward.sqrMagnitude < 0.02f) outward = Random.insideUnitCircle;
+                Vector2 dir = (outward.normalized * 0.55f + Random.insideUnitCircle * 0.75f).normalized;
+
+                float baseSz = Random.Range(0.16f, 0.30f);
+                Vector3 sc = _material switch
+                {
+                    PropMaterial.Wood => new Vector3(baseSz * 1.65f, baseSz * 0.62f, 1f),
+                    PropMaterial.Glass => new Vector3(baseSz * 1.15f, baseSz * 0.72f, 1f),
+                    _ => new Vector3(baseSz, baseSz * Random.Range(0.75f, 1.15f), 1f)
+                };
+
+                var chunk = QuickParticle.Rent(spawnPos, Quaternion.Euler(0f, 0f, Random.Range(0f, 360f)), sc,
+                    ProceduralAssetFactory.DebrisChunkSprite, GetChunkColor(i), order);
+                chunk.velocity = dir * Random.Range(3.2f, 7.8f);
+                chunk.angularVelocity = Random.Range(-560f, 560f);
+                chunk.drag = Random.Range(4.8f, 6.8f);
+                chunk.lifetime = Random.Range(0.36f, 0.64f);
+            }
+
+            if (_material == PropMaterial.Metal)
+                Projectile.SpawnImpactSparks(center, Vector2.up, new Color(1f, 0.76f, 0.28f), 9);
+            else if (_material == PropMaterial.Glass)
+                Projectile.SpawnImpactSparks(center, Vector2.up, new Color(0.80f, 0.97f, 1f), 7);
+            else
+                Projectile.SpawnImpactSparks(center, Vector2.up, GetChunkColor(0), 5);
         }
 
         private void ExplodeBarrel(bool fromNetwork)
@@ -68,6 +391,7 @@ namespace CircleRoyale
             Vector2 pos = transform.position;
             const float radius = 3.8f;
             Projectile.SpawnImpactSparks(pos, Vector2.up, new Color(1f, 0.52f, 0.14f), 16);
+            SpawnDestructionParticles();
             SoundLibrary.PlaySpatial("explosion", pos, 32f, 0.78f, 0.1f);
 
             // Visual blast ring

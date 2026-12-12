@@ -1489,7 +1489,7 @@ namespace CircleRoyale
                     BotDifficulty.Normal => "Normal: Ausgewogene Gegner wie durchschnittliche Spieler",
                     BotDifficulty.Schwitzer => "Schwitzer: Schnelle Reaktion & Taktik (ohne Aimbot)",
                     BotDifficulty.Pro => "Pro: E-Sport-Niveau — Vorhalten, Cover-Peeking & Jiggle-Strafe",
-                    BotDifficulty.Mixed => "Mixed: Gemischte KI-Stärken von Entspannt bis Pro",
+                    BotDifficulty.Mixed => "Mixed: Gemischte KI-Stärken (meist Entspannt–Schwitzer, selten Pro)",
                     BotDifficulty.Ranked => $"Ranked ({RankedSystem.GetTierDisplayName(RankedSystem.CurrentTier)}): KI skaliert mit deinem Rang",
                     _ => ""
                 };
