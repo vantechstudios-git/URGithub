@@ -199,6 +199,15 @@ namespace CircleRoyale
         }
     }
 
+    public enum TdmKillstreakType
+    {
+        ReconUav = 0,
+        CarePackage = 1,
+        MortarAirstrike = 2,
+        CombatOverdrive = 3,
+        OrbitalStrike = 4
+    }
+
     public static class GameLayers
     {
         public const int DefaultLayer = 0;

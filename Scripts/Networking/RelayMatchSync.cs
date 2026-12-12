@@ -41,6 +41,8 @@ namespace CircleRoyale
         private const string MsgKillConfirm = "SR_KillConfirm";
         private const string MsgChooseAugment = "SR_ChooseAugment";
         private const string MsgTdmScores = "SR_TdmScores";
+        private const string MsgKillstreakActivate = "SR_KsActivate";
+        private const string MsgKillstreakEvent = "SR_KsEvent";
 
         private float _snapshotTimer;
         private float _stormSyncTimer;
@@ -101,6 +103,8 @@ namespace CircleRoyale
             cmm.RegisterNamedMessageHandler(MsgKillConfirm, OnKillConfirmMsg);
             cmm.RegisterNamedMessageHandler(MsgChooseAugment, OnChooseAugmentMsg);
             cmm.RegisterNamedMessageHandler(MsgTdmScores, OnTdmScoresMsg);
+            cmm.RegisterNamedMessageHandler(MsgKillstreakActivate, OnKillstreakActivateMsg);
+            cmm.RegisterNamedMessageHandler(MsgKillstreakEvent, OnKillstreakEventMsg);
             _registeredCmm = cmm;
         }
 
@@ -135,6 +139,8 @@ namespace CircleRoyale
                 _registeredCmm.UnregisterNamedMessageHandler(MsgKillConfirm);
                 _registeredCmm.UnregisterNamedMessageHandler(MsgChooseAugment);
                 _registeredCmm.UnregisterNamedMessageHandler(MsgTdmScores);
+                _registeredCmm.UnregisterNamedMessageHandler(MsgKillstreakActivate);
+                _registeredCmm.UnregisterNamedMessageHandler(MsgKillstreakEvent);
                 _registeredCmm = null;
             }
         }
@@ -1245,11 +1251,12 @@ namespace CircleRoyale
             }
         }
 
-        public void SendKillConfirmToClient(ulong targetClientId, string victimName, int newKills, bool isAssist)
+        public void SendKillConfirmToClient(ulong targetClientId, string victimName, int newKills, bool isAssist, int newKillstreak = -1)
         {
             if (!IsServer || !IsConnected || targetClientId == NetworkManager.ServerClientId) return;
-            using var writer = new FastBufferWriter(80, Allocator.Temp);
+            using var writer = new FastBufferWriter(84, Allocator.Temp);
             writer.WriteValueSafe(newKills);
+            writer.WriteValueSafe(newKillstreak);
             writer.WriteValueSafe(isAssist ? (byte)1 : (byte)0);
             writer.WriteValueSafe(new FixedString64Bytes(SafeTruncate(victimName, 40)));
             NetworkManager.Singleton.CustomMessagingManager.SendNamedMessage(MsgKillConfirm, targetClientId, writer, NetworkDelivery.Reliable);
@@ -1259,9 +1266,10 @@ namespace CircleRoyale
         {
             if (IsServer) return;
             reader.ReadValueSafe(out int newKills);
+            reader.ReadValueSafe(out int newKillstreak);
             reader.ReadValueSafe(out byte assistByte);
             reader.ReadValueSafe(out FixedString64Bytes victimFs);
-            GameManager.Instance?.LocalPlayer?.ApplyClientKillConfirm(victimFs.ToString(), newKills, assistByte != 0);
+            GameManager.Instance?.LocalPlayer?.ApplyClientKillConfirm(victimFs.ToString(), newKills, assistByte != 0, newKillstreak);
         }
 
         public void SendClientChooseAugment(int combatantIdx, int augmentIdInt)
@@ -1301,6 +1309,59 @@ namespace CircleRoyale
             for (int i = 0; i < 4; i++)
                 reader.ReadValueSafe(out scores[i]);
             GameManager.Instance?.ApplyNetworkTdmScores(scores);
+        }
+
+        public void SendClientTriggerKillstreak(int combatantIdx, byte streakByte, Vector2 targetPos)
+        {
+            if (IsServer || !IsConnected || combatantIdx < 0) return;
+            using var writer = new FastBufferWriter(20, Allocator.Temp);
+            writer.WriteValueSafe((short)combatantIdx);
+            writer.WriteValueSafe(streakByte);
+            writer.WriteValueSafe(targetPos);
+            NetworkManager.Singleton.CustomMessagingManager.SendNamedMessage(MsgKillstreakActivate, NetworkManager.ServerClientId, writer, NetworkDelivery.Reliable);
+        }
+
+        private void OnKillstreakActivateMsg(ulong senderClientId, FastBufferReader reader)
+        {
+            if (!IsServer) return;
+            reader.ReadValueSafe(out short combatantIdx);
+            reader.ReadValueSafe(out byte streakByte);
+            reader.ReadValueSafe(out Vector2 targetPos);
+
+            var gm = GameManager.Instance;
+            if (gm == null || !gm.IsTdmMode || combatantIdx < 0 || combatantIdx >= gm.AllCombatants.Count) return;
+            var caller = gm.AllCombatants[combatantIdx];
+            if (caller == null || !caller.IsAlive || caller.IsDropping || !caller.IsRemoteHuman || caller.NetworkOwnerClientId != senderClientId) return;
+
+            var streakType = (TdmKillstreakType)Mathf.Clamp(streakByte, 0, 4);
+            if (caller.ConsumeReadyKillstreak(streakType))
+                gm.ActivateTdmKillstreak(caller, streakType, targetPos, fromNetwork: true);
+        }
+
+        public void BroadcastKillstreakEvent(int callerIdx, byte streakByte, Vector2 targetPos, float param)
+        {
+            if (!IsServer || !IsConnected || callerIdx < 0) return;
+            using var writer = new FastBufferWriter(24, Allocator.Temp);
+            writer.WriteValueSafe((short)callerIdx);
+            writer.WriteValueSafe(streakByte);
+            writer.WriteValueSafe(targetPos);
+            writer.WriteValueSafe(param);
+            SendToAllRemoteClients(MsgKillstreakEvent, writer, NetworkDelivery.Reliable);
+        }
+
+        private void OnKillstreakEventMsg(ulong senderClientId, FastBufferReader reader)
+        {
+            if (IsServer) return;
+            reader.ReadValueSafe(out short callerIdx);
+            reader.ReadValueSafe(out byte streakByte);
+            reader.ReadValueSafe(out Vector2 targetPos);
+            reader.ReadValueSafe(out float param);
+
+            var gm = GameManager.Instance;
+            if (gm == null || callerIdx < 0 || callerIdx >= gm.AllCombatants.Count) return;
+            var caller = gm.AllCombatants[callerIdx];
+            if (caller == null) return;
+            gm.ApplyNetworkKillstreakEvent(caller, (TdmKillstreakType)Mathf.Clamp(streakByte, 0, 4), targetPos, param);
         }
     }
 }

@@ -69,6 +69,7 @@ namespace CircleRoyale
         private Vector2 _campAnchor;
         private bool _hasCampAnchor;
         private float _nextDashTime;
+        private float _nextKillstreakAttemptTime;
 
         private struct PersonalityProfile
         {
@@ -301,7 +302,52 @@ namespace CircleRoyale
                 _observedEnemyVel = Vector2.zero;
             }
 
+            if (gm.IsTdmMode && _entity.HasReadyKillstreak && Time.time >= _nextKillstreakAttemptTime)
+            {
+                _nextKillstreakAttemptTime = Time.time + Random.Range(0.8f, 1.8f);
+                TryUseReadyTdmKillstreak();
+            }
+
             ExecuteBehavior();
+        }
+
+        private void TryUseReadyTdmKillstreak()
+        {
+            if (_entity == null || !_entity.IsAlive || _entity.IsDropping || _entity.IsDowned || !_entity.HasReadyKillstreak)
+                return;
+
+            var streak = _entity.ReadyKillstreaks[0];
+            Vector2 targetPos = (Vector2)transform.position + _entity.AimDirection.normalized * 10f;
+            bool shouldTrigger = false;
+
+            switch (streak)
+            {
+                case TdmKillstreakType.ReconUav:
+                    shouldTrigger = true;
+                    break;
+                case TdmKillstreakType.CarePackage:
+                    shouldTrigger = _visibleEnemy == null;
+                    break;
+                case TdmKillstreakType.CombatOverdrive:
+                    shouldTrigger = _visibleEnemy != null || (_entity.Health + _entity.Shield) < 135f;
+                    break;
+                case TdmKillstreakType.MortarAirstrike:
+                case TdmKillstreakType.OrbitalStrike:
+                    if (_visibleEnemy != null && _visibleEnemy.IsAlive)
+                    {
+                        targetPos = _visibleEnemy.transform.position;
+                        shouldTrigger = true;
+                    }
+                    else if (Time.time - _lastSeenEnemyTime < 3.5f)
+                    {
+                        targetPos = _lastKnownEnemyPos;
+                        shouldTrigger = true;
+                    }
+                    break;
+            }
+
+            if (shouldTrigger)
+                _entity.TryUseSpecificKillstreak(streak, targetPos);
         }
 
         public void OnHearGunfire(Vector2 soundPos)

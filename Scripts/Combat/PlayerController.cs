@@ -106,6 +106,12 @@ namespace CircleRoyale
                         GameManager.Instance.PlaceSquadPing(world, _entity);
                     }
                 }
+
+                if (GameManager.Instance != null && GameManager.Instance.IsTdmMode && _entity.HasReadyKillstreak && InputAdapter.GetKillstreakDown())
+                {
+                    Vector2 targetPos = GetAimWorldTargetForKillstreak();
+                    _entity.TryUseNextKillstreak(targetPos);
+                }
             }
 
             // Augment choice (1-3 or Controller LB / D-Pad↓ / RB) takes priority over hotbar switching while picker is open
@@ -141,6 +147,25 @@ namespace CircleRoyale
                 int next = (_entity.Inventory.activeSlotIndex + cycleDir + InventorySystem.SlotCount) % InventorySystem.SlotCount;
                 _entity.Inventory.SelectSlot(next);
             }
+        }
+
+        public Vector2 GetAimWorldTargetForKillstreak()
+        {
+            if (_cam == null) _cam = Camera.main;
+            Vector2 myPos = transform.position;
+            if (!InputAdapter.IsUsingController && _cam != null)
+            {
+                Vector2 mouseScreen = InputAdapter.GetMouseScreenPosition();
+                Vector3 world = _cam.ScreenToWorldPoint(new Vector3(mouseScreen.x, mouseScreen.y, -_cam.transform.position.z));
+                Vector2 delta = (Vector2)world - myPos;
+                float dist = delta.magnitude;
+                if (dist > 0.25f)
+                    return myPos + delta.normalized * Mathf.Clamp(dist, 4f, 18f);
+            }
+            Vector2 dir = _entity != null && _entity.AimDirection.sqrMagnitude > 0.01f
+                ? _entity.AimDirection.normalized
+                : Vector2.right;
+            return myPos + dir * 11f;
         }
 
         private void UpdateAim(Vector2 moveInput)
@@ -184,8 +209,10 @@ namespace CircleRoyale
             bool allowAssist = wDef == null || wDef.category != WeaponCategory.Placeable;
             if (!slot.IsEmpty && slot.itemType == SlotItemType.Heal) allowAssist = false;
 
+            float angleToTargetDeg = 999f;
+            Vector2 dirToTarget = _controllerAimDir;
             CharacterEntity assistTarget = allowAssist
-                ? FindControllerAimAssistTarget(_controllerAimDir, wDef, maxConeDeg: 28f, out float angleToTargetDeg, out Vector2 dirToTarget)
+                ? FindControllerAimAssistTarget(_controllerAimDir, wDef, maxConeDeg: 28f, out angleToTargetDeg, out dirToTarget)
                 : null;
             if (assistTarget == null)
             {

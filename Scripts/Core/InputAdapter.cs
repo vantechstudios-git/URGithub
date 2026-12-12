@@ -438,6 +438,19 @@ namespace CircleRoyale
 #endif
         }
 
+        public static bool GetKillstreakDown()
+        {
+            PollActiveDevice();
+#if ENABLE_INPUT_SYSTEM
+            var kb = Keyboard.current;
+            var pad = Gamepad.current;
+            return (kb != null && kb.fKey.wasPressedThisFrame) ||
+                   (pad != null && pad.dpad.right.wasPressedThisFrame);
+#else
+            return Input.GetKeyDown(KeyCode.F);
+#endif
+        }
+
         public static int GetSpectateCycleDir()
         {
             PollActiveDevice();

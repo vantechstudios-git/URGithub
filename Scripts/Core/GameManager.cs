@@ -30,6 +30,20 @@ namespace CircleRoyale
         public int SelectedTdmTeamCount { get; private set; }
         public bool IsTdmMode => TdmTeamCount > 0;
         public int[] TdmTeamKills { get; } = new int[4];
+        public float[] TdmTeamUavUntil { get; } = new float[4];
+        public Transform MatchRoot => _matchRoot;
+
+        public bool IsTdmTeamUavActive(int teamId) =>
+            IsTdmMode && teamId >= 0 && teamId < TdmTeamUavUntil.Length && Time.time < TdmTeamUavUntil[teamId];
+
+        public float GetTdmTeamUavRemaining(int teamId) =>
+            IsTdmTeamUavActive(teamId) ? Mathf.Max(0f, TdmTeamUavUntil[teamId] - Time.time) : 0f;
+
+        public void SetTdmTeamUav(int teamId, float duration)
+        {
+            if (teamId < 0 || teamId >= TdmTeamUavUntil.Length) return;
+            TdmTeamUavUntil[teamId] = Mathf.Max(TdmTeamUavUntil[teamId], Time.time + duration);
+        }
 
         public static Color GetTdmTeamColor(int teamId)
         {
@@ -529,6 +543,7 @@ namespace CircleRoyale
             ActiveSupplyDrops.Clear();
             ActiveSquadPings.Clear();
             System.Array.Clear(TdmTeamKills, 0, TdmTeamKills.Length);
+            System.Array.Clear(TdmTeamUavUntil, 0, TdmTeamUavUntil.Length);
             SpectateTarget = null;
             LocalPlayer = null;
             _nextSupplyDropTimer = 50f;
@@ -545,6 +560,7 @@ namespace CircleRoyale
             foreach (var dp in FindObjectsByType<FloatingDamagePopup>(FindObjectsSortMode.None)) Destroy(dp.gameObject);
             foreach (var er in FindObjectsByType<EliminationRingAnim>(FindObjectsSortMode.None)) Destroy(er.gameObject);
             foreach (var ev in FindObjectsByType<ExplosionVfxRunner>(FindObjectsSortMode.None)) Destroy(ev.gameObject);
+            foreach (var kw in FindObjectsByType<KillstreakWarningRing>(FindObjectsSortMode.None)) Destroy(kw.gameObject);
         }
 
         private void SpawnAll50Players(string playerName, float dropDuration = 1.05f)
@@ -1658,6 +1674,105 @@ namespace CircleRoyale
                 RankedSystem.ClearLastMatchReport();
 
             CosmeticShopSystem.AwardMatchCoins(victory, kills, SelectedDifficulty == BotDifficulty.Ranked);
+        }
+
+        public void ActivateTdmKillstreak(CharacterEntity caller, TdmKillstreakType type, Vector2 targetPos, bool fromNetwork = false)
+        {
+            if (!IsTdmMode || State != GameState.Playing || caller == null) return;
+
+            bool isClient = NetSession != null && NetSession.Role == NetSessionRole.Client && !IsLobbyDemo;
+            if (!fromNetwork && isClient)
+            {
+                if (type == TdmKillstreakType.CombatOverdrive)
+                    caller.ActivateCombatOverdrive(16f);
+                else if (caller.IsHumanPlayer)
+                    SoundLibrary.Play2D("shield_hit", 0.55f, 0.08f);
+#if UNITY_RELAY_ENABLED
+                RelayMatchSync.Instance?.SendClientTriggerKillstreak(caller.CombatantIndex, (byte)type, targetPos);
+#endif
+                return;
+            }
+
+            // Clamp strike target inside playable map
+            if (MapGenerator != null)
+            {
+                float limit = Mathf.Max(8f, MapGenerator.HalfSize - 4f);
+                targetPos.x = Mathf.Clamp(targetPos.x, -limit, limit);
+                targetPos.y = Mathf.Clamp(targetPos.y, -limit, limit);
+            }
+
+            var def = TdmKillstreakDatabase.Get(type);
+            string feedMsg = $"{caller.PlayerName} [{GetTdmTeamName(caller.TeamId)}] aktiviert: {def.title.ToUpper()}!";
+            UI?.PushKillFeed(feedMsg);
+            float eventParam = 0f;
+
+            switch (type)
+            {
+                case TdmKillstreakType.ReconUav:
+                    eventParam = 20f;
+                    SetTdmTeamUav(caller.TeamId, eventParam);
+                    if (LocalPlayer != null && LocalPlayer.TeamId == caller.TeamId)
+                        SoundLibrary.Play2D("pickup", 0.55f, 0.04f);
+                    break;
+
+                case TdmKillstreakType.CarePackage:
+                    Vector2 dropPos = TdmKillstreakExecutor.FindNearbyCarePackageSpot(caller.transform.position);
+                    targetPos = dropPos;
+                    SpawnSupplyDropAt(dropPos, broadcast: true);
+                    break;
+
+                case TdmKillstreakType.MortarAirstrike:
+                    StartCoroutine(TdmKillstreakExecutor.ExecuteBombardmentRoutine(caller, targetPos, isOrbital: false, isVisualOnly: false));
+                    break;
+
+                case TdmKillstreakType.CombatOverdrive:
+                    eventParam = 16f;
+                    caller.ActivateCombatOverdrive(eventParam);
+                    break;
+
+                case TdmKillstreakType.OrbitalStrike:
+                    StartCoroutine(TdmKillstreakExecutor.ExecuteBombardmentRoutine(caller, targetPos, isOrbital: true, isVisualOnly: false));
+                    break;
+            }
+
+#if UNITY_RELAY_ENABLED
+            if (NetSession != null && NetSession.Role == NetSessionRole.Host)
+            {
+                RelayMatchSync.Instance?.BroadcastKillFeed(feedMsg, AliveCount);
+                RelayMatchSync.Instance?.BroadcastKillstreakEvent(caller.CombatantIndex, (byte)type, targetPos, eventParam);
+            }
+#endif
+        }
+
+        public void ApplyNetworkKillstreakEvent(CharacterEntity caller, TdmKillstreakType type, Vector2 targetPos, float param)
+        {
+            if (!IsTdmMode || State != GameState.Playing || caller == null) return;
+
+            switch (type)
+            {
+                case TdmKillstreakType.ReconUav:
+                    SetTdmTeamUav(caller.TeamId, param > 0.1f ? param : 20f);
+                    if (LocalPlayer != null && LocalPlayer.TeamId == caller.TeamId)
+                        SoundLibrary.Play2D("pickup", 0.52f, 0.04f);
+                    break;
+
+                case TdmKillstreakType.CarePackage:
+                    Projectile.SpawnImpactSparks(targetPos, Vector2.up, new Color(0.35f, 0.94f, 0.56f), 14);
+                    break;
+
+                case TdmKillstreakType.MortarAirstrike:
+                    StartCoroutine(TdmKillstreakExecutor.ExecuteBombardmentRoutine(caller, targetPos, isOrbital: false, isVisualOnly: true));
+                    break;
+
+                case TdmKillstreakType.CombatOverdrive:
+                    if (caller != LocalPlayer || !caller.IsOverdriveActive)
+                        caller.ActivateCombatOverdrive(param > 0.1f ? param : 16f);
+                    break;
+
+                case TdmKillstreakType.OrbitalStrike:
+                    StartCoroutine(TdmKillstreakExecutor.ExecuteBombardmentRoutine(caller, targetPos, isOrbital: true, isVisualOnly: true));
+                    break;
+            }
         }
     }
 }

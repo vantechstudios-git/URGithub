@@ -79,19 +79,112 @@ namespace CircleRoyale
             }
         }
 
+        public int CurrentKillstreak { get; private set; }
+        public bool IsOverdriveActive => _overdriveTimer > 0f;
+        public float OverdriveTimeLeft => _overdriveTimer;
+        private readonly bool[] _streakEarnedThisLife = new bool[5];
+        private readonly List<TdmKillstreakType> _readyKillstreaks = new List<TdmKillstreakType>(5);
+        public IReadOnlyList<TdmKillstreakType> ReadyKillstreaks => _readyKillstreaks;
+        public bool HasReadyKillstreak => _readyKillstreaks.Count > 0;
+
+        public bool HasEarnedStreakTierThisLife(int tierIdx) =>
+            tierIdx >= 0 && tierIdx < _streakEarnedThisLife.Length && _streakEarnedThisLife[tierIdx];
+
+        public bool IsKillstreakReady(TdmKillstreakType type) => _readyKillstreaks.Contains(type);
+
+        private void ResetKillstreakState()
+        {
+            CurrentKillstreak = 0;
+            _overdriveTimer = 0f;
+            _readyKillstreaks.Clear();
+            System.Array.Clear(_streakEarnedThisLife, 0, _streakEarnedThisLife.Length);
+        }
+
+        private void ProcessTdmKillstreakThresholds()
+        {
+            var all = TdmKillstreakDatabase.All;
+            for (int i = 0; i < all.Length; i++)
+            {
+                if (CurrentKillstreak >= all[i].killsRequired && !_streakEarnedThisLife[i])
+                {
+                    _streakEarnedThisLife[i] = true;
+                    if (!_readyKillstreaks.Contains(all[i].type))
+                        _readyKillstreaks.Add(all[i].type);
+
+                    if (IsHumanPlayer)
+                    {
+                        SoundLibrary.Play2D("rank_up", 0.44f, 0.04f);
+                        GameManager.Instance?.UI?.ShowKillstreakUnlockedBanner(all[i]);
+                    }
+                }
+            }
+        }
+
+        public bool ConsumeReadyKillstreak(TdmKillstreakType type)
+        {
+            return _readyKillstreaks.Remove(type);
+        }
+
+        public bool TryUseNextKillstreak(Vector2 aimTargetPos)
+        {
+            if (_readyKillstreaks.Count == 0) return false;
+            return TryUseSpecificKillstreak(_readyKillstreaks[0], aimTargetPos);
+        }
+
+        public bool TryUseSpecificKillstreak(TdmKillstreakType type, Vector2 aimTargetPos)
+        {
+            if (!IsAlive || IsDropping || IsDowned) return false;
+            if (GameManager.Instance == null || !GameManager.Instance.IsTdmMode) return false;
+            if (!_readyKillstreaks.Remove(type)) return false;
+            GameManager.Instance.ActivateTdmKillstreak(this, type, aimTargetPos);
+            return true;
+        }
+
+        public void ActivateCombatOverdrive(float duration = 16f)
+        {
+            _overdriveTimer = Mathf.Max(_overdriveTimer, duration);
+            if (!IsClientSession)
+            {
+                Health = MaxHealth;
+                Shield = Mathf.Min(MaxShield, Shield + 50f);
+                Overshield = MaxOvershield;
+                OvershieldTimeLeft = Mathf.Max(OvershieldTimeLeft, 18f);
+            }
+            if (_isVisibleToLocalPlayer || IsHumanPlayer)
+            {
+                Projectile.SpawnImpactSparks(transform.position, Vector2.up, new Color(0.88f, 0.45f, 1f), 14);
+                EliminationRingAnim.Spawn(transform.position, new Color(0.88f, 0.45f, 1f), 0.4f, 2.4f, 0.35f);
+            }
+            if (IsHumanPlayer)
+                SoundLibrary.Play2D("heal_finish", 0.65f, 0.03f);
+            else
+                SoundLibrary.PlaySpatial("heal_finish", transform.position, 18f, 0.44f, 0.05f);
+        }
+
         public void OnScoredKill()
         {
             Kills++;
-            int adr = GetAugmentRank(AugmentId.AdrenalineRush);
-            if (adr > 0) Health = Mathf.Min(MaxHealth, Health + 12f * adr);
-            int sip = GetAugmentRank(AugmentId.ShieldSiphon);
-            if (sip > 0) Shield = Mathf.Min(MaxShield, Shield + 10f * sip);
+            bool isTdm = GameManager.Instance != null && GameManager.Instance.IsTdmMode;
+            if (!isTdm)
+            {
+                int adr = GetAugmentRank(AugmentId.AdrenalineRush);
+                if (adr > 0) Health = Mathf.Min(MaxHealth, Health + 12f * adr);
+                int sip = GetAugmentRank(AugmentId.ShieldSiphon);
+                if (sip > 0) Shield = Mathf.Min(MaxShield, Shield + 10f * sip);
+            }
 
             if (GameManager.Instance != null && (GameManager.Instance.IsLobbyDemo || GameManager.Instance.IsShootingRange))
                 return;
 
             if (IsHumanPlayer && GameManager.Instance != null && GameManager.Instance.IsFfaMode)
                 CosmeticShopSystem.AddCoins(2);
+
+            if (isTdm)
+            {
+                CurrentKillstreak++;
+                ProcessTdmKillstreakThresholds();
+                return;
+            }
 
             if (Kills > 0 && Kills % 4 == 0)
             {
@@ -115,7 +208,7 @@ namespace CircleRoyale
             }
         }
 
-        public void ApplyClientKillConfirm(string victimName, int newKills, bool isAssist)
+        public void ApplyClientKillConfirm(string victimName, int newKills, bool isAssist, int newStreak = -1)
         {
             if (!IsHumanPlayer) return;
             if (newKills > Kills) Kills = newKills;
@@ -124,6 +217,13 @@ namespace CircleRoyale
             SoundLibrary.Play2D("kill_confirm", 0.72f, 0.02f);
             GetComponent<PlayerController>()?.AddCameraShake(0.18f);
             GameManager.Instance?.UI?.TriggerKillBanner(victimName, Kills);
+
+            if (GameManager.Instance != null && GameManager.Instance.IsTdmMode)
+            {
+                CurrentKillstreak = newStreak >= 0 ? Mathf.Max(CurrentKillstreak, newStreak) : CurrentKillstreak + 1;
+                ProcessTdmKillstreakThresholds();
+                return;
+            }
 
             if (Kills > 0 && Kills % 4 == 0)
             {
@@ -212,6 +312,7 @@ namespace CircleRoyale
         private CharacterEntity _burnAttacker;
         private float _frostTimer;
         private float _frostSlowRatio;
+        private float _overdriveTimer;
 
         // Stealth bush, Dash & Biome movement
         private int _bushOverlapCount;
@@ -276,6 +377,7 @@ namespace CircleRoyale
             Augments.Clear();
             CurrentAugmentOffer.Clear();
             PendingAugmentChoices = 0;
+            ResetKillstreakState();
             _baseBodyColor = bodyColor;
 
             _rb = gameObject.AddComponent<Rigidbody2D>();
@@ -989,6 +1091,19 @@ namespace CircleRoyale
 
             if (_dashCooldownTimer > 0f) _dashCooldownTimer = Mathf.Max(0f, _dashCooldownTimer - Time.deltaTime);
             if (_dashTimer > 0f) _dashTimer = Mathf.Max(0f, _dashTimer - Time.deltaTime);
+            if (_overdriveTimer > 0f)
+            {
+                _overdriveTimer = Mathf.Max(0f, _overdriveTimer - Time.deltaTime);
+                if (_frostTimer <= 0f && _outlineSr != null)
+                {
+                    float pulse = 0.55f + 0.45f * Mathf.Sin(Time.time * 10f);
+                    _outlineSr.color = Color.Lerp(new Color(0.84f, 0.36f, 1.0f), new Color(1.0f, 0.84f, 0.30f), pulse);
+                }
+                else if (_overdriveTimer <= 0f && _frostTimer <= 0f && _outlineSr != null)
+                {
+                    _outlineSr.color = _baseOutlineColor;
+                }
+            }
 
             int regenRank = GetAugmentRank(AugmentId.CombatRegen);
             if (regenRank > 0 && !IsDowned && !IsClientSession && Time.time - _lastHurtHudTime > 6f && Health < MaxHealth)
@@ -1111,6 +1226,8 @@ namespace CircleRoyale
             speed *= 1f + 0.04f * GetAugmentRank(AugmentId.LightFoot);
             if (_isSprinting)
                 speed *= 1f + 0.08f * GetAugmentRank(AugmentId.ShadowRunner);
+            if (_overdriveTimer > 0f)
+                speed *= 1.20f;
 
             // Biome gameplay effects
             float accel = 24f;
@@ -1592,7 +1709,7 @@ namespace CircleRoyale
 
         private IEnumerator FireBurstRoutine(WeaponDefinition def, ItemSlot slot)
         {
-            float effRate = def.fireRate * (1f + 0.06f * GetAugmentRank(AugmentId.RapidFire));
+            float effRate = def.fireRate * (1f + 0.06f * GetAugmentRank(AugmentId.RapidFire)) * (_overdriveTimer > 0f ? 1.22f : 1f);
             _nextFireTime = Time.time + (1f / Mathf.Max(0.1f, effRate));
             for (int i = 0; i < def.burstCount; i++)
             {
@@ -1618,7 +1735,7 @@ namespace CircleRoyale
                 return;
             }
 
-            float effRate = def.fireRate * (1f + 0.06f * GetAugmentRank(AugmentId.RapidFire));
+            float effRate = def.fireRate * (1f + 0.06f * GetAugmentRank(AugmentId.RapidFire)) * (_overdriveTimer > 0f ? 1.22f : 1f);
             _nextFireTime = Time.time + (1f / Mathf.Max(0.1f, effRate));
             ExecuteSingleShot(def, slot);
         }
@@ -2096,6 +2213,7 @@ namespace CircleRoyale
             else if (_isVisibleToLocalPlayer) SoundLibrary.PlaySpatial("reload_start", transform.position, 13f, 0.30f, 0.05f);
 
             float reloadDur = def.reloadTime / (1f + 0.10f * GetAugmentRank(AugmentId.QuickHands));
+            if (_overdriveTimer > 0f) reloadDur /= 1.30f;
             float elapsed = 0f;
             bool droppedMag = false;
             bool magSeatedSpark = false;
@@ -2465,6 +2583,7 @@ namespace CircleRoyale
             _hasServerVitals = false;
             _recentDamage.Clear();
             _visibilityInitialized = false;
+            ResetKillstreakState();
             transform.position = pos;
             gameObject.SetActive(true);
             if (_bodySr != null) _bodySr.color = _baseBodyColor;
@@ -2516,6 +2635,7 @@ namespace CircleRoyale
             if (!IsAlive) return;
             IsAlive = false;
             LastKiller = killer;
+            ResetKillstreakState();
             CancelActiveAction();
 
             if (killer != null && killer != this)
@@ -2545,13 +2665,13 @@ namespace CircleRoyale
                     GameManager.Instance?.UI?.TriggerKillBanner(PlayerName, topAssist.Kills);
 #if UNITY_RELAY_ENABLED
                 else if (topAssist.IsRemoteHuman && NetworkSessionManager.Instance != null && NetworkSessionManager.Instance.Role == NetSessionRole.Host)
-                    RelayMatchSync.Instance?.SendKillConfirmToClient(topAssist.NetworkOwnerClientId, PlayerName, topAssist.Kills, isAssist: true);
+                    RelayMatchSync.Instance?.SendKillConfirmToClient(topAssist.NetworkOwnerClientId, PlayerName, topAssist.Kills, isAssist: true, topAssist.CurrentKillstreak);
 #endif
             }
 
 #if UNITY_RELAY_ENABLED
             if (killer != null && killer != this && killer.IsRemoteHuman && NetworkSessionManager.Instance != null && NetworkSessionManager.Instance.Role == NetSessionRole.Host)
-                RelayMatchSync.Instance?.SendKillConfirmToClient(killer.NetworkOwnerClientId, PlayerName, killer.Kills, isAssist: false);
+                RelayMatchSync.Instance?.SendKillConfirmToClient(killer.NetworkOwnerClientId, PlayerName, killer.Kills, isAssist: false, killer.CurrentKillstreak);
 #endif
 
             if (_isVisibleToLocalPlayer || IsHumanPlayer || (killer != null && killer.IsHumanPlayer))
@@ -2672,6 +2792,7 @@ namespace CircleRoyale
                     _netReloading = false;
                     _netHealing = false;
                     _hasServerVitals = false;
+                    ResetKillstreakState();
                     CancelActiveAction();
                     CleanupDropState(forceNormalScale: true);
                     gameObject.SetActive(false);

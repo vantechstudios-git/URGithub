@@ -163,7 +163,15 @@ namespace CircleRoyale
         private readonly Text[] _augDescText = new Text[3];
         private readonly Text[] _augRankText = new Text[3];
         private Text _invAugmentsText;
+        private Text _invTitleText;
         public bool IsAugmentPickerOpen => _augmentPickerPanel != null && _augmentPickerPanel.activeSelf;
+        private GameObject _tdmStreakBarObj;
+        private Text _tdmStreakCountText;
+        private Text _tdmStreakHintText;
+        private readonly Image[] _tdmStreakSlotBg = new Image[5];
+        private readonly Outline[] _tdmStreakSlotOutline = new Outline[5];
+        private readonly Text[] _tdmStreakSlotReqText = new Text[5];
+        private readonly Text[] _tdmStreakSlotNameText = new Text[5];
         private GameObject _killBannerObj;
         private RectTransform _killBannerRt;
         private CanvasGroup _killBannerCg;
@@ -1221,6 +1229,38 @@ namespace CircleRoyale
             CreateButton("RangeExitBtn", _shootingRangeBar.transform, new Vector2(232f, 0f), new Vector2(76f, 30f), "Lobby", 12, new Color(0.62f, 0.22f, 0.24f), Color.white, () => GameManager.Instance.ReturnToLobby());
             _shootingRangeBar.SetActive(false);
 
+            // TDM 5-Tier Killstreak Bar (Top-Center in TDM only; replaces Roguelike Augments)
+            _tdmStreakBarObj = CreateRoundedBox("TdmKillstreakBar", _hudPanel.transform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -28f), new Vector2(612f, 44f), new Color(0.05f, 0.06f, 0.09f, 0.92f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.14f, addShadow: true);
+            GameObject streakCountPill = CreateRoundedBox("StreakCountPill", _tdmStreakBarObj.transform, new Vector2(-248f, 0f), new Vector2(92f, 30f), new Color(0.11f, 0.14f, 0.20f, 0.96f), ProceduralAssetFactory.UiRoundedPillSprite);
+            _tdmStreakCountText = CreateText("StreakCountTxt", streakCountPill.transform, Vector2.zero, new Vector2(86f, 24f), "SERIE: 0", 12, FontStyle.Bold, new Color(1f, 0.86f, 0.34f), TextAnchor.MiddleCenter);
+            var streaks = TdmKillstreakDatabase.All;
+            for (int i = 0; i < 5; i++)
+            {
+                var stDef = streaks[i];
+                float sx = -152f + i * 84f;
+                GameObject sSlot = CreateRoundedBox($"KsSlot_{i}", _tdmStreakBarObj.transform, new Vector2(sx, 0f), new Vector2(78f, 32f), new Color(0.10f, 0.12f, 0.16f, 0.94f), ProceduralAssetFactory.UiRoundedCardSprite);
+                _tdmStreakSlotBg[i] = sSlot.GetComponent<Image>();
+                var sOut = sSlot.AddComponent<Outline>();
+                sOut.effectColor = new Color(0.26f, 0.30f, 0.36f, 0.55f);
+                sOut.effectDistance = new Vector2(1.4f, 1.4f);
+                _tdmStreakSlotOutline[i] = sOut;
+                var sBtn = sSlot.AddComponent<Button>();
+                var capturedType = stDef.type;
+                sBtn.onClick.AddListener(() =>
+                {
+                    if (_boundPlayer == null) return;
+                    Vector2 aimTarget = _boundPlayerController != null
+                        ? _boundPlayerController.GetAimWorldTargetForKillstreak()
+                        : (Vector2)_boundPlayer.transform.position + _boundPlayer.AimDirection.normalized * 11f;
+                    _boundPlayer.TryUseSpecificKillstreak(capturedType, aimTarget);
+                });
+                _tdmStreakSlotReqText[i] = CreateText($"KsReq_{i}", sSlot.transform, new Vector2(0f, 7f), new Vector2(72f, 14f), stDef.killsRequired.ToString(), 10, FontStyle.Bold, new Color(0.70f, 0.75f, 0.84f), TextAnchor.MiddleCenter);
+                _tdmStreakSlotNameText[i] = CreateText($"KsName_{i}", sSlot.transform, new Vector2(0f, -7f), new Vector2(74f, 14f), stDef.shortLabel, 10, FontStyle.Bold, new Color(0.84f, 0.88f, 0.94f), TextAnchor.MiddleCenter);
+            }
+            GameObject streakHintPill = CreateRoundedBox("StreakHintPill", _tdmStreakBarObj.transform, new Vector2(248f, 0f), new Vector2(96f, 30f), new Color(0.10f, 0.12f, 0.17f, 0.94f), ProceduralAssetFactory.UiRoundedPillSprite);
+            _tdmStreakHintText = CreateText("StreakHintTxt", streakHintPill.transform, Vector2.zero, new Vector2(90f, 24f), "[F] Bereit", 11, FontStyle.Bold, new Color(0.62f, 0.72f, 0.84f), TextAnchor.MiddleCenter);
+            _tdmStreakBarObj.SetActive(false);
+
             // Roguelike 4-Kill Augment Picker Overlay (1, 2, 3 or Click)
             _augmentPickerPanel = CreateRoundedBox("AugmentPicker", _hudPanel.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 165f), new Vector2(676f, 206f), new Color(0.07f, 0.08f, 0.12f, 0.95f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.22f, addShadow: true);
             _augHeaderText = CreateText("AugHeader", _augmentPickerPanel.transform, new Vector2(0f, 80f), new Vector2(640f, 28f), "KILL-MEILENSTEIN!  WÄHLE EIN AUGMENT  ([1] [2] [3] oder Klick)", 14, FontStyle.Bold, new Color(0.98f, 0.80f, 0.30f), TextAnchor.MiddleCenter);
@@ -1392,7 +1432,7 @@ namespace CircleRoyale
         private void BuildInventoryPanel()
         {
             _inventoryPanel = CreateRoundedBox("InventoryPanel", _canvas.transform, Vector2.zero, new Vector2(716, 498), new Color(0.09f, 0.11f, 0.15f, 0.92f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.12f, addShadow: true);
-            CreateText("InvTitle", _inventoryPanel.transform, new Vector2(0, 212), new Vector2(660, 36), "INVENTAR & AUGMENTS (TAB zum Schließen)", 22, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+            _invTitleText = CreateText("InvTitle", _inventoryPanel.transform, new Vector2(0, 212), new Vector2(660, 36), "INVENTAR & AUGMENTS (TAB zum Schließen)", 22, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
             CreateText("InvHint", _inventoryPanel.transform, new Vector2(0, 182), new Vector2(660, 24), "Klicke auf zwei Slots um sie zu tauschen (Rechtsklick in Hotbar tauscht direkt)", 13, FontStyle.Normal, new Color(0.72f, 0.76f, 0.82f), TextAnchor.MiddleCenter);
 
             for (int i = 0; i < InventorySystem.SlotCount; i++)
@@ -1842,6 +1882,8 @@ namespace CircleRoyale
             bool isArenaBoard = GameManager.Instance != null && (GameManager.Instance.IsFfaMode || GameManager.Instance.IsTdmMode);
             if (_zoneInfoBox != null) _zoneInfoBox.SetActive(!isArenaBoard);
             if (_ffaScoreboardBox != null) _ffaScoreboardBox.SetActive(isArenaBoard);
+            if (_tdmStreakBarObj != null) _tdmStreakBarObj.SetActive(GameManager.Instance != null && GameManager.Instance.IsTdmMode);
+            HideAugmentPicker();
             _ffaScoreRefreshTimer = 0f;
             if (isArenaBoard) RefreshFfaScoreboard();
 
@@ -1867,6 +1909,8 @@ namespace CircleRoyale
             if (_pausePanel != null) _pausePanel.SetActive(false);
             _endPanel.SetActive(false);
             if (_ffaScoreboardBox != null) _ffaScoreboardBox.SetActive(false);
+            if (_tdmStreakBarObj != null) _tdmStreakBarObj.SetActive(false);
+            HideAugmentPicker();
             if (_zoneInfoBox != null) _zoneInfoBox.SetActive(true);
             if (_shootingRangeBar != null) _shootingRangeBar.SetActive(true);
             if (_spectatorBannerObj != null) _spectatorBannerObj.SetActive(false);
@@ -2007,6 +2051,18 @@ namespace CircleRoyale
             _killBannerSubText.text = isFfa
                 ? $"{victimName}  •  {totalKills} Kills  •  +2 Coins"
                 : $"{victimName}  •  {totalKills} Kills";
+            if (_killBannerCoroutine != null) StopCoroutine(_killBannerCoroutine);
+            _killBannerCoroutine = StartCoroutine(KillBannerPopRoutine());
+        }
+
+        public void ShowKillstreakUnlockedBanner(TdmKillstreakDef def)
+        {
+            if (_killBannerObj == null) return;
+            _killBannerBg.color = Color.Lerp(new Color(0.10f, 0.12f, 0.18f, 0.96f), def.accentColor, 0.22f);
+            _killBannerTitleText.text = $"{def.killsRequired}er KILLSTREAK: {def.title.ToUpper()}!";
+            _killBannerTitleText.color = def.accentColor;
+            string keyLabel = InputAdapter.IsUsingController ? "[D-Pad→]" : "[F]";
+            _killBannerSubText.text = $"Drücke {keyLabel} oder klicke oben zum Aktivieren";
             if (_killBannerCoroutine != null) StopCoroutine(_killBannerCoroutine);
             _killBannerCoroutine = StartCoroutine(KillBannerPopRoutine());
         }
@@ -2456,6 +2512,8 @@ namespace CircleRoyale
                     _ffaScoreRefreshTimer = 0.25f;
                     RefreshFfaScoreboard();
                 }
+                if (GameManager.Instance.IsTdmMode)
+                    RefreshTdmStreakBar();
             }
             else
             {
@@ -2839,6 +2897,83 @@ namespace CircleRoyale
             _ffaScoreBodyText.text = _ffaSb.ToString();
         }
 
+        private void RefreshTdmStreakBar()
+        {
+            if (_tdmStreakBarObj == null || _boundPlayer == null) return;
+            var gm = GameManager.Instance;
+            if (gm == null || !gm.IsTdmMode)
+            {
+                if (_tdmStreakBarObj.activeSelf) _tdmStreakBarObj.SetActive(false);
+                return;
+            }
+            if (!_tdmStreakBarObj.activeSelf) _tdmStreakBarObj.SetActive(true);
+
+            if (_tdmStreakCountText != null)
+                _tdmStreakCountText.text = $"SERIE: {_boundPlayer.CurrentKillstreak}";
+
+            float pulse = 0.65f + 0.35f * Mathf.Sin(Time.time * 7.5f);
+            var streaks = TdmKillstreakDatabase.All;
+            for (int i = 0; i < 5; i++)
+            {
+                var st = streaks[i];
+                bool ready = _boundPlayer.IsKillstreakReady(st.type);
+                bool used = _boundPlayer.HasEarnedStreakTierThisLife(i) && !ready;
+
+                if (_tdmStreakSlotBg[i] != null)
+                {
+                    _tdmStreakSlotBg[i].color = ready
+                        ? Color.Lerp(new Color(0.14f, 0.16f, 0.22f, 0.96f), st.accentColor, 0.32f * pulse)
+                        : (used ? new Color(0.08f, 0.14f, 0.11f, 0.88f) : new Color(0.09f, 0.11f, 0.15f, 0.90f));
+                }
+                if (_tdmStreakSlotOutline[i] != null)
+                {
+                    _tdmStreakSlotOutline[i].effectColor = ready
+                        ? new Color(st.accentColor.r, st.accentColor.g, st.accentColor.b, 0.72f + 0.28f * pulse)
+                        : (used ? new Color(0.32f, 0.78f, 0.48f, 0.55f) : new Color(0.24f, 0.28f, 0.34f, 0.48f));
+                }
+                if (_tdmStreakSlotReqText[i] != null)
+                {
+                    _tdmStreakSlotReqText[i].text = used ? $"✓ {st.killsRequired}" : st.killsRequired.ToString();
+                    _tdmStreakSlotReqText[i].color = ready
+                        ? st.accentColor
+                        : (used ? new Color(0.45f, 0.92f, 0.58f) : new Color(0.62f, 0.68f, 0.78f));
+                }
+                if (_tdmStreakSlotNameText[i] != null)
+                {
+                    _tdmStreakSlotNameText[i].color = ready
+                        ? Color.white
+                        : (used ? new Color(0.58f, 0.74f, 0.64f) : new Color(0.68f, 0.74f, 0.82f));
+                }
+            }
+
+            if (_tdmStreakHintText != null)
+            {
+                if (_boundPlayer.HasReadyKillstreak)
+                {
+                    var next = TdmKillstreakDatabase.Get(_boundPlayer.ReadyKillstreaks[0]);
+                    string kLbl = InputAdapter.IsUsingController ? "[→]" : "[F]";
+                    _tdmStreakHintText.text = $"{kLbl} {next.shortLabel}";
+                    _tdmStreakHintText.color = next.accentColor;
+                }
+                else if (_boundPlayer.IsOverdriveActive)
+                {
+                    _tdmStreakHintText.text = $"OD: {Mathf.CeilToInt(_boundPlayer.OverdriveTimeLeft)}s";
+                    _tdmStreakHintText.color = new Color(0.88f, 0.52f, 1.0f);
+                }
+                else if (gm.IsTdmTeamUavActive(_boundPlayer.TeamId))
+                {
+                    _tdmStreakHintText.text = $"UAV: {Mathf.CeilToInt(gm.GetTdmTeamUavRemaining(_boundPlayer.TeamId))}s";
+                    _tdmStreakHintText.color = new Color(0.34f, 0.90f, 1.0f);
+                }
+                else
+                {
+                    string kLbl = InputAdapter.IsUsingController ? "[→]" : "[F]";
+                    _tdmStreakHintText.text = $"{kLbl} Streak";
+                    _tdmStreakHintText.color = new Color(0.55f, 0.62f, 0.72f);
+                }
+            }
+        }
+
         private void RefreshInventoryModal()
         {
             if (_boundPlayer == null) return;
@@ -2876,9 +3011,23 @@ namespace CircleRoyale
                 $"• Leicht: {inv.GetAmmoReserve(AmmoType.Light)}   • Mittel: {inv.GetAmmoReserve(AmmoType.Medium)}\n" +
                 $"• Schwer: {inv.GetAmmoReserve(AmmoType.Heavy)}   • Schrot: {inv.GetAmmoReserve(AmmoType.Shells)}   • Explosiv: {inv.GetAmmoReserve(AmmoType.Explosive)}";
 
+            if (_invTitleText != null)
+            {
+                _invTitleText.text = (GameManager.Instance != null && GameManager.Instance.IsTdmMode)
+                    ? "INVENTAR & KILLSTREAKS (TAB zum Schließen)"
+                    : "INVENTAR & AUGMENTS (TAB zum Schließen)";
+            }
+
             if (_invAugmentsText != null)
             {
-                if (_boundPlayer.Augments.Count == 0)
+                if (GameManager.Instance != null && GameManager.Instance.IsTdmMode)
+                {
+                    string keyLbl = InputAdapter.IsUsingController ? "[D-Pad→]" : "[F]";
+                    _invAugmentsText.text =
+                        $"TDM KILLSTREAKS (Aktuelle Serie: {_boundPlayer.CurrentKillstreak}  •  Aktivieren: {keyLbl}):\n" +
+                        "3: Aufklärungs-UAV (20s Radar)   •   5: Care-Package   •   7: Mörser-Luftschlag   •   9: Kampf-Overdrive   •   12: Orbital-Sturm";
+                }
+                else if (_boundPlayer.Augments.Count == 0)
                 {
                     _invAugmentsText.text = "AKTIVE AUGMENTS: Keine (alle 4 Kills gibt es 3 Optionen zur Auswahl)";
                 }

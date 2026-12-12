@@ -394,16 +394,27 @@ namespace CircleRoyale
                 }
             }
 
-            // Local Player & Teammate markers
+            // Local Player & Teammate markers (+ Recon UAV Enemy Radar in TDM)
             var player = GameManager.Instance != null ? GameManager.Instance.LocalPlayer : null;
             if (player != null)
             {
+                bool uavActive = GameManager.Instance.IsTdmTeamUavActive(player.TeamId);
+                bool uavPulse = Mathf.Sin(Time.time * 7f) > 0f;
+                Color32 uavCol = uavPulse ? new Color32(255, 56, 56, 255) : new Color32(255, 138, 48, 255);
+
                 var all = GameManager.Instance.AllCombatants;
                 for (int i = 0; i < all.Count; i++)
                 {
                     var c = all[i];
-                    if (c == null || !c.IsAlive || c == player || !player.IsSameTeam(c)) continue;
-                    DrawDot(WorldToPix(c.transform.position.x), WorldToPix(c.transform.position.y), 2, new Color32(70, 215, 255, 255));
+                    if (c == null || !c.IsAlive || c == player) continue;
+                    if (player.IsSameTeam(c))
+                    {
+                        DrawDot(WorldToPix(c.transform.position.x), WorldToPix(c.transform.position.y), 2, new Color32(70, 215, 255, 255));
+                    }
+                    else if (uavActive && !c.IsDropping)
+                    {
+                        DrawDot(WorldToPix(c.transform.position.x), WorldToPix(c.transform.position.y), uavPulse ? 3 : 2, uavCol);
+                    }
                 }
             }
             if (player != null && player.IsAlive)
