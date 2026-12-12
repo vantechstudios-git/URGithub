@@ -172,6 +172,22 @@ namespace CircleRoyale
         private readonly Outline[] _tdmStreakSlotOutline = new Outline[5];
         private readonly Text[] _tdmStreakSlotReqText = new Text[5];
         private readonly Text[] _tdmStreakSlotNameText = new Text[5];
+        private GameObject _orbitalMapPanel;
+        public bool IsOrbitalMapOpen => _orbitalMapPanel != null && _orbitalMapPanel.activeSelf;
+        private RawImage _orbitalMapRaw;
+        private RectTransform _orbitalMapRect;
+        private Text _orbitalSubtitleText;
+        private Text _orbitalConfirmBtnText;
+        private Button _orbitalConfirmBtn;
+        private GameObject _orbitalCursorObj;
+        private RectTransform _orbitalCursorRt;
+        private readonly List<Vector2> _orbitalSelectedTargets = new List<Vector2>(3);
+        private readonly GameObject[] _orbitalMarkerObjs = new GameObject[3];
+        private readonly RectTransform[] _orbitalMarkerRts = new RectTransform[3];
+        private Vector2 _orbitalCursorNorm = new Vector2(0.5f, 0.5f);
+        private CharacterEntity _orbitalCaller;
+        private float _orbitalAutoLaunchTimer = -1f;
+        private const float OrbitalMapSizePx = 500f;
         private GameObject _killBannerObj;
         private RectTransform _killBannerRt;
         private CanvasGroup _killBannerCg;
@@ -1505,6 +1521,67 @@ namespace CircleRoyale
             _minimap?.SetGlobalMapImage(gImg);
             _globalMapPanel.SetActive(false);
 
+            // Orbital Strike Tactical Target Map Panel
+            _orbitalMapPanel = CreateRoundedBox("OrbitalMapPanel", _canvas.transform, Vector2.zero, new Vector2(580f, 650f), new Color(0.06f, 0.08f, 0.12f, 0.96f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.22f, addShadow: true);
+            var orbOut = _orbitalMapPanel.AddComponent<Outline>();
+            orbOut.effectColor = new Color(1f, 0.26f, 0.38f, 0.65f);
+            orbOut.effectDistance = new Vector2(2f, 2f);
+            CreateText("OrbitalMapTitle", _orbitalMapPanel.transform, new Vector2(0f, 294f), new Vector2(540f, 30f), "ORBITAL-SCHLAG  •  ZIELKOORDINATEN WÄHLEN", 19, FontStyle.Bold, new Color(1f, 0.36f, 0.44f), TextAnchor.MiddleCenter);
+            _orbitalSubtitleText = CreateText("OrbitalMapSub", _orbitalMapPanel.transform, new Vector2(0f, 265f), new Vector2(540f, 24f), "Klicke bis zu 3 Einschläge auf der Karte (0/3 gewählt)", 13, FontStyle.Bold, new Color(0.84f, 0.90f, 0.96f), TextAnchor.MiddleCenter);
+
+            GameObject oMapRawGo = new GameObject("OrbitalMapRaw");
+            oMapRawGo.transform.SetParent(_orbitalMapPanel.transform, false);
+            _orbitalMapRect = oMapRawGo.AddComponent<RectTransform>();
+            _orbitalMapRect.anchoredPosition = new Vector2(0f, -2f);
+            _orbitalMapRect.sizeDelta = new Vector2(OrbitalMapSizePx, OrbitalMapSizePx);
+            _orbitalMapRaw = oMapRawGo.AddComponent<RawImage>();
+            _minimap?.SetOrbitalMapImage(_orbitalMapRaw);
+            var oClick = oMapRawGo.AddComponent<OrbitalMapClickHandler>();
+            oClick.Init(this, _orbitalMapRect);
+
+            for (int i = 0; i < 3; i++)
+            {
+                GameObject mk = new GameObject($"OrbitalMarker_{i}");
+                mk.transform.SetParent(oMapRawGo.transform, false);
+                var mkRt = mk.AddComponent<RectTransform>();
+                mkRt.sizeDelta = new Vector2(46f, 46f);
+                var ringImg = mk.AddComponent<Image>();
+                ringImg.sprite = ProceduralAssetFactory.CircleOutlineSprite;
+                ringImg.color = new Color(1f, 0.26f, 0.42f, 0.96f);
+                ringImg.raycastTarget = false;
+
+                GameObject fillGo = new GameObject("Inner");
+                fillGo.transform.SetParent(mk.transform, false);
+                var fRt = fillGo.AddComponent<RectTransform>();
+                fRt.sizeDelta = new Vector2(22f, 22f);
+                var fImg = fillGo.AddComponent<Image>();
+                fImg.sprite = ProceduralAssetFactory.CircleSprite;
+                fImg.color = new Color(1f, 0.20f, 0.36f, 0.55f);
+                fImg.raycastTarget = false;
+
+                CreateText($"Num_{i}", mk.transform, Vector2.zero, new Vector2(26f, 26f), (i + 1).ToString(), 14, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+                mk.SetActive(false);
+                _orbitalMarkerObjs[i] = mk;
+                _orbitalMarkerRts[i] = mkRt;
+            }
+
+            _orbitalCursorObj = new GameObject("OrbitalCtrlCursor");
+            _orbitalCursorObj.transform.SetParent(oMapRawGo.transform, false);
+            _orbitalCursorRt = _orbitalCursorObj.AddComponent<RectTransform>();
+            _orbitalCursorRt.sizeDelta = new Vector2(30f, 30f);
+            var cImg = _orbitalCursorObj.AddComponent<Image>();
+            cImg.sprite = ProceduralAssetFactory.CircleOutlineSprite;
+            cImg.color = new Color(0.32f, 0.94f, 1f, 0.95f);
+            cImg.raycastTarget = false;
+            CreateText("OrbitalCursorPlus", _orbitalCursorObj.transform, Vector2.zero, new Vector2(24f, 24f), "+", 18, FontStyle.Bold, new Color(0.32f, 0.94f, 1f), TextAnchor.MiddleCenter);
+            _orbitalCursorObj.SetActive(false);
+
+            CreateButton("OrbitalClearBtn", _orbitalMapPanel.transform, new Vector2(-182f, -286f), new Vector2(146f, 38f), "Zurücksetzen", 14, new Color(0.24f, 0.28f, 0.36f), Color.white, ClearOrbitalTargets);
+            CreateButton("OrbitalCancelBtn", _orbitalMapPanel.transform, new Vector2(-14f, -286f), new Vector2(146f, 38f), "Abbrechen [ESC]", 13, new Color(0.48f, 0.20f, 0.24f), Color.white, CloseOrbitalStrikeMap);
+            _orbitalConfirmBtn = CreateButton("OrbitalFireBtn", _orbitalMapPanel.transform, new Vector2(166f, -286f), new Vector2(178f, 38f), "FEUER FREI (0/3)", 14, new Color(0.86f, 0.22f, 0.32f), Color.white, LaunchOrbitalStrikes);
+            _orbitalConfirmBtnText = _orbitalConfirmBtn.GetComponentInChildren<Text>();
+            _orbitalMapPanel.SetActive(false);
+
             // Pause & Settings Menu (ESC)
             _pausePanel = CreateRoundedBox("PausePanel", _canvas.transform, Vector2.zero, new Vector2(368f, 330f), new Color(0.10f, 0.12f, 0.17f, 0.96f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.12f, addShadow: true);
             CreateText("PauseTitle", _pausePanel.transform, new Vector2(0f, 122f), new Vector2(320f, 36f), "PAUSE & EINSTELLUNGEN", 20, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
@@ -1641,6 +1718,7 @@ namespace CircleRoyale
             _hudPanel.SetActive(false);
             _inventoryPanel.SetActive(false);
             if (_globalMapPanel != null) _globalMapPanel.SetActive(false);
+            if (_orbitalMapPanel != null) CloseOrbitalStrikeMap();
             if (_pausePanel != null) _pausePanel.SetActive(false);
             _endPanel.SetActive(false);
             if (_dropBannerRoot != null) _dropBannerRoot.SetActive(false);
@@ -1866,6 +1944,7 @@ namespace CircleRoyale
             _hudPanel.SetActive(true);
             _inventoryPanel.SetActive(false);
             if (_globalMapPanel != null) _globalMapPanel.SetActive(false);
+            if (_orbitalMapPanel != null) CloseOrbitalStrikeMap();
             if (_pausePanel != null) _pausePanel.SetActive(false);
             _endPanel.SetActive(false);
             _killFeedLines.Clear();
@@ -1906,6 +1985,7 @@ namespace CircleRoyale
             _hudPanel.SetActive(true);
             _inventoryPanel.SetActive(false);
             if (_globalMapPanel != null) _globalMapPanel.SetActive(false);
+            if (_orbitalMapPanel != null) CloseOrbitalStrikeMap();
             if (_pausePanel != null) _pausePanel.SetActive(false);
             _endPanel.SetActive(false);
             if (_ffaScoreboardBox != null) _ffaScoreboardBox.SetActive(false);
@@ -2108,6 +2188,7 @@ namespace CircleRoyale
         public void ShowEndScreen(bool victory, int placement, string killerName, int kills, float dmgDealt, float survivalSeconds, int shotsFired = 0, int shotsHit = 0, int chestsOpened = 0)
         {
             Cursor.visible = true;
+            if (_orbitalMapPanel != null) CloseOrbitalStrikeMap();
             _hudPanel.SetActive(false);
             _inventoryPanel.SetActive(false);
             _endPanel.SetActive(true);
@@ -2306,24 +2387,31 @@ namespace CircleRoyale
                 return;
             }
 
-            if (InputAdapter.GetMapToggleDown() && _globalMapPanel != null)
+            if (InputAdapter.GetMapToggleDown() && _globalMapPanel != null && !IsOrbitalMapOpen)
             {
                 _globalMapPanel.SetActive(!_globalMapPanel.activeSelf);
             }
             if (InputAdapter.GetCancelDown())
             {
-                if (_globalMapPanel != null && _globalMapPanel.activeSelf)
+                if (IsOrbitalMapOpen)
+                    CloseOrbitalStrikeMap();
+                else if (_globalMapPanel != null && _globalMapPanel.activeSelf)
                     _globalMapPanel.SetActive(false);
                 else if (_pausePanel != null)
                     _pausePanel.SetActive(!_pausePanel.activeSelf);
             }
             else if (InputAdapter.IsUsingController && InputAdapter.GetControllerBackDown())
             {
-                if (_globalMapPanel != null && _globalMapPanel.activeSelf)
+                if (IsOrbitalMapOpen)
+                    CloseOrbitalStrikeMap();
+                else if (_globalMapPanel != null && _globalMapPanel.activeSelf)
                     _globalMapPanel.SetActive(false);
                 else if (_pausePanel != null && _pausePanel.activeSelf)
                     _pausePanel.SetActive(false);
             }
+
+            if (IsOrbitalMapOpen)
+                UpdateOrbitalMapOverlay();
 
             if (_showFps && _fpsText != null)
             {
@@ -2371,6 +2459,7 @@ namespace CircleRoyale
             bool showOsCursor = (_pausePanel != null && _pausePanel.activeSelf) ||
                                 (_inventoryPanel != null && _inventoryPanel.activeSelf) ||
                                 (_globalMapPanel != null && _globalMapPanel.activeSelf) ||
+                                IsOrbitalMapOpen ||
                                 IsAugmentPickerOpen ||
                                 !_boundPlayer.IsAlive;
             if (Cursor.visible != showOsCursor)
@@ -2974,6 +3063,174 @@ namespace CircleRoyale
             }
         }
 
+        public void OpenOrbitalStrikeMap(CharacterEntity caller)
+        {
+            if (_orbitalMapPanel == null || caller == null) return;
+            if (_globalMapPanel != null) _globalMapPanel.SetActive(false);
+            if (_pausePanel != null) _pausePanel.SetActive(false);
+            if (_inventoryPanel != null) _inventoryPanel.SetActive(false);
+
+            _orbitalCaller = caller;
+            _orbitalSelectedTargets.Clear();
+            _orbitalAutoLaunchTimer = -1f;
+            _minimap?.SetOrbitalMapImage(_orbitalMapRaw);
+            _orbitalCursorNorm = WorldPosToNorm(caller.transform.position);
+            _orbitalMapPanel.SetActive(true);
+            RefreshOrbitalMarkers();
+            SoundLibrary.Play2D("shield_hit", 0.45f, 0.14f);
+        }
+
+        public void CloseOrbitalStrikeMap()
+        {
+            _orbitalAutoLaunchTimer = -1f;
+            _orbitalSelectedTargets.Clear();
+            _orbitalCaller = null;
+            if (_orbitalCursorObj != null) _orbitalCursorObj.SetActive(false);
+            for (int i = 0; i < 3; i++)
+            {
+                if (_orbitalMarkerObjs[i] != null) _orbitalMarkerObjs[i].SetActive(false);
+            }
+            if (_orbitalMapPanel != null && _orbitalMapPanel.activeSelf)
+                _orbitalMapPanel.SetActive(false);
+        }
+
+        private Vector2 NormToClampedWorldPos(Vector2 norm)
+        {
+            float mapSize = _minimap != null ? Mathf.Max(20f, _minimap.WorldMapSize) : 310f;
+            Vector2 world = new Vector2(
+                (Mathf.Clamp01(norm.x) - 0.5f) * mapSize,
+                (Mathf.Clamp01(norm.y) - 0.5f) * mapSize
+            );
+            float limit = (GameManager.Instance != null && GameManager.Instance.MapGenerator != null)
+                ? Mathf.Max(8f, GameManager.Instance.MapGenerator.HalfSize - 4f)
+                : mapSize * 0.47f;
+            world.x = Mathf.Clamp(world.x, -limit, limit);
+            world.y = Mathf.Clamp(world.y, -limit, limit);
+            return world;
+        }
+
+        private Vector2 WorldPosToNorm(Vector2 world)
+        {
+            float mapSize = _minimap != null ? Mathf.Max(20f, _minimap.WorldMapSize) : 310f;
+            return new Vector2(
+                Mathf.Clamp01(world.x / mapSize + 0.5f),
+                Mathf.Clamp01(world.y / mapSize + 0.5f)
+            );
+        }
+
+        public void TryAddOrbitalTargetFromNorm(Vector2 norm)
+        {
+            if (!IsOrbitalMapOpen || _orbitalSelectedTargets.Count >= 3) return;
+            Vector2 world = NormToClampedWorldPos(norm);
+            _orbitalSelectedTargets.Add(world);
+            SoundLibrary.Play2D("pickup", 0.52f, 0.08f + _orbitalSelectedTargets.Count * 0.06f);
+            RefreshOrbitalMarkers();
+            if (_orbitalSelectedTargets.Count >= 3)
+                _orbitalAutoLaunchTimer = 0.18f;
+        }
+
+        public void RemoveLastOrbitalTarget()
+        {
+            if (!IsOrbitalMapOpen || _orbitalSelectedTargets.Count == 0) return;
+            _orbitalAutoLaunchTimer = -1f;
+            _orbitalSelectedTargets.RemoveAt(_orbitalSelectedTargets.Count - 1);
+            SoundLibrary.Play2D("shield_hit", 0.34f, 0.02f);
+            RefreshOrbitalMarkers();
+        }
+
+        private void ClearOrbitalTargets()
+        {
+            _orbitalAutoLaunchTimer = -1f;
+            _orbitalSelectedTargets.Clear();
+            RefreshOrbitalMarkers();
+        }
+
+        private void LaunchOrbitalStrikes()
+        {
+            if (!IsOrbitalMapOpen || _orbitalSelectedTargets.Count == 0) return;
+            _orbitalAutoLaunchTimer = -1f;
+            var targets = new List<Vector2>(_orbitalSelectedTargets);
+            var caller = _orbitalCaller != null ? _orbitalCaller : _boundPlayer;
+            CloseOrbitalStrikeMap();
+            caller?.ConfirmOrbitalStrikeTargets(targets);
+        }
+
+        private void RefreshOrbitalMarkers()
+        {
+            int count = _orbitalSelectedTargets.Count;
+            for (int i = 0; i < 3; i++)
+            {
+                if (_orbitalMarkerObjs[i] == null) continue;
+                bool active = i < count;
+                _orbitalMarkerObjs[i].SetActive(active);
+                if (active && _orbitalMarkerRts[i] != null)
+                {
+                    Vector2 norm = WorldPosToNorm(_orbitalSelectedTargets[i]);
+                    _orbitalMarkerRts[i].anchoredPosition = new Vector2((norm.x - 0.5f) * OrbitalMapSizePx, (norm.y - 0.5f) * OrbitalMapSizePx);
+                }
+            }
+
+            if (_orbitalSubtitleText != null)
+            {
+                string ctrlHint = InputAdapter.IsUsingController
+                    ? "Stick bewegen • [A/RT] Ziel setzen • [X] Rückgängig • [Y] Feuer"
+                    : "Linksklick: Ziel setzen • Rechtsklick: Entfernen • [Enter]: Feuer";
+                _orbitalSubtitleText.text = $"Einschläge: {count}/3   •   {ctrlHint}";
+            }
+            if (_orbitalConfirmBtn != null)
+                _orbitalConfirmBtn.interactable = count > 0;
+            if (_orbitalConfirmBtnText != null)
+                _orbitalConfirmBtnText.text = count > 0 ? $"FEUER FREI ({count}/3)" : "ZIEL WÄHLEN (0/3)";
+        }
+
+        private void UpdateOrbitalMapOverlay()
+        {
+            if (_orbitalCaller == null || !_orbitalCaller.IsAlive)
+            {
+                CloseOrbitalStrikeMap();
+                return;
+            }
+
+            if (_orbitalAutoLaunchTimer > 0f)
+            {
+                _orbitalAutoLaunchTimer -= Time.unscaledDeltaTime;
+                if (_orbitalAutoLaunchTimer <= 0f)
+                {
+                    LaunchOrbitalStrikes();
+                    return;
+                }
+            }
+
+            bool showCtrl = InputAdapter.IsUsingController;
+            if (_orbitalCursorObj != null && _orbitalCursorObj.activeSelf != showCtrl)
+                _orbitalCursorObj.SetActive(showCtrl);
+
+            if (showCtrl)
+            {
+                Vector2 stick = InputAdapter.GetOrbitalMapStick();
+                if (stick.sqrMagnitude > 0.01f)
+                {
+                    _orbitalCursorNorm.x = Mathf.Clamp01(_orbitalCursorNorm.x + stick.x * 0.62f * Time.unscaledDeltaTime);
+                    _orbitalCursorNorm.y = Mathf.Clamp01(_orbitalCursorNorm.y + stick.y * 0.62f * Time.unscaledDeltaTime);
+                }
+                if (_orbitalCursorRt != null)
+                {
+                    _orbitalCursorRt.anchoredPosition = new Vector2(
+                        (_orbitalCursorNorm.x - 0.5f) * OrbitalMapSizePx,
+                        (_orbitalCursorNorm.y - 0.5f) * OrbitalMapSizePx
+                    );
+                }
+                if (InputAdapter.GetOrbitalPlaceDown())
+                    TryAddOrbitalTargetFromNorm(_orbitalCursorNorm);
+            }
+
+            if (InputAdapter.GetOrbitalUndoDown())
+                RemoveLastOrbitalTarget();
+
+            if (InputAdapter.GetOrbitalLaunchDown() && _orbitalSelectedTargets.Count > 0)
+                LaunchOrbitalStrikes();
+        }
+
         private void RefreshInventoryModal()
         {
             if (_boundPlayer == null) return;
@@ -3025,7 +3282,8 @@ namespace CircleRoyale
                     string keyLbl = InputAdapter.IsUsingController ? "[D-Pad→]" : "[F]";
                     _invAugmentsText.text =
                         $"TDM KILLSTREAKS (Aktuelle Serie: {_boundPlayer.CurrentKillstreak}  •  Aktivieren: {keyLbl}):\n" +
-                        "3: Aufklärungs-UAV (20s Radar)   •   5: Care-Package   •   7: Mörser-Luftschlag   •   9: Kampf-Overdrive   •   12: Orbital-Sturm";
+                        "3: UAV (20s)  •  5: Care-Package  •  7: Luftschlag (10s)  •  9: Overdrive  •  12: Orbital-Karte (3x)\n" +
+                        "Verdiente Streaks bleiben beim Tod erhalten • Reset im selben Leben nach Einlösung aller 5!";
                 }
                 else if (_boundPlayer.Augments.Count == 0)
                 {
@@ -3328,6 +3586,41 @@ namespace CircleRoyale
                 _onRightClick?.Invoke();
             else if (eventData.button == PointerEventData.InputButton.Left)
                 _onLeftClick?.Invoke();
+        }
+    }
+
+    public class OrbitalMapClickHandler : MonoBehaviour, IPointerClickHandler
+    {
+        private CircleRoyaleUI _ui;
+        private RectTransform _mapRect;
+
+        public void Init(CircleRoyaleUI ui, RectTransform mapRect)
+        {
+            _ui = ui;
+            _mapRect = mapRect;
+        }
+
+        public void OnPointerClick(PointerEventData eventData)
+        {
+            if (_ui == null || _mapRect == null) return;
+            if (eventData.button == PointerEventData.InputButton.Right)
+            {
+                _ui.RemoveLastOrbitalTarget();
+                return;
+            }
+            if (eventData.button == PointerEventData.InputButton.Left)
+            {
+                if (RectTransformUtility.ScreenPointToLocalPointInRectangle(_mapRect, eventData.position, eventData.pressEventCamera, out Vector2 local))
+                {
+                    Vector2 size = _mapRect.rect.size;
+                    if (size.x > 1f && size.y > 1f)
+                    {
+                        float nx = local.x / size.x + 0.5f;
+                        float ny = local.y / size.y + 0.5f;
+                        _ui.TryAddOrbitalTargetFromNorm(new Vector2(nx, ny));
+                    }
+                }
+            }
         }
     }
 }

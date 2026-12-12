@@ -1313,11 +1313,19 @@ namespace CircleRoyale
 
         public void SendClientTriggerKillstreak(int combatantIdx, byte streakByte, Vector2 targetPos)
         {
+            SendClientTriggerKillstreak(combatantIdx, streakByte, new List<Vector2> { targetPos });
+        }
+
+        public void SendClientTriggerKillstreak(int combatantIdx, byte streakByte, IReadOnlyList<Vector2> targets)
+        {
             if (IsServer || !IsConnected || combatantIdx < 0) return;
-            using var writer = new FastBufferWriter(20, Allocator.Temp);
+            byte count = (byte)(targets != null ? Mathf.Clamp(targets.Count, 1, 3) : 1);
+            using var writer = new FastBufferWriter(40, Allocator.Temp);
             writer.WriteValueSafe((short)combatantIdx);
             writer.WriteValueSafe(streakByte);
-            writer.WriteValueSafe(targetPos);
+            writer.WriteValueSafe(count);
+            for (int i = 0; i < count; i++)
+                writer.WriteValueSafe(targets != null && i < targets.Count ? targets[i] : Vector2.zero);
             NetworkManager.Singleton.CustomMessagingManager.SendNamedMessage(MsgKillstreakActivate, NetworkManager.ServerClientId, writer, NetworkDelivery.Reliable);
         }
 
@@ -1326,7 +1334,14 @@ namespace CircleRoyale
             if (!IsServer) return;
             reader.ReadValueSafe(out short combatantIdx);
             reader.ReadValueSafe(out byte streakByte);
-            reader.ReadValueSafe(out Vector2 targetPos);
+            reader.ReadValueSafe(out byte count);
+            int targetCount = Mathf.Clamp(count, 1, 3);
+            var targets = new List<Vector2>(targetCount);
+            for (int i = 0; i < targetCount; i++)
+            {
+                reader.ReadValueSafe(out Vector2 pt);
+                targets.Add(pt);
+            }
 
             var gm = GameManager.Instance;
             if (gm == null || !gm.IsTdmMode || combatantIdx < 0 || combatantIdx >= gm.AllCombatants.Count) return;
@@ -1335,17 +1350,30 @@ namespace CircleRoyale
 
             var streakType = (TdmKillstreakType)Mathf.Clamp(streakByte, 0, 4);
             if (caller.ConsumeReadyKillstreak(streakType))
-                gm.ActivateTdmKillstreak(caller, streakType, targetPos, fromNetwork: true);
+            {
+                if (streakType == TdmKillstreakType.OrbitalStrike)
+                    gm.ActivateOrbitalStrikes(caller, targets, fromNetwork: true);
+                else
+                    gm.ActivateTdmKillstreak(caller, streakType, targets[0], fromNetwork: true);
+            }
         }
 
         public void BroadcastKillstreakEvent(int callerIdx, byte streakByte, Vector2 targetPos, float param)
         {
+            BroadcastKillstreakEvent(callerIdx, streakByte, new List<Vector2> { targetPos }, param);
+        }
+
+        public void BroadcastKillstreakEvent(int callerIdx, byte streakByte, IReadOnlyList<Vector2> targets, float param)
+        {
             if (!IsServer || !IsConnected || callerIdx < 0) return;
-            using var writer = new FastBufferWriter(24, Allocator.Temp);
+            byte count = (byte)(targets != null ? Mathf.Clamp(targets.Count, 1, 3) : 1);
+            using var writer = new FastBufferWriter(44, Allocator.Temp);
             writer.WriteValueSafe((short)callerIdx);
             writer.WriteValueSafe(streakByte);
-            writer.WriteValueSafe(targetPos);
             writer.WriteValueSafe(param);
+            writer.WriteValueSafe(count);
+            for (int i = 0; i < count; i++)
+                writer.WriteValueSafe(targets != null && i < targets.Count ? targets[i] : Vector2.zero);
             SendToAllRemoteClients(MsgKillstreakEvent, writer, NetworkDelivery.Reliable);
         }
 
@@ -1354,14 +1382,21 @@ namespace CircleRoyale
             if (IsServer) return;
             reader.ReadValueSafe(out short callerIdx);
             reader.ReadValueSafe(out byte streakByte);
-            reader.ReadValueSafe(out Vector2 targetPos);
             reader.ReadValueSafe(out float param);
+            reader.ReadValueSafe(out byte count);
+            int targetCount = Mathf.Clamp(count, 1, 3);
+            var targets = new List<Vector2>(targetCount);
+            for (int i = 0; i < targetCount; i++)
+            {
+                reader.ReadValueSafe(out Vector2 pt);
+                targets.Add(pt);
+            }
 
             var gm = GameManager.Instance;
             if (gm == null || callerIdx < 0 || callerIdx >= gm.AllCombatants.Count) return;
             var caller = gm.AllCombatants[callerIdx];
             if (caller == null) return;
-            gm.ApplyNetworkKillstreakEvent(caller, (TdmKillstreakType)Mathf.Clamp(streakByte, 0, 4), targetPos, param);
+            gm.ApplyNetworkKillstreakEvent(caller, (TdmKillstreakType)Mathf.Clamp(streakByte, 0, 4), targets, param);
         }
     }
 }

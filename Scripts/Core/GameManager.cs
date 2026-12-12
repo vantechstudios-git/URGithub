@@ -1680,6 +1680,12 @@ namespace CircleRoyale
         {
             if (!IsTdmMode || State != GameState.Playing || caller == null) return;
 
+            if (type == TdmKillstreakType.OrbitalStrike)
+            {
+                ActivateOrbitalStrikes(caller, new List<Vector2> { targetPos }, fromNetwork);
+                return;
+            }
+
             bool isClient = NetSession != null && NetSession.Role == NetSessionRole.Client && !IsLobbyDemo;
             if (!fromNetwork && isClient)
             {
@@ -1729,10 +1735,6 @@ namespace CircleRoyale
                     eventParam = 16f;
                     caller.ActivateCombatOverdrive(eventParam);
                     break;
-
-                case TdmKillstreakType.OrbitalStrike:
-                    StartCoroutine(TdmKillstreakExecutor.ExecuteBombardmentRoutine(caller, targetPos, isOrbital: true, isVisualOnly: false));
-                    break;
             }
 
 #if UNITY_RELAY_ENABLED
@@ -1744,9 +1746,50 @@ namespace CircleRoyale
 #endif
         }
 
-        public void ApplyNetworkKillstreakEvent(CharacterEntity caller, TdmKillstreakType type, Vector2 targetPos, float param)
+        public void ActivateOrbitalStrikes(CharacterEntity caller, List<Vector2> rawTargets, bool fromNetwork = false)
+        {
+            if (!IsTdmMode || State != GameState.Playing || caller == null || rawTargets == null || rawTargets.Count == 0) return;
+
+            var clampedTargets = new List<Vector2>(Mathf.Min(3, rawTargets.Count));
+            float limit = MapGenerator != null ? Mathf.Max(8f, MapGenerator.HalfSize - 4f) : 140f;
+            for (int i = 0; i < rawTargets.Count && i < 3; i++)
+            {
+                Vector2 pt = rawTargets[i];
+                pt.x = Mathf.Clamp(pt.x, -limit, limit);
+                pt.y = Mathf.Clamp(pt.y, -limit, limit);
+                clampedTargets.Add(pt);
+            }
+
+            bool isClient = NetSession != null && NetSession.Role == NetSessionRole.Client && !IsLobbyDemo;
+            if (!fromNetwork && isClient)
+            {
+                if (caller.IsHumanPlayer)
+                    SoundLibrary.Play2D("shield_hit", 0.58f, 0.08f);
+#if UNITY_RELAY_ENABLED
+                RelayMatchSync.Instance?.SendClientTriggerKillstreak(caller.CombatantIndex, (byte)TdmKillstreakType.OrbitalStrike, clampedTargets);
+#endif
+                return;
+            }
+
+            var def = TdmKillstreakDatabase.Get(TdmKillstreakType.OrbitalStrike);
+            string feedMsg = $"{caller.PlayerName} [{GetTdmTeamName(caller.TeamId)}] aktiviert: {def.title.ToUpper()} ({clampedTargets.Count}x)!";
+            UI?.PushKillFeed(feedMsg);
+
+            StartCoroutine(TdmKillstreakExecutor.ExecuteOrbitalTargetsRoutine(caller, clampedTargets, isVisualOnly: false));
+
+#if UNITY_RELAY_ENABLED
+            if (NetSession != null && NetSession.Role == NetSessionRole.Host)
+            {
+                RelayMatchSync.Instance?.BroadcastKillFeed(feedMsg, AliveCount);
+                RelayMatchSync.Instance?.BroadcastKillstreakEvent(caller.CombatantIndex, (byte)TdmKillstreakType.OrbitalStrike, clampedTargets, 0f);
+            }
+#endif
+        }
+
+        public void ApplyNetworkKillstreakEvent(CharacterEntity caller, TdmKillstreakType type, List<Vector2> targets, float param)
         {
             if (!IsTdmMode || State != GameState.Playing || caller == null) return;
+            Vector2 targetPos = (targets != null && targets.Count > 0) ? targets[0] : Vector2.zero;
 
             switch (type)
             {
@@ -1770,7 +1813,7 @@ namespace CircleRoyale
                     break;
 
                 case TdmKillstreakType.OrbitalStrike:
-                    StartCoroutine(TdmKillstreakExecutor.ExecuteBombardmentRoutine(caller, targetPos, isOrbital: true, isVisualOnly: true));
+                    StartCoroutine(TdmKillstreakExecutor.ExecuteOrbitalTargetsRoutine(caller, targets, isVisualOnly: true));
                     break;
             }
         }

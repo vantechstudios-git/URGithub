@@ -42,7 +42,7 @@ namespace CircleRoyale
                 killsRequired = 7,
                 shortLabel = "Luftschlag",
                 title = "Mörser-Luftschlag",
-                description = "6 schwere Mörsergranaten bombardieren den Zielbereich.",
+                description = "18 schwere Mörsergranaten bombardieren 10s lang ein weites Zielgebiet.",
                 accentColor = new Color(1.00f, 0.62f, 0.22f)
             },
             new TdmKillstreakDef
@@ -59,8 +59,8 @@ namespace CircleRoyale
                 type = TdmKillstreakType.OrbitalStrike,
                 killsRequired = 12,
                 shortLabel = "Orbital",
-                title = "Orbital-Sturm",
-                description = "Verheerender 10-fach Laser- & Explosionssturm über dem Zielgebiet.",
+                title = "Orbital-Schlag",
+                description = "Öffnet die Karte: Wähle bis zu 3 verheerende Orbital-Zielpunkte.",
                 accentColor = new Color(1.00f, 0.26f, 0.34f)
             }
         };
@@ -92,36 +92,68 @@ namespace CircleRoyale
 
         public static IEnumerator ExecuteBombardmentRoutine(CharacterEntity caller, Vector2 center, bool isOrbital, bool isVisualOnly)
         {
+            if (isOrbital)
+            {
+                yield return ExecuteOrbitalTargetsRoutine(caller, new List<Vector2> { center }, isVisualOnly);
+                yield break;
+            }
+
             var gm = GameManager.Instance;
             Transform parent = gm != null ? gm.MatchRoot : null;
 
-            int strikeCount = isOrbital ? 10 : 6;
-            float scatterRadius = isOrbital ? 6.6f : 4.8f;
-            float warningLead = isOrbital ? 1.25f : 0.95f;
-            Color beaconCol = isOrbital ? new Color(1f, 0.22f, 0.42f, 0.90f) : new Color(1f, 0.48f, 0.16f, 0.85f);
+            const int strikeCount = 18;
+            const float scatterRadius = 14.5f;
+            const float blastRadius = 3.3f;
+            const float warningLead = 1.00f;
+            const float shellInterval = 0.54f; // 1.00s + 17 * 0.54s = 10.18s total airstrike duration
+            const float maxDmg = 58f;
+            Color beaconCol = new Color(1f, 0.48f, 0.16f, 0.85f);
 
-            // Initial outer target telegraph ring + targeting chime
-            SpawnTelegraphRing(center, scatterRadius + 1.8f, warningLead + 0.55f, beaconCol, parent, isOrbital);
-            SoundLibrary.PlaySpatial(isOrbital ? "shoot_laser" : "shoot_launcher", center, 44f, isOrbital ? 0.72f : 0.56f, 0.05f);
+            // Outer zone perimeter ring visible across the full 10s bombardment
+            SpawnTelegraphRing(center, scatterRadius + 2.2f, warningLead + (strikeCount - 1) * shellInterval, new Color(1f, 0.48f, 0.16f, 0.45f), parent, emphasized: false);
+            SoundLibrary.PlaySpatial("shoot_launcher", center, 52f, 0.62f, 0.05f);
 
-            // Deterministic staggered target offsets around target center
+            // Generate widely spaced impact points across the 14.5m zone using golden-angle spiral + separation check
             var points = new List<Vector2>(strikeCount);
-            if (isOrbital)
-                points.Add(center);
-            for (int i = points.Count; i < strikeCount; i++)
+            float baseAngle = Random.Range(0f, Mathf.PI * 2f);
+            const float goldenAngle = 2.39996323f;
+            for (int i = 0; i < strikeCount; i++)
             {
-                float ang = (i / (float)strikeCount) * Mathf.PI * 2f + Random.Range(-0.28f, 0.28f);
-                float rad = Random.Range(1.2f, scatterRadius);
-                points.Add(center + new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * rad);
+                Vector2 chosen = center;
+                float bestMinDist = -1f;
+                int tries = 10;
+                for (int a = 0; a < tries; a++)
+                {
+                    float radialT = Mathf.Sqrt((i + 0.5f) / strikeCount);
+                    float rad = Mathf.Lerp(2.4f, scatterRadius, Mathf.Clamp01(radialT + Random.Range(-0.16f, 0.16f)));
+                    float ang = baseAngle + i * goldenAngle + Random.Range(-0.42f, 0.42f) + a * 0.65f;
+                    Vector2 cand = center + new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * rad;
+
+                    float minDist = float.MaxValue;
+                    for (int p = 0; p < points.Count; p++)
+                    {
+                        float d = Vector2.Distance(cand, points[p]);
+                        if (d < minDist) minDist = d;
+                    }
+                    // Prefer points well separated from recent & overall impacts
+                    if (points.Count > 0 && Vector2.Distance(cand, points[points.Count - 1]) < 6.5f)
+                        minDist *= 0.45f;
+
+                    if (minDist > bestMinDist)
+                    {
+                        bestMinDist = minDist;
+                        chosen = cand;
+                    }
+                    if (minDist >= 5.5f) break;
+                }
+                points.Add(chosen);
             }
 
-            // Spawn per-shell impact warning markers
+            // Spawn each shell's telegraph ring 1.0s before its impact so warnings stay clean over 10s
             for (int i = 0; i < points.Count; i++)
             {
-                bool isCenterOrbital = isOrbital && i == 0;
-                float blastR = isCenterOrbital ? 5.2f : (isOrbital ? 4.0f : 3.3f);
-                float shellDelay = warningLead + i * (isOrbital ? 0.16f : 0.19f);
-                SpawnTelegraphRing(points[i], blastR, shellDelay, beaconCol, parent, isCenterOrbital);
+                float startDelay = i * shellInterval;
+                SpawnTelegraphRing(points[i], blastRadius, warningLead, beaconCol, parent, emphasized: false, startDelay: startDelay);
             }
 
             yield return new WaitForSeconds(warningLead);
@@ -130,15 +162,70 @@ namespace CircleRoyale
             {
                 if (gm == null || gm.State != GameState.Playing) yield break;
 
-                Vector2 hitPos = points[i];
-                bool isCenterOrbital = isOrbital && i == 0;
-                float radius = isCenterOrbital ? 5.2f : (isOrbital ? 4.0f : 3.3f);
-                float maxDmg = isCenterOrbital ? 105f : (isOrbital ? 74f : 58f);
-
-                DetonateStrikeShell(caller, hitPos, radius, maxDmg, isOrbital, isVisualOnly, parent);
+                DetonateStrikeShell(caller, points[i], blastRadius, maxDmg, isOrbital: false, isVisualOnly, parent);
 
                 if (i < points.Count - 1)
-                    yield return new WaitForSeconds(isOrbital ? 0.16f : 0.19f);
+                    yield return new WaitForSeconds(shellInterval);
+            }
+        }
+
+        public static IEnumerator ExecuteOrbitalTargetsRoutine(CharacterEntity caller, List<Vector2> targets, bool isVisualOnly)
+        {
+            if (targets == null || targets.Count == 0) yield break;
+
+            var gm = GameManager.Instance;
+            Transform parent = gm != null ? gm.MatchRoot : null;
+
+            const float warningLead = 1.15f;
+            const float clusterStagger = 0.46f;
+            const float subShellInterval = 0.11f;
+            Color beaconCol = new Color(1f, 0.22f, 0.44f, 0.92f);
+
+            var scheduled = new List<(Vector2 pos, float landTime, float radius, float dmg, bool isCenter)>();
+
+            int count = Mathf.Min(targets.Count, 3);
+            for (int t = 0; t < count; t++)
+            {
+                Vector2 center = targets[t];
+                float baseLand = warningLead + t * clusterStagger;
+
+                // Outer cluster telegraph & audio cue
+                SpawnTelegraphRing(center, 7.6f, warningLead + 0.55f, beaconCol, parent, emphasized: true, startDelay: t * 0.25f);
+                SoundLibrary.PlaySpatial("shoot_laser", center, 54f, 0.76f, 0.05f);
+
+                // Primary center mega laser strike
+                scheduled.Add((center, baseLand, 5.6f, 115f, true));
+                SpawnTelegraphRing(center, 5.6f, warningLead, beaconCol, parent, emphasized: true, startDelay: baseLand - warningLead);
+
+                // 3 wide satellite orbital strikes around the chosen target
+                float angOff = Random.Range(0f, Mathf.PI * 2f);
+                for (int s = 0; s < 3; s++)
+                {
+                    float ang = angOff + s * (Mathf.PI * 2f / 3f) + Random.Range(-0.22f, 0.22f);
+                    float dist = Random.Range(4.4f, 6.2f);
+                    Vector2 satPos = center + new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * dist;
+                    float land = baseLand + (s + 1) * subShellInterval;
+                    scheduled.Add((satPos, land, 3.9f, 74f, false));
+                    SpawnTelegraphRing(satPos, 3.9f, warningLead, beaconCol, parent, emphasized: false, startDelay: land - warningLead);
+                }
+            }
+
+            scheduled.Sort((a, b) => a.landTime.CompareTo(b.landTime));
+
+            float elapsed = 0f;
+            for (int i = 0; i < scheduled.Count; i++)
+            {
+                float wait = scheduled[i].landTime - elapsed;
+                if (wait > 0.001f)
+                {
+                    yield return new WaitForSeconds(wait);
+                    elapsed += wait;
+                }
+
+                if (gm == null || gm.State != GameState.Playing) yield break;
+
+                var item = scheduled[i];
+                DetonateStrikeShell(caller, item.pos, item.radius, item.dmg, isOrbital: true, isVisualOnly, parent);
             }
         }
 
@@ -146,16 +233,16 @@ namespace CircleRoyale
         {
             Color flashCol = isOrbital ? new Color(1f, 0.26f, 0.58f) : new Color(1f, 0.52f, 0.14f);
             SpawnStrikeExplosionVfx(pos, radius, flashCol, isOrbital, parent);
-            SoundLibrary.PlaySpatial("explosion", pos, 46f, isOrbital ? 0.92f : 0.80f, 0.07f);
+            SoundLibrary.PlaySpatial("explosion", pos, 48f, isOrbital ? 0.92f : 0.80f, 0.07f);
             GameManager.Instance?.NotifyGunfire(pos, 42f, caller);
 
             var lp = GameManager.Instance != null ? GameManager.Instance.LocalPlayer : null;
             if (lp != null)
             {
                 float dLocal = Vector2.Distance(pos, lp.transform.position);
-                if (dLocal < 28f)
+                if (dLocal < 30f)
                 {
-                    float shake = Mathf.Clamp01(1f - dLocal / 28f) * (isOrbital ? 0.55f : 0.42f);
+                    float shake = Mathf.Clamp01(1f - dLocal / 30f) * (isOrbital ? 0.58f : 0.44f);
                     lp.GetComponent<PlayerController>()?.AddCameraShake(shake);
                 }
             }
@@ -193,13 +280,13 @@ namespace CircleRoyale
             }
         }
 
-        private static void SpawnTelegraphRing(Vector2 pos, float radius, float duration, Color color, Transform parent, bool emphasized)
+        private static void SpawnTelegraphRing(Vector2 pos, float radius, float duration, Color color, Transform parent, bool emphasized, float startDelay = 0f)
         {
             GameObject go = new GameObject("StrikeWarningRing");
             if (parent != null) go.transform.SetParent(parent, true);
             go.transform.position = pos;
             var anim = go.AddComponent<KillstreakWarningRing>();
-            anim.Init(radius, duration, color, emphasized);
+            anim.Init(radius, duration, color, emphasized, startDelay);
         }
 
         private static void SpawnStrikeExplosionVfx(Vector2 pos, float radius, Color color, bool isOrbital, Transform parent)
@@ -219,7 +306,7 @@ namespace CircleRoyale
             vfx.transform.position = pos;
             vfx.AddComponent<ExplosionVfxRunner>().Init(radius, color);
 
-            Projectile.SpawnImpactSparks(pos, Vector2.up, color, isOrbital ? 14 : 9);
+            Projectile.SpawnImpactSparks(pos, Vector2.up, color, isOrbital ? 14 : 10);
             EliminationRingAnim.Spawn(pos, color, 0.6f, radius * 2.0f, 0.34f);
 
             if (isOrbital)
@@ -244,15 +331,19 @@ namespace CircleRoyale
         private SpriteRenderer _fillSr;
         private Transform _fillTf;
         private float _duration;
+        private float _delayLeft;
         private float _age;
         private float _targetDiameter;
         private Color _color;
+        private bool _emphasized;
 
-        public void Init(float radius, float duration, Color color, bool emphasized)
+        public void Init(float radius, float duration, Color color, bool emphasized, float startDelay = 0f)
         {
             _duration = Mathf.Max(0.15f, duration);
+            _delayLeft = Mathf.Max(0f, startDelay);
             _targetDiameter = radius * 2f;
             _color = color;
+            _emphasized = emphasized;
 
             _outerSr = gameObject.AddComponent<SpriteRenderer>();
             _outerSr.sprite = ProceduralAssetFactory.CircleOutlineSprite;
@@ -268,18 +359,32 @@ namespace CircleRoyale
             _fillSr.sprite = ProceduralAssetFactory.CircleSprite;
             _fillSr.color = new Color(color.r, color.g, color.b, 0.20f);
             _fillSr.sortingOrder = 18;
+
+            if (_delayLeft > 0f)
+            {
+                _outerSr.enabled = false;
+                _fillSr.enabled = false;
+            }
         }
 
         private void Update()
         {
+            if (_delayLeft > 0f)
+            {
+                _delayLeft -= Time.deltaTime;
+                if (_delayLeft > 0f) return;
+                if (_outerSr != null) _outerSr.enabled = true;
+                if (_fillSr != null) _fillSr.enabled = true;
+            }
+
             _age += Time.deltaTime;
             float t = Mathf.Clamp01(_age / _duration);
             if (_fillTf != null)
                 _fillTf.localScale = new Vector3(t, t, 1f);
             if (_outerSr != null)
             {
-                float pulse = 0.65f + Mathf.Sin(Time.time * 18f) * 0.25f;
-                _outerSr.color = new Color(_color.r, _color.g, _color.b, pulse);
+                float pulse = (_emphasized ? 0.72f : 0.65f) + Mathf.Sin(Time.time * 18f) * 0.25f;
+                _outerSr.color = new Color(_color.r, _color.g, _color.b, pulse * Mathf.Clamp01(_color.a + 0.2f));
             }
             if (_fillSr != null)
                 _fillSr.color = new Color(_color.r, _color.g, _color.b, Mathf.Lerp(0.10f, 0.36f, t));

@@ -72,14 +72,15 @@ namespace CircleRoyale
         {
             ScanInteractables();
 
-            // Movement always works (like Fortnite/2D BRs), aiming & shooting pause while inventory modal is open
-            Vector2 move = InputAdapter.GetMoveVector();
-            bool sprint = InputAdapter.GetSprintHeld();
+            bool augmentOpen = GameManager.Instance != null && GameManager.Instance.UI != null && GameManager.Instance.UI.IsAugmentPickerOpen;
+            bool orbitalMapOpen = GameManager.Instance != null && GameManager.Instance.UI != null && GameManager.Instance.UI.IsOrbitalMapOpen;
+
+            // Movement always works (like Fortnite/2D BRs), except controller stick is used to steer the Orbital Map reticle when open
+            Vector2 move = (orbitalMapOpen && InputAdapter.IsUsingController) ? Vector2.zero : InputAdapter.GetMoveVector();
+            bool sprint = !orbitalMapOpen && InputAdapter.GetSprintHeld();
             _entity.Move(move, sprint);
 
-            bool augmentOpen = GameManager.Instance != null && GameManager.Instance.UI != null && GameManager.Instance.UI.IsAugmentPickerOpen;
-
-            if (!IsInventoryOpen && !augmentOpen)
+            if (!IsInventoryOpen && !augmentOpen && !orbitalMapOpen)
             {
                 UpdateAim(move);
                 _entity.HandleTrigger(InputAdapter.GetFireHeld(), InputAdapter.GetFireDown());
@@ -113,6 +114,9 @@ namespace CircleRoyale
                     _entity.TryUseNextKillstreak(targetPos);
                 }
             }
+
+            if (orbitalMapOpen)
+                return;
 
             // Augment choice (1-3 or Controller LB / D-Pad↓ / RB) takes priority over hotbar switching while picker is open
             if (augmentOpen)

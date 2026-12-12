@@ -82,22 +82,44 @@ namespace CircleRoyale
         public int CurrentKillstreak { get; private set; }
         public bool IsOverdriveActive => _overdriveTimer > 0f;
         public float OverdriveTimeLeft => _overdriveTimer;
-        private readonly bool[] _streakEarnedThisLife = new bool[5];
+        private readonly bool[] _streakEarnedInCycle = new bool[5];
         private readonly List<TdmKillstreakType> _readyKillstreaks = new List<TdmKillstreakType>(5);
         public IReadOnlyList<TdmKillstreakType> ReadyKillstreaks => _readyKillstreaks;
         public bool HasReadyKillstreak => _readyKillstreaks.Count > 0;
 
         public bool HasEarnedStreakTierThisLife(int tierIdx) =>
-            tierIdx >= 0 && tierIdx < _streakEarnedThisLife.Length && _streakEarnedThisLife[tierIdx];
+            tierIdx >= 0 && tierIdx < _streakEarnedInCycle.Length && _streakEarnedInCycle[tierIdx];
 
         public bool IsKillstreakReady(TdmKillstreakType type) => _readyKillstreaks.Contains(type);
 
-        private void ResetKillstreakState()
+        private void ResetAllKillstreakState()
         {
             CurrentKillstreak = 0;
             _overdriveTimer = 0f;
             _readyKillstreaks.Clear();
-            System.Array.Clear(_streakEarnedThisLife, 0, _streakEarnedThisLife.Length);
+            System.Array.Clear(_streakEarnedInCycle, 0, _streakEarnedInCycle.Length);
+        }
+
+        private void ResetKillstreakOnDeath()
+        {
+            CurrentKillstreak = 0;
+            _overdriveTimer = 0f;
+            if (IsHumanPlayer)
+                GameManager.Instance?.UI?.CloseOrbitalStrikeMap();
+        }
+
+        private void CheckAndResetCompletedStreakCycle()
+        {
+            for (int i = 0; i < _streakEarnedInCycle.Length; i++)
+            {
+                if (!_streakEarnedInCycle[i]) return;
+            }
+            if (_readyKillstreaks.Count > 0) return;
+
+            CurrentKillstreak = 0;
+            System.Array.Clear(_streakEarnedInCycle, 0, _streakEarnedInCycle.Length);
+            if (IsHumanPlayer)
+                GameManager.Instance?.UI?.PushKillFeed("KILLSTREAK-ZYKLUS RESET! Neue Serie gestartet!");
         }
 
         private void ProcessTdmKillstreakThresholds()
@@ -105,9 +127,9 @@ namespace CircleRoyale
             var all = TdmKillstreakDatabase.All;
             for (int i = 0; i < all.Length; i++)
             {
-                if (CurrentKillstreak >= all[i].killsRequired && !_streakEarnedThisLife[i])
+                if (CurrentKillstreak >= all[i].killsRequired && !_streakEarnedInCycle[i])
                 {
-                    _streakEarnedThisLife[i] = true;
+                    _streakEarnedInCycle[i] = true;
                     if (!_readyKillstreaks.Contains(all[i].type))
                         _readyKillstreaks.Add(all[i].type);
 
@@ -122,7 +144,9 @@ namespace CircleRoyale
 
         public bool ConsumeReadyKillstreak(TdmKillstreakType type)
         {
-            return _readyKillstreaks.Remove(type);
+            if (!_readyKillstreaks.Remove(type)) return false;
+            CheckAndResetCompletedStreakCycle();
+            return true;
         }
 
         public bool TryUseNextKillstreak(Vector2 aimTargetPos)
@@ -135,8 +159,32 @@ namespace CircleRoyale
         {
             if (!IsAlive || IsDropping || IsDowned) return false;
             if (GameManager.Instance == null || !GameManager.Instance.IsTdmMode) return false;
+
+            if (type == TdmKillstreakType.OrbitalStrike && IsHumanPlayer)
+            {
+                if (!_readyKillstreaks.Contains(type)) return false;
+                if (GameManager.Instance.UI != null)
+                {
+                    GameManager.Instance.UI.OpenOrbitalStrikeMap(this);
+                    return true;
+                }
+            }
+
             if (!_readyKillstreaks.Remove(type)) return false;
+            CheckAndResetCompletedStreakCycle();
             GameManager.Instance.ActivateTdmKillstreak(this, type, aimTargetPos);
+            return true;
+        }
+
+        public bool ConfirmOrbitalStrikeTargets(List<Vector2> worldTargets)
+        {
+            if (!IsAlive || IsDropping || IsDowned) return false;
+            if (GameManager.Instance == null || !GameManager.Instance.IsTdmMode) return false;
+            if (worldTargets == null || worldTargets.Count == 0) return false;
+            if (!_readyKillstreaks.Remove(TdmKillstreakType.OrbitalStrike)) return false;
+
+            CheckAndResetCompletedStreakCycle();
+            GameManager.Instance.ActivateOrbitalStrikes(this, worldTargets);
             return true;
         }
 
@@ -220,7 +268,7 @@ namespace CircleRoyale
 
             if (GameManager.Instance != null && GameManager.Instance.IsTdmMode)
             {
-                CurrentKillstreak = newStreak >= 0 ? Mathf.Max(CurrentKillstreak, newStreak) : CurrentKillstreak + 1;
+                CurrentKillstreak = newStreak >= 0 ? newStreak : CurrentKillstreak + 1;
                 ProcessTdmKillstreakThresholds();
                 return;
             }
@@ -377,7 +425,7 @@ namespace CircleRoyale
             Augments.Clear();
             CurrentAugmentOffer.Clear();
             PendingAugmentChoices = 0;
-            ResetKillstreakState();
+            ResetAllKillstreakState();
             _baseBodyColor = bodyColor;
 
             _rb = gameObject.AddComponent<Rigidbody2D>();
@@ -2583,7 +2631,7 @@ namespace CircleRoyale
             _hasServerVitals = false;
             _recentDamage.Clear();
             _visibilityInitialized = false;
-            ResetKillstreakState();
+            ResetKillstreakOnDeath();
             transform.position = pos;
             gameObject.SetActive(true);
             if (_bodySr != null) _bodySr.color = _baseBodyColor;
@@ -2635,7 +2683,7 @@ namespace CircleRoyale
             if (!IsAlive) return;
             IsAlive = false;
             LastKiller = killer;
-            ResetKillstreakState();
+            ResetKillstreakOnDeath();
             CancelActiveAction();
 
             if (killer != null && killer != this)
@@ -2792,7 +2840,7 @@ namespace CircleRoyale
                     _netReloading = false;
                     _netHealing = false;
                     _hasServerVitals = false;
-                    ResetKillstreakState();
+                    ResetKillstreakOnDeath();
                     CancelActiveAction();
                     CleanupDropState(forceNormalScale: true);
                     gameObject.SetActive(false);

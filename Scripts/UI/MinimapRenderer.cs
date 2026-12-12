@@ -16,6 +16,7 @@ namespace CircleRoyale
         private readonly List<GameObject> _poiLabels = new List<GameObject>();
         private RawImage _targetImage;
         private RawImage _globalMapImage;
+        private RawImage _orbitalMapImage;
         private Font _font;
         private Texture2D _baseMapTex;
         private Texture2D _liveTex;
@@ -33,6 +34,9 @@ namespace CircleRoyale
         private Vector2 _cachedNextC;
         private float _cachedNextR;
 
+        public Texture2D LiveTexture => _liveTex;
+        public float WorldMapSize => _mapSize;
+
         public void SetGlobalMapImage(RawImage globalImg)
         {
             _globalMapImage = globalImg;
@@ -40,6 +44,16 @@ namespace CircleRoyale
             {
                 _globalMapImage.texture = _liveTex;
                 _globalMapImage.uvRect = new Rect(0f, 0f, 1f, 1f);
+            }
+        }
+
+        public void SetOrbitalMapImage(RawImage orbitalImg)
+        {
+            _orbitalMapImage = orbitalImg;
+            if (_orbitalMapImage != null && _liveTex != null)
+            {
+                _orbitalMapImage.texture = _liveTex;
+                _orbitalMapImage.uvRect = new Rect(0f, 0f, 1f, 1f);
             }
         }
 

@@ -472,5 +472,57 @@ namespace CircleRoyale
             return 0;
 #endif
         }
+
+        public static Vector2 GetOrbitalMapStick()
+        {
+            PollActiveDevice();
+#if ENABLE_INPUT_SYSTEM
+            var pad = Gamepad.current;
+            if (pad == null) return Vector2.zero;
+            Vector2 r = pad.rightStick.ReadValue();
+            Vector2 l = pad.leftStick.ReadValue();
+            Vector2 best = r.sqrMagnitude >= l.sqrMagnitude ? r : l;
+            return best.sqrMagnitude > 0.02f ? best : Vector2.zero;
+#else
+            return Vector2.zero;
+#endif
+        }
+
+        public static bool GetOrbitalPlaceDown()
+        {
+            PollActiveDevice();
+#if ENABLE_INPUT_SYSTEM
+            var pad = Gamepad.current;
+            return pad != null && (pad.buttonSouth.wasPressedThisFrame || (_rtHeld && !_rtPrevHeld));
+#else
+            return Input.GetKeyDown(KeyCode.JoystickButton0);
+#endif
+        }
+
+        public static bool GetOrbitalUndoDown()
+        {
+            PollActiveDevice();
+#if ENABLE_INPUT_SYSTEM
+            var kb = Keyboard.current;
+            var pad = Gamepad.current;
+            return (kb != null && kb.backspaceKey.wasPressedThisFrame) ||
+                   (pad != null && pad.buttonWest.wasPressedThisFrame);
+#else
+            return Input.GetKeyDown(KeyCode.Backspace) || Input.GetKeyDown(KeyCode.JoystickButton2);
+#endif
+        }
+
+        public static bool GetOrbitalLaunchDown()
+        {
+            PollActiveDevice();
+#if ENABLE_INPUT_SYSTEM
+            var kb = Keyboard.current;
+            var pad = Gamepad.current;
+            return (kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame)) ||
+                   (pad != null && pad.buttonNorth.wasPressedThisFrame);
+#else
+            return Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.JoystickButton3);
+#endif
+        }
     }
 }
