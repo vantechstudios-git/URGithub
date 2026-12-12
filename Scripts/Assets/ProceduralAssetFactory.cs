@@ -2216,6 +2216,213 @@ namespace CircleRoyale
                     FillRect(22, 26, 42, 34, new Color(1f, 0.86f, 0.24f));
                     break;
                 }
+                case 28: // Taktik-Helm
+                    FillCircle(32f, 30f, 18f, new Color(0.28f, 0.36f, 0.24f));
+                    FillRect(12, 22, 52, 28, new Color(0.16f, 0.18f, 0.18f));
+                    FillCircle(24f, 38f, 5f, new Color(0.32f, 0.98f, 0.42f));
+                    FillCircle(40f, 38f, 5f, new Color(0.32f, 0.98f, 0.42f));
+                    break;
+                case 29: // Feuer-Kranz
+                    for (int k = 0; k < 6; k++)
+                    {
+                        float ang = k * 60f * Mathf.Deg2Rad;
+                        float cx = 32f + Mathf.Cos(ang) * 21f;
+                        float cy = 32f + Mathf.Sin(ang) * 21f;
+                        FillCircle(cx, cy, 6f, new Color(1f, 0.42f, 0.08f));
+                        FillCircle(cx, cy, 3f, new Color(1f, 0.90f, 0.30f));
+                    }
+                    break;
+                case 30: // Kryo-Visier
+                    FillRect(6, 20, 58, 44, new Color(0.16f, 0.24f, 0.32f));
+                    FillRect(10, 25, 54, 39, new Color(0.36f, 0.94f, 1f));
+                    FillRect(14, 33, 28, 37, Color.white);
+                    break;
+                case 31: // Fuchs-Ohren
+                    for (int i = 0; i < 24; i++)
+                    {
+                        float t = i / 23f;
+                        int half = Mathf.RoundToInt(Mathf.Lerp(9f, 1f, t));
+                        FillRect(18 - half, 16 + i, 18 + half, 16 + i, new Color(0.96f, 0.48f, 0.14f));
+                        FillRect(46 - half, 16 + i, 46 + half, 16 + i, new Color(0.96f, 0.48f, 0.14f));
+                        if (i > 2 && i < 16)
+                        {
+                            int inH = Mathf.Max(1, half - 4);
+                            FillRect(18 - inH, 16 + i, 18 + inH, 16 + i, new Color(0.98f, 0.94f, 0.88f));
+                            FillRect(46 - inH, 16 + i, 46 + inH, 16 + i, new Color(0.98f, 0.94f, 0.88f));
+                        }
+                    }
+                    break;
+                case 32: // Donner-Flügel
+                    for (int i = 0; i < 20; i++)
+                    {
+                        float t = i / 19f;
+                        Color tc = Color.Lerp(new Color(0.24f, 0.78f, 1f), new Color(1f, 0.90f, 0.28f), t);
+                        FillCircle(24f - t * 16f, 20f + t * 24f, Mathf.Lerp(8f, 3f, t), tc);
+                        FillCircle(40f + t * 16f, 20f + t * 24f, Mathf.Lerp(8f, 3f, t), tc);
+                    }
+                    break;
+                case 33: // Pharao-Krone
+                    FillRect(12, 14, 52, 42, new Color(0.94f, 0.78f, 0.20f));
+                    FillRect(14, 14, 20, 40, new Color(0.12f, 0.34f, 0.84f));
+                    FillRect(44, 14, 50, 40, new Color(0.12f, 0.34f, 0.84f));
+                    FillCircle(32f, 48f, 8f, new Color(1f, 0.86f, 0.24f));
+                    FillCircle(32f, 44f, 4f, new Color(0.18f, 0.90f, 1f));
+                    break;
+                case 34: // Vampir-Kragen
+                    FillRect(10, 20, 24, 50, new Color(0.22f, 0.05f, 0.10f));
+                    FillRect(40, 20, 54, 50, new Color(0.22f, 0.05f, 0.10f));
+                    FillRect(14, 14, 50, 24, new Color(0.56f, 0.08f, 0.16f));
+                    FillCircle(32f, 18f, 6f, new Color(0.96f, 0.12f, 0.26f));
+                    break;
+                case 35: // Plasma-Heiligenschein
+                    for (int y = 0; y < sz; y++)
+                        for (int x = 0; x < sz; x++)
+                        {
+                            float dx = (x - 32f) / 25f;
+                            float dy = (y - 32f) / 11f;
+                            float d = Mathf.Sqrt(dx * dx + dy * dy);
+                            if (d >= 0.78f && d <= 1.0f) Plot(x, y, new Color(0.96f, 0.32f, 1f));
+                            else if (d >= 0.48f && d <= 0.66f) Plot(x, y, new Color(0.28f, 0.96f, 1f));
+                        }
+                    break;
+                case 36: // Orbital-Satelliten
+                    for (int y = 0; y < sz; y++)
+                        for (int x = 0; x < sz; x++)
+                        {
+                            float d = Vector2.Distance(new Vector2(x, y), new Vector2(32f, 32f));
+                            if (d >= 21f && d <= 24f) Plot(x, y, new Color(0.42f, 0.86f, 1f));
+                        }
+                    for (int k = 0; k < 3; k++)
+                    {
+                        float ang = (k * 120f + 30f) * Mathf.Deg2Rad;
+                        float cx = 32f + Mathf.Cos(ang) * 22f;
+                        float cy = 32f + Mathf.Sin(ang) * 22f;
+                        FillCircle(cx, cy, 5f, new Color(0.84f, 0.90f, 0.98f));
+                        FillCircle(cx, cy, 2.5f, new Color(0.26f, 0.94f, 1f));
+                    }
+                    break;
+                case 37: // Mecha-Hörner
+                    for (int i = 0; i < 24; i++)
+                    {
+                        float t = i / 23f;
+                        FillCircle(28f - t * 20f, 22f + t * 26f, 4f, new Color(0.96f, 0.96f, 1f));
+                        FillCircle(36f + t * 20f, 22f + t * 26f, 4f, new Color(0.96f, 0.96f, 1f));
+                    }
+                    FillRect(24, 16, 40, 26, new Color(0.88f, 0.20f, 0.22f));
+                    FillCircle(32f, 22f, 4f, new Color(0.28f, 0.94f, 1f));
+                    break;
+                case 38: // Void-Portal
+                    for (int y = 0; y < sz; y++)
+                        for (int x = 0; x < sz; x++)
+                        {
+                            float d = Vector2.Distance(new Vector2(x, y), new Vector2(32f, 32f));
+                            if (d >= 20f && d <= 27f) Plot(x, y, new Color(0.70f, 0.28f, 1f));
+                            else if (d >= 12f && d <= 18f) Plot(x, y, new Color(0.18f, 0.06f, 0.30f));
+                        }
+                    FillCircle(32f, 32f, 6f, new Color(0.84f, 0.46f, 1f));
+                    break;
+                case 39: // Smaragd-Flügel
+                    for (int i = 0; i < 20; i++)
+                    {
+                        float t = i / 19f;
+                        Color ec = Color.Lerp(new Color(0.14f, 0.72f, 0.40f), new Color(0.48f, 1f, 0.74f), t);
+                        FillCircle(24f - t * 16f, 20f + t * 24f, Mathf.Lerp(8f, 2.8f, t), ec);
+                        FillCircle(40f + t * 16f, 20f + t * 24f, Mathf.Lerp(8f, 2.8f, t), ec);
+                    }
+                    break;
+                case 40: // Ritter-Helm
+                    FillRect(14, 12, 50, 44, new Color(0.66f, 0.72f, 0.80f));
+                    FillRect(20, 26, 44, 32, new Color(0.12f, 0.14f, 0.18f));
+                    FillRect(14, 36, 50, 40, new Color(0.96f, 0.80f, 0.24f));
+                    FillCircle(32f, 50f, 9f, new Color(0.90f, 0.18f, 0.24f));
+                    break;
+                case 41: // Sonnen-Korona
+                    for (int y = 0; y < sz; y++)
+                        for (int x = 0; x < sz; x++)
+                        {
+                            float d = Vector2.Distance(new Vector2(x, y), new Vector2(32f, 32f));
+                            if (d >= 16f && d <= 21f) Plot(x, y, new Color(1f, 0.82f, 0.18f));
+                        }
+                    for (int k = 0; k < 8; k++)
+                    {
+                        float ang = k * 45f * Mathf.Deg2Rad;
+                        FillCircle(32f + Mathf.Cos(ang) * 24f, 32f + Mathf.Sin(ang) * 24f, 4f, new Color(1f, 0.90f, 0.34f));
+                    }
+                    break;
+                case 42: // Cyber-Samurai
+                    FillRect(12, 16, 52, 34, new Color(0.14f, 0.16f, 0.24f));
+                    FillRect(16, 20, 48, 26, new Color(1f, 0.22f, 0.38f));
+                    for (int i = 0; i < 20; i++)
+                    {
+                        float t = i / 19f;
+                        FillCircle(24f - t * 14f, 32f + t * 22f, 3.2f, new Color(0.22f, 0.96f, 1f));
+                        FillCircle(40f + t * 14f, 32f + t * 22f, 3.2f, new Color(0.22f, 0.96f, 1f));
+                    }
+                    break;
+                case 43: // Blut-Katana-Kranz
+                    for (int y = 0; y < sz; y++)
+                        for (int x = 0; x < sz; x++)
+                        {
+                            float d = Vector2.Distance(new Vector2(x, y), new Vector2(32f, 32f));
+                            if (d >= 19f && d <= 23f) Plot(x, y, new Color(0.92f, 0.16f, 0.24f));
+                        }
+                    for (int k = 0; k < 4; k++)
+                    {
+                        float ang = (k * 90f + 45f) * Mathf.Deg2Rad;
+                        float cx = 32f + Mathf.Cos(ang) * 22f;
+                        float cy = 32f + Mathf.Sin(ang) * 22f;
+                        FillCircle(cx, cy, 5f, Color.white);
+                        FillCircle(cx, cy, 2.5f, new Color(0.92f, 0.18f, 0.24f));
+                    }
+                    break;
+                case 44: // Galaxie-Nebel
+                    for (int y = 0; y < sz; y++)
+                        for (int x = 0; x < sz; x++)
+                        {
+                            float d = Vector2.Distance(new Vector2(x, y), new Vector2(32f, 32f));
+                            if (d >= 21f && d <= 26f) Plot(x, y, new Color(0.32f, 0.88f, 1f));
+                            else if (d >= 14f && d <= 18f) Plot(x, y, new Color(1f, 0.42f, 0.88f));
+                        }
+                    for (int k = 0; k < 6; k++)
+                    {
+                        float ang = k * 60f * Mathf.Deg2Rad;
+                        FillCircle(32f + Mathf.Cos(ang) * 22f, 32f + Mathf.Sin(ang) * 22f, 3.5f, Color.white);
+                    }
+                    break;
+                case 45: // Seraphim-Flügel
+                    for (int i = 0; i < 22; i++)
+                    {
+                        float t = i / 21f;
+                        Color sc = Color.Lerp(new Color(1f, 0.84f, 0.28f), new Color(1f, 0.98f, 0.86f), t);
+                        FillCircle(24f - t * 18f, 18f + t * 28f, Mathf.Lerp(9f, 3f, t), sc);
+                        FillCircle(40f + t * 18f, 18f + t * 28f, Mathf.Lerp(9f, 3f, t), sc);
+                    }
+                    break;
+                case 46: // Kaiser-Krone
+                    FillRect(10, 14, 54, 28, new Color(1f, 0.84f, 0.22f));
+                    FillRect(12, 28, 20, 44, new Color(1f, 0.88f, 0.30f));
+                    FillRect(26, 28, 38, 52, new Color(1f, 0.88f, 0.30f));
+                    FillRect(44, 28, 52, 44, new Color(1f, 0.88f, 0.30f));
+                    FillCircle(32f, 22f, 4.5f, new Color(0.28f, 0.94f, 1f));
+                    FillCircle(18f, 21f, 3.5f, new Color(0.98f, 0.22f, 0.34f));
+                    FillCircle(46f, 21f, 3.5f, new Color(0.98f, 0.22f, 0.34f));
+                    break;
+                case 47: // Apex-Singularität
+                    for (int y = 0; y < sz; y++)
+                        for (int x = 0; x < sz; x++)
+                        {
+                            float d = Vector2.Distance(new Vector2(x, y), new Vector2(32f, 32f));
+                            if (d >= 22f && d <= 27f) Plot(x, y, new Color(0.32f, 0.96f, 1f));
+                            else if (d >= 15f && d <= 19f) Plot(x, y, new Color(1f, 0.84f, 0.26f));
+                        }
+                    for (int k = 0; k < 6; k++)
+                    {
+                        float ang = k * 60f * Mathf.Deg2Rad;
+                        Color qc = (k % 3 == 0) ? new Color(0.32f, 0.96f, 1f) : (k % 3 == 1 ? new Color(1f, 0.36f, 0.86f) : new Color(1f, 0.88f, 0.28f));
+                        FillCircle(32f + Mathf.Cos(ang) * 24f, 32f + Mathf.Sin(ang) * 24f, 4.5f, qc);
+                    }
+                    FillCircle(32f, 32f, 6f, Color.white);
+                    break;
                 default:
                     FillCircle(32f, 32f, 16f, Color.white);
                     break;

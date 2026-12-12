@@ -676,7 +676,7 @@ namespace CircleRoyale
                     rt.anchoredPosition = Vector2.zero;
                     rt.sizeDelta = new Vector2(58f, 58f);
                 }
-                else if (_shopBrowseAccIdx == 2 || _shopBrowseAccIdx == 11 || _shopBrowseAccIdx == 22)
+                else if (_shopBrowseAccIdx == 2 || _shopBrowseAccIdx == 11 || _shopBrowseAccIdx == 22 || _shopBrowseAccIdx == 30)
                 {
                     rt.anchoredPosition = new Vector2(0f, 6f);
                     rt.sizeDelta = new Vector2(36f, 24f);
@@ -704,7 +704,9 @@ namespace CircleRoyale
         private static bool _browseIdxIsFullAura(int idx)
         {
             return idx == 6 || idx == 9 || idx == 15 || idx == 16 || idx == 17 ||
-                   idx == 18 || idx == 21 || idx == 23 || idx == 24 || idx == 26 || idx == 27;
+                   idx == 18 || idx == 21 || idx == 23 || idx == 24 || idx == 26 || idx == 27 ||
+                   idx == 29 || idx == 32 || idx == 34 || idx == 36 || idx == 38 || idx == 39 ||
+                   idx == 41 || idx == 43 || idx == 44 || idx == 45 || idx == 47;
         }
 
         private void RefreshOnlinePanel()
@@ -3283,7 +3285,7 @@ namespace CircleRoyale
                     _invAugmentsText.text =
                         $"TDM KILLSTREAKS (Aktuelle Serie: {_boundPlayer.CurrentKillstreak}  •  Aktivieren: {keyLbl}):\n" +
                         "3: UAV (20s)  •  5: Care-Package  •  7: Luftschlag (10s)  •  9: Overdrive  •  12: Orbital-Karte (3x)\n" +
-                        "Verdiente Streaks bleiben beim Tod erhalten • Reset im selben Leben nach Einlösung aller 5!";
+                        "Ungenutzte Streaks bleiben erhalten • Bereits eingesetzte resetten bei Tod (oder nach allen 5)!";
                 }
                 else if (_boundPlayer.Augments.Count == 0)
                 {
