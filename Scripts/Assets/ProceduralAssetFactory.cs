@@ -93,6 +93,24 @@ namespace CircleRoyale
             switch (category)
             {
                 case WeaponCategory.Pistol:
+                    if (def != null && def.id == "pistol_akimbo")
+                    {
+                        // Upper forward pistol
+                        FillRect(tex, 42, 32, 13, 14, grip);
+                        FillRect(tex, 54, 41, 10, 6, steelDark);
+                        FillRect(tex, 40, 44, 46, 11, primaryHi);
+                        FillRect(tex, 40, 44, 46, 3, primaryLo);
+                        FillRect(tex, 58, 48, 8, 4, steelLight);
+                        FillRect(tex, 81, 55, 4, 3, opticRed);
+                        // Lower trailing pistol
+                        FillRect(tex, 24, 9, 13, 14, grip);
+                        FillRect(tex, 36, 18, 10, 6, steelDark);
+                        FillRect(tex, 22, 21, 46, 11, primary);
+                        FillRect(tex, 22, 21, 46, 3, primaryLo);
+                        FillRect(tex, 40, 25, 8, 4, steelLight);
+                        FillRect(tex, 63, 32, 4, 3, opticRed);
+                        break;
+                    }
                     FillRect(tex, 35, 11, 16, 22, grip); // grip
                     FillRect(tex, 37, 14, 10, 14, steelDark); // grip texture panel
                     FillRect(tex, 50, 26, 12, 8, steelDark); // trigger guard
@@ -111,6 +129,25 @@ namespace CircleRoyale
                     break;
 
                 case WeaponCategory.HeavyPistol:
+                    if (def != null && def.id.Contains("sniper"))
+                    {
+                        FillRect(tex, 18, 10, 14, 22, wood); // sculpted revolver grip
+                        FillRect(tex, 20, 13, 8, 14, woodDark);
+                        FillRect(tex, 34, 25, 11, 7, steelDark);
+                        FillRect(tex, 24, 31, 36, 13, primary); // revolver frame
+                        FillRect(tex, 38, 32, 16, 12, steelLight); // cylinder
+                        FillRect(tex, 41, 35, 10, 3, steelDark);
+                        FillRect(tex, 60, 36, 48, 8, steel); // extra-long sniper barrel
+                        FillRect(tex, 62, 41, 44, 3, steelLight);
+                        FillRect(tex, 108, 34, 9, 12, steelDark); // heavy brake
+                        // Top scope mount & optic
+                        FillRect(tex, 42, 44, 4, 3, steelDark);
+                        FillRect(tex, 66, 44, 4, 3, steelDark);
+                        FillRect(tex, 37, 47, 38, 7, steelDark);
+                        FillRect(tex, 34, 46, 5, 9, steel);
+                        FillRect(tex, 73, 46, 6, 9, glass);
+                        break;
+                    }
                     FillRect(tex, 29, 10, 16, 24, wood); // wood grip
                     FillRect(tex, 31, 13, 10, 16, woodDark);
                     FillRect(tex, 47, 26, 12, 8, steelDark);
@@ -226,6 +263,47 @@ namespace CircleRoyale
 
                 case WeaponCategory.Shotgun:
                     bool isDrum = def != null && (def.id.Contains("drum") || def.id.Contains("auto"));
+                    bool isCombat = def != null && def.id.Contains("combat");
+                    bool isHeavy = def != null && def.id.Contains("heavy");
+                    bool isSlug = def != null && def.id.Contains("slug");
+                    if (isCombat)
+                    {
+                        FillRect(tex, 7, 25, 25, 11, grip); // collapsible tactical stock
+                        FillRect(tex, 7, 22, 5, 16, steelDark);
+                        FillRect(tex, 32, 27, 38, 13, primary);
+                        FillRect(tex, 36, 14, 10, 14, grip); // pistol grip
+                        FillRect(tex, 44, 40, 15, 6, steelDark); // reflex optic
+                        FillRect(tex, 49, 41, 5, 3, opticRed);
+                        FillRect(tex, 70, 33, 46, 6, steelLight); // precision combat barrel
+                        FillRect(tex, 68, 26, 36, 7, steelDark); // vented shroud
+                        FillRect(tex, 77, 16, 8, 11, grip); // vertical foregrip
+                        break;
+                    }
+                    if (isHeavy)
+                    {
+                        FillRect(tex, 7, 21, 24, 16, woodDark); // heavy stock
+                        FillRect(tex, 7, 19, 5, 20, grip);
+                        FillRect(tex, 31, 25, 40, 17, primary); // massive armored receiver
+                        FillRect(tex, 31, 25, 40, 4, primaryLo);
+                        FillRect(tex, 35, 39, 32, 3, primaryHi);
+                        FillRect(tex, 71, 32, 42, 10, steel); // thick bull barrel
+                        FillRect(tex, 68, 22, 34, 9, steelDark); // heavy ribbed pump
+                        FillRect(tex, 108, 29, 9, 15, steelDark); // breacher choke
+                        FillRect(tex, 113, 40, 3, 3, opticRed);
+                        break;
+                    }
+                    if (isSlug)
+                    {
+                        FillRect(tex, 7, 23, 25, 13, primaryLo); // precision stock
+                        FillRect(tex, 32, 27, 36, 13, primary);
+                        FillRect(tex, 36, 14, 9, 14, grip);
+                        FillRect(tex, 41, 40, 26, 7, steelDark); // prism scope
+                        FillRect(tex, 62, 41, 6, 5, glass);
+                        FillRect(tex, 68, 33, 52, 7, steelLight); // long rifled slug barrel
+                        FillRect(tex, 66, 26, 36, 7, steelDark); // sleek forend
+                        FillRect(tex, 114, 31, 7, 10, steelDark); // muzzle brake
+                        break;
+                    }
                     FillRect(tex, 8, 22, 24, 14, isDrum ? grip : wood); // stock
                     FillRect(tex, 32, 28, 36, 13, primary); // receiver
                     FillRect(tex, 32, 28, 36, 3, primaryLo);
@@ -274,12 +352,41 @@ namespace CircleRoyale
                     break;
 
                 case WeaponCategory.Melee:
-                    if (def != null && def.id.Contains("hammer"))
+                    if (def != null && def.id.Contains("chainsaw"))
                     {
-                        FillRect(tex, 20, 10, 8, 38, wood); // handle
-                        FillRect(tex, 10, 40, 36, 16, steel); // hammer head
-                        FillRect(tex, 10, 51, 36, 5, steelLight);
-                        FillRect(tex, 10, 40, 36, 3, steelDark);
+                        FillRect(tex, 12, 21, 14, 15, grip); // rear throttle handle
+                        FillRect(tex, 16, 25, 6, 7, opticRed); // trigger
+                        FillRect(tex, 24, 19, 34, 24, primary); // chainsaw motor body
+                        FillRect(tex, 24, 19, 34, 5, primaryLo);
+                        FillRect(tex, 28, 38, 26, 5, primaryHi);
+                        FillRect(tex, 30, 26, 12, 9, steelDark); // cooling vents
+                        FillRect(tex, 42, 43, 18, 5, steelDark); // wrap-around front bar
+                        FillRect(tex, 54, 18, 6, 26, steelDark); // handguard
+                        // Guide bar + toothed chain
+                        FillRect(tex, 58, 26, 58, 11, steel);
+                        FillRect(tex, 62, 29, 48, 5, steelLight);
+                        DrawFilledCircle(tex, 114, 31, 6, steel);
+                        for (int tx = 60; tx <= 114; tx += 7)
+                        {
+                            FillRect(tex, tx, 37, 4, 4, steelLight); // top chain teeth
+                            FillRect(tex, tx + 3, 22, 4, 4, steelLight); // bottom chain teeth
+                        }
+                    }
+                    else if (def != null && def.id.Contains("hammer"))
+                    {
+                        // Redesigned heavy tactical sledgehammer aligned cleanly along weapon axis
+                        FillRect(tex, 10, 27, 74, 10, wood); // reinforced shaft
+                        FillRect(tex, 10, 27, 74, 3, woodDark);
+                        FillRect(tex, 10, 25, 24, 14, grip); // textured rubber grip
+                        FillRect(tex, 8, 24, 4, 16, steelDark); // pommel cap
+                        FillRect(tex, 74, 25, 10, 14, new Color(0.95f, 0.72f, 0.14f)); // steel/hazard overstrike collar
+                        // Massive chamfered steel sledge head
+                        FillRect(tex, 84, 10, 28, 44, steel);
+                        FillRect(tex, 88, 7, 20, 50, steel);
+                        FillRect(tex, 84, 46, 28, 8, steelLight); // top strike bevel
+                        FillRect(tex, 84, 10, 28, 7, steelDark);  // bottom strike bevel
+                        FillRect(tex, 91, 20, 14, 24, steelDark); // recessed side anvil cheek
+                        FillRect(tex, 94, 24, 8, 16, new Color(0.95f, 0.72f, 0.14f)); // gold impact inlay
                     }
                     else
                     {

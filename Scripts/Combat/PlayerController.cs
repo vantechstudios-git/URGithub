@@ -19,6 +19,11 @@ namespace CircleRoyale
         private float _scanTimer;
         private readonly Collider2D[] _interactBuffer = new Collider2D[24];
         private ContactFilter2D _interactFilter;
+        private ContactFilter2D _aimLosFilter;
+        private readonly RaycastHit2D[] _aimLosHits = new RaycastHit2D[16];
+        private Vector2 _controllerAimDir = Vector2.right;
+        private float _lastStickAimTime = -10f;
+        private bool _controllerAimInitialized;
 
         public void AddCameraShake(float amount)
         {
@@ -32,10 +37,14 @@ namespace CircleRoyale
             _interactFilter = new ContactFilter2D();
             _interactFilter.NoFilter();
             _interactFilter.useTriggers = true;
+            _aimLosFilter = new ContactFilter2D();
+            _aimLosFilter.NoFilter();
+            _aimLosFilter.useTriggers = false;
         }
 
         private void Update()
         {
+            InputAdapter.PollActiveDevice();
             if (_entity == null || !_entity.IsAlive) return;
             if (GameManager.Instance == null || GameManager.Instance.State != GameState.Playing) return;
 
@@ -43,7 +52,7 @@ namespace CircleRoyale
             {
                 IsInventoryOpen = !IsInventoryOpen;
             }
-            if (IsInventoryOpen && InputAdapter.GetCancelDown())
+            if (IsInventoryOpen && (InputAdapter.GetCancelDown() || (InputAdapter.IsUsingController && InputAdapter.GetControllerBackDown())))
             {
                 IsInventoryOpen = false;
             }
@@ -68,9 +77,11 @@ namespace CircleRoyale
             bool sprint = InputAdapter.GetSprintHeld();
             _entity.Move(move, sprint);
 
-            if (!IsInventoryOpen)
+            bool augmentOpen = GameManager.Instance != null && GameManager.Instance.UI != null && GameManager.Instance.UI.IsAugmentPickerOpen;
+
+            if (!IsInventoryOpen && !augmentOpen)
             {
-                UpdateAim();
+                UpdateAim(move);
                 _entity.HandleTrigger(InputAdapter.GetFireHeld(), InputAdapter.GetFireDown());
 
                 if (InputAdapter.GetReloadDown())
@@ -90,46 +101,207 @@ namespace CircleRoyale
                     if (_cam == null) _cam = Camera.main;
                     if (_cam != null && GameManager.Instance != null)
                     {
-                        Vector2 ms = InputAdapter.GetMouseScreenPosition();
-                        Vector3 world = _cam.ScreenToWorldPoint(new Vector3(ms.x, ms.y, -_cam.transform.position.z));
+                        Vector2 aimScreen = InputAdapter.GetAimScreenPosition(transform.position, _entity.AimDirection, _cam);
+                        Vector3 world = _cam.ScreenToWorldPoint(new Vector3(aimScreen.x, aimScreen.y, -_cam.transform.position.z));
                         GameManager.Instance.PlaceSquadPing(world, _entity);
                     }
                 }
             }
 
-            // Augment choice (1-3) takes priority over hotbar switching while picker is open
-            int hotbarKey = InputAdapter.GetHotbarKeyDown();
-            if (hotbarKey >= 0)
+            // Augment choice (1-3 or Controller LB / D-Pad↓ / RB) takes priority over hotbar switching while picker is open
+            if (augmentOpen)
             {
-                if (GameManager.Instance != null && GameManager.Instance.UI != null && GameManager.Instance.UI.IsAugmentPickerOpen)
+                int hotbarKey = InputAdapter.GetHotbarKeyDown();
+                if (hotbarKey >= 0 && hotbarKey <= 2)
                 {
-                    if (hotbarKey <= 2) _entity.ChooseAugmentOption(hotbarKey);
+                    _entity.ChooseAugmentOption(hotbarKey);
                 }
-                else
+                else if (InputAdapter.IsUsingController)
                 {
-                    _entity.Inventory.SelectSlot(hotbarKey);
+                    int augPick = InputAdapter.GetAugmentControllerPick();
+                    if (augPick >= 0 && augPick <= 2)
+                        _entity.ChooseAugmentOption(augPick);
                 }
+                return;
+            }
+
+            int slotKey = InputAdapter.GetHotbarKeyDown();
+            if (slotKey >= 0)
+            {
+                _entity.Inventory.SelectSlot(slotKey);
             }
 
             float scroll = InputAdapter.GetScrollDelta();
+            int cycleDir = InputAdapter.GetHotbarCycleDir();
             if (Mathf.Abs(scroll) > 0.05f)
+                cycleDir = scroll > 0 ? -1 : 1;
+
+            if (cycleDir != 0)
             {
-                int dir = scroll > 0 ? -1 : 1;
-                int next = (_entity.Inventory.activeSlotIndex + dir + InventorySystem.SlotCount) % InventorySystem.SlotCount;
+                int next = (_entity.Inventory.activeSlotIndex + cycleDir + InventorySystem.SlotCount) % InventorySystem.SlotCount;
                 _entity.Inventory.SelectSlot(next);
             }
         }
 
-        private void UpdateAim()
+        private void UpdateAim(Vector2 moveInput)
         {
             if (_cam == null) _cam = Camera.main;
             if (_cam == null) return;
 
-            Vector2 mouseScreen = InputAdapter.GetMouseScreenPosition();
-            Vector3 world = _cam.ScreenToWorldPoint(new Vector3(mouseScreen.x, mouseScreen.y, -_cam.transform.position.z));
-            Vector2 dir = (Vector2)world - (Vector2)transform.position;
-            if (dir.sqrMagnitude > 0.001f)
-                _entity.AimDirection = dir.normalized;
+            if (!InputAdapter.IsUsingController)
+            {
+                Vector2 mouseScreen = InputAdapter.GetMouseScreenPosition();
+                Vector3 world = _cam.ScreenToWorldPoint(new Vector3(mouseScreen.x, mouseScreen.y, -_cam.transform.position.z));
+                Vector2 dir = (Vector2)world - (Vector2)transform.position;
+                if (dir.sqrMagnitude > 0.001f)
+                {
+                    _entity.AimDirection = dir.normalized;
+                    _controllerAimDir = _entity.AimDirection;
+                    _controllerAimInitialized = true;
+                }
+                return;
+            }
+
+            // Controller Twin-Stick Aim + Fortnite-style Aim Assist (slowdown bubble + gentle magnetism)
+            if (!_controllerAimInitialized)
+            {
+                _controllerAimDir = _entity.AimDirection.sqrMagnitude > 0.01f ? _entity.AimDirection.normalized : Vector2.right;
+                _controllerAimInitialized = true;
+            }
+
+            Vector2 rightStick = InputAdapter.GetRightStickAimVector();
+            bool stickActive = rightStick.sqrMagnitude > 0.0004f;
+            bool precisionHeld = InputAdapter.GetPrecisionAimHeld();
+            bool fireHeld = InputAdapter.GetFireHeld();
+
+            if (stickActive)
+                _lastStickAimTime = Time.time;
+
+            var slot = _entity.Inventory.ActiveSlot;
+            WeaponDefinition wDef = !slot.IsEmpty && slot.itemType == SlotItemType.Weapon
+                ? WeaponDatabase.Instance.GetWeapon(slot.itemId)
+                : null;
+            bool allowAssist = wDef == null || wDef.category != WeaponCategory.Placeable;
+            if (!slot.IsEmpty && slot.itemType == SlotItemType.Heal) allowAssist = false;
+
+            CharacterEntity assistTarget = allowAssist
+                ? FindControllerAimAssistTarget(_controllerAimDir, wDef, maxConeDeg: 28f, out float angleToTargetDeg, out Vector2 dirToTarget)
+                : null;
+            if (assistTarget == null)
+            {
+                angleToTargetDeg = 999f;
+                dirToTarget = _controllerAimDir;
+            }
+
+            // 1) Sensitivity Slowdown Bubble (makes tracking close to an enemy hitbox feel steady without snapping)
+            if (stickActive)
+            {
+                Vector2 stickDir = rightStick.normalized;
+                float stickMag = Mathf.Clamp01(rightStick.magnitude);
+                float baseTurnDegPerSec = (precisionHeld ? 520f : 860f) * Mathf.Lerp(0.45f, 1.0f, stickMag);
+
+                if (assistTarget != null && angleToTargetDeg < 16f)
+                {
+                    float bubbleT = Mathf.Clamp01(angleToTargetDeg / 16f);
+                    float minFriction = precisionHeld ? 0.36f : 0.48f;
+                    baseTurnDegPerSec *= Mathf.Lerp(minFriction, 1.0f, bubbleT);
+                }
+
+                _controllerAimDir = RotateDirectionTowards(_controllerAimDir, stickDir, baseTurnDegPerSec * Time.deltaTime);
+            }
+            else if (!precisionHeld && !fireHeld && Time.time - _lastStickAimTime > 0.65f && moveInput.sqrMagnitude > 0.16f)
+            {
+                // Natural movement follow only when thumbstick has been idle and player is moving
+                _controllerAimDir = RotateDirectionTowards(_controllerAimDir, moveInput.normalized, 360f * Time.deltaTime);
+            }
+
+            // 2) Gentle Fortnite-style Rotational Magnetism (only while actively aiming, holding LT, or firing — weaker than mobile)
+            if (assistTarget != null && (stickActive || precisionHeld || fireHeld))
+            {
+                float curAngle = Vector2.Angle(_controllerAimDir, dirToTarget);
+                if (curAngle > 0.85f && curAngle <= 28f)
+                {
+                    // Fade out near dead-center (<1.5°) and near outer cone edge (28°), peak around 3°–15°
+                    float centerFade = Mathf.Clamp01((curAngle - 0.85f) / 2.2f);
+                    float edgeFade = 1f - Mathf.Pow(Mathf.Clamp01(curAngle / 28f), 1.45f);
+                    float engageBoost = precisionHeld ? 1.45f : (fireHeld ? 1.25f : 1.0f);
+                    float maxMagnetDegPerSec = 38f * engageBoost * centerFade * edgeFade;
+                    _controllerAimDir = RotateDirectionTowards(_controllerAimDir, dirToTarget, maxMagnetDegPerSec * Time.deltaTime);
+                }
+            }
+
+            if (_controllerAimDir.sqrMagnitude > 0.001f)
+                _entity.AimDirection = _controllerAimDir.normalized;
+        }
+
+        private static Vector2 RotateDirectionTowards(Vector2 current, Vector2 target, float maxDegrees)
+        {
+            if (current.sqrMagnitude < 0.0001f) return target.normalized;
+            if (target.sqrMagnitude < 0.0001f) return current.normalized;
+            float angle = Vector2.SignedAngle(current, target);
+            float step = Mathf.Clamp(angle, -maxDegrees, maxDegrees);
+            return (Quaternion.Euler(0f, 0f, step) * current).normalized;
+        }
+
+        private CharacterEntity FindControllerAimAssistTarget(
+            Vector2 aimDir, WeaponDefinition wDef, float maxConeDeg,
+            out float bestAngleDeg, out Vector2 bestDir)
+        {
+            bestAngleDeg = maxConeDeg;
+            bestDir = aimDir;
+            if (GameManager.Instance == null) return null;
+
+            float assistRange = wDef != null ? Mathf.Clamp(wDef.range * 1.15f, 11f, 38f) : 16f;
+            float maxDistSq = assistRange * assistRange;
+            Vector2 myPos = transform.position;
+            CharacterEntity best = null;
+            float bestScore = float.MaxValue;
+
+            var all = GameManager.Instance.AllCombatants;
+            for (int i = 0; i < all.Count; i++)
+            {
+                var c = all[i];
+                if (c == null || c == _entity || !c.IsAlive || c.IsDropping || _entity.IsSameTeam(c)) continue;
+                Vector2 delta = (Vector2)c.transform.position - myPos;
+                float distSq = delta.sqrMagnitude;
+                if (distSq > maxDistSq || distSq < 0.04f) continue;
+
+                if (c.IsHiddenInBush(myPos)) continue;
+
+                Vector2 dir = delta / Mathf.Sqrt(distSq);
+                float angle = Vector2.Angle(aimDir, dir);
+                if (angle > maxConeDeg) continue;
+
+                if (!HasAimLineOfSight(myPos, c.transform.position)) continue;
+
+                float dist = Mathf.Sqrt(distSq);
+                float score = angle + dist * 0.22f;
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    best = c;
+                    bestAngleDeg = angle;
+                    bestDir = dir;
+                }
+            }
+
+            return best;
+        }
+
+        private bool HasAimLineOfSight(Vector2 from, Vector2 to)
+        {
+            Vector2 delta = to - from;
+            float dist = delta.magnitude;
+            if (dist < 0.3f) return true;
+            int count = Physics2D.Raycast(from, delta / dist, _aimLosFilter, _aimLosHits, dist);
+            for (int i = 0; i < count; i++)
+            {
+                var col = _aimLosHits[i].collider;
+                if (col == null || col.gameObject == gameObject) continue;
+                if (col.CompareTag("Wall") || col.CompareTag("Obstacle"))
+                    return false;
+            }
+            return true;
         }
 
         private void UpdateCameraFollow()
@@ -166,7 +338,7 @@ namespace CircleRoyale
                         targetOrtho = 15.8f;
                         targetVision = 26.0f;
                     }
-                    else if (def.category == WeaponCategory.DMR || def.category == WeaponCategory.SingleShotRifle)
+                    else if (def.category == WeaponCategory.DMR || def.category == WeaponCategory.SingleShotRifle || def.id == "hpistol_sniper")
                     {
                         targetOrtho = 13.5f;
                         targetVision = 22.0f;
@@ -184,7 +356,7 @@ namespace CircleRoyale
             {
                 if (Vector2.Distance(transform.position, _nearestDownedTeammate.transform.position) < 2.45f)
                 {
-                    if (Input.GetKey(KeyCode.E))
+                    if (InputAdapter.GetInteractHeld())
                     {
                         float deltaProg = Time.deltaTime / 3.5f;
                         _nearestDownedTeammate.AddReviveProgress(deltaProg);
@@ -226,7 +398,7 @@ namespace CircleRoyale
                 }
                 if (_nearestDownedTeammate != null)
                 {
-                    CurrentInteractPrompt = $"[E halten] {_nearestDownedTeammate.PlayerName} wiederbeleben ({Mathf.RoundToInt(_nearestDownedTeammate.ReviveProgress * 100f)}%)";
+                    CurrentInteractPrompt = FormatInteractPrompt($"[E halten] {_nearestDownedTeammate.PlayerName} wiederbeleben ({Mathf.RoundToInt(_nearestDownedTeammate.ReviveProgress * 100f)}%)");
                     return;
                 }
             }
@@ -280,11 +452,17 @@ namespace CircleRoyale
             }
 
             if (_nearestChest != null)
-                CurrentInteractPrompt = _nearestChest.GetPromptLabel();
+                CurrentInteractPrompt = FormatInteractPrompt(_nearestChest.GetPromptLabel());
             else if (_nearestPickup != null)
-                CurrentInteractPrompt = _nearestPickup.GetPromptLabel();
+                CurrentInteractPrompt = FormatInteractPrompt(_nearestPickup.GetPromptLabel());
             else if (_nearestDoor != null)
-                CurrentInteractPrompt = _nearestDoor.GetPromptLabel();
+                CurrentInteractPrompt = FormatInteractPrompt(_nearestDoor.GetPromptLabel());
+        }
+
+        private static string FormatInteractPrompt(string raw)
+        {
+            if (string.IsNullOrEmpty(raw) || !InputAdapter.IsUsingController) return raw;
+            return raw.Replace("[E halten]", "[A halten]").Replace("[E]", "[A]");
         }
 
         private void TryInteract()

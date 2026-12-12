@@ -35,6 +35,7 @@ namespace CircleRoyale
             ("shoot_laser", "Laser- / Railgun-Schuss"),
             ("shoot_cryo", "Kryo- / Frost-Schuss"),
             ("melee_swing", "Nahkampf-Schwung"),
+            ("melee_chainsaw", "Kettensäge"),
             ("throw_grenade", "Granate werfen"),
             ("place_shield", "Barriere / Schild platzieren"),
             ("explosion", "Explosion (Granate / Rakete)"),

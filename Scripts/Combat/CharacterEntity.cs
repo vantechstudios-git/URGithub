@@ -309,6 +309,7 @@ namespace CircleRoyale
 
             if (GameManager.Instance != null && (GameManager.Instance.IsFfaMode || GameManager.Instance.IsTdmMode) && !GameManager.Instance.IsLobbyDemo && !GameManager.Instance.IsShootingRange)
             {
+                Shield = 50f;
                 Inventory.SetAmmoReserve(AmmoType.Light, 24);
                 Inventory.SetAmmoReserve(AmmoType.Medium, 24);
                 Inventory.SetAmmoReserve(AmmoType.Heavy, 8);
@@ -1259,8 +1260,11 @@ namespace CircleRoyale
             _weaponSr.transform.localRotation = Quaternion.identity;
 
             bool twoHanded = def.barrelLength >= 0.60f;
-            _handRightBaseLocalPos = new Vector3(0.42f, -0.15f, 0f);
-            _handLeftBaseLocalPos = twoHanded ? new Vector3(0.66f, 0.06f, 0f) : new Vector3(0.34f, 0.28f, 0f);
+            bool isAkimbo = def.id == "pistol_akimbo";
+            _handRightBaseLocalPos = isAkimbo ? new Vector3(0.42f, -0.17f, 0f) : new Vector3(0.42f, -0.15f, 0f);
+            _handLeftBaseLocalPos = isAkimbo
+                ? new Vector3(0.42f, 0.17f, 0f)
+                : (twoHanded ? new Vector3(0.66f, 0.06f, 0f) : new Vector3(0.34f, 0.28f, 0f));
             if (_handRightSr != null) _handRightSr.transform.localPosition = _handRightBaseLocalPos;
             if (_handLeftSr != null) _handLeftSr.transform.localPosition = _handLeftBaseLocalPos;
         }
@@ -1623,7 +1627,7 @@ namespace CircleRoyale
         {
             CancelActiveAction();
 
-            if (def.fireMode == WeaponFireMode.MeleeSwing)
+            if (def.fireMode == WeaponFireMode.MeleeSwing || def.category == WeaponCategory.Melee)
             {
                 PerformMeleeSwing(def);
                 return;
@@ -1696,8 +1700,10 @@ namespace CircleRoyale
             }
 
             // Bullet visual sizing & tint per ammo/category/creative accent
-            float lenScale = def.category == WeaponCategory.SniperRifle ? 1.55f : (def.specialEffect == WeaponSpecialEffect.PiercingLaser ? 1.75f : (def.ammoType == AmmoType.Heavy ? 1.25f : (def.category == WeaponCategory.Shotgun ? 0.72f : 1.0f)));
-            float widScale = def.category == WeaponCategory.SniperRifle ? 1.22f : (def.specialEffect == WeaponSpecialEffect.PiercingLaser ? 1.35f : (def.category == WeaponCategory.Shotgun ? 0.85f : 1.0f));
+            bool isSlugShot = def.id == "shotgun_slug";
+            bool isAkimboShot = def.id == "pistol_akimbo";
+            float lenScale = def.category == WeaponCategory.SniperRifle ? 1.55f : (isSlugShot ? 1.38f : (def.specialEffect == WeaponSpecialEffect.PiercingLaser ? 1.75f : (def.ammoType == AmmoType.Heavy ? 1.25f : (def.category == WeaponCategory.Shotgun ? 0.72f : 1.0f))));
+            float widScale = def.category == WeaponCategory.SniperRifle ? 1.22f : (isSlugShot ? 1.28f : (def.specialEffect == WeaponSpecialEffect.PiercingLaser ? 1.35f : (def.category == WeaponCategory.Shotgun ? 0.85f : 1.0f)));
             Color bulletCol = def.accentColor.a > 0.1f
                 ? def.accentColor
                 : def.ammoType switch
@@ -1710,23 +1716,27 @@ namespace CircleRoyale
 
             float spreadMult = _isSprinting ? 1.48f : (!_isMoving ? 0.68f : 1.0f);
             float effectiveSpread = def.spreadDegrees * spreadMult * Mathf.Pow(0.90f, GetAugmentRank(AugmentId.PrecisionBarrel));
+            Vector2 akimboRightPerp = new Vector2(aimDir.y, -aimDir.x).normalized;
 
             for (int i = 0; i < Mathf.Max(1, def.pelletsPerShot); i++)
             {
                 float spread = Random.Range(-effectiveSpread, effectiveSpread);
                 Vector2 dir = Quaternion.Euler(0, 0, spread) * AimDirection.normalized;
+                Vector2 spawnOrigin = isAkimboShot
+                    ? muzzlePos + akimboRightPerp * (i == 0 ? 0.16f : -0.16f)
+                    : muzzlePos;
 
                 if (def.category == WeaponCategory.RocketLauncher)
                 {
-                    Projectile.SpawnRocket(this, muzzlePos, dir, def.projectileSpeed, dmg * expMult, def.range, def.explosionRadius * expMult, kbForce, structMult, def.selfDamageFactor, def.specialEffect, def.specialPower, def.accentColor);
+                    Projectile.SpawnRocket(this, spawnOrigin, dir, def.projectileSpeed, dmg * expMult, def.range, def.explosionRadius * expMult, kbForce, structMult, def.selfDamageFactor, def.specialEffect, def.specialPower, def.accentColor);
                 }
                 else if (def.category == WeaponCategory.GrenadeLauncher)
                 {
-                    Projectile.SpawnGrenade(this, muzzlePos, dir, def.projectileSpeed, dmg * expMult, def.fuseTime, def.explosionRadius * expMult, kbForce, structMult, def.selfDamageFactor, def.grenadeEffect, def.specialEffect, def.specialPower);
+                    Projectile.SpawnGrenade(this, spawnOrigin, dir, def.projectileSpeed, dmg * expMult, def.fuseTime, def.explosionRadius * expMult, kbForce, structMult, def.selfDamageFactor, def.grenadeEffect, def.specialEffect, def.specialPower);
                 }
                 else
                 {
-                    Projectile.SpawnBullet(this, muzzlePos, dir, def.projectileSpeed, dmg, def.range, kbForce, structMult, bulletCol, lenScale, widScale, def.specialEffect, def.specialPower, def.pierceCount, false, def.damageDropoffStartRatio, def.minDamageAtMaxRange);
+                    Projectile.SpawnBullet(this, spawnOrigin, dir, def.projectileSpeed, dmg, def.range, kbForce, structMult, bulletCol, lenScale, widScale, def.specialEffect, def.specialPower, def.pierceCount, false, def.damageDropoffStartRatio, def.minDamageAtMaxRange);
                 }
             }
 
@@ -1793,8 +1803,11 @@ namespace CircleRoyale
                     AmmoType.Medium => new Color(1f, 0.88f, 0.36f),
                     _ => new Color(1f, 0.94f, 0.55f)
                 };
-            float lenScale = def.category == WeaponCategory.SniperRifle ? 1.55f : (def.specialEffect == WeaponSpecialEffect.PiercingLaser ? 1.75f : (def.ammoType == AmmoType.Heavy ? 1.25f : (def.category == WeaponCategory.Shotgun ? 0.72f : 1.0f)));
-            float widScale = def.category == WeaponCategory.SniperRifle ? 1.22f : (def.specialEffect == WeaponSpecialEffect.PiercingLaser ? 1.35f : (def.category == WeaponCategory.Shotgun ? 0.85f : 1.0f));
+            bool isSlugShot = def.id == "shotgun_slug";
+            bool isAkimboShot = def.id == "pistol_akimbo";
+            float lenScale = def.category == WeaponCategory.SniperRifle ? 1.55f : (isSlugShot ? 1.38f : (def.specialEffect == WeaponSpecialEffect.PiercingLaser ? 1.75f : (def.ammoType == AmmoType.Heavy ? 1.25f : (def.category == WeaponCategory.Shotgun ? 0.72f : 1.0f))));
+            float widScale = def.category == WeaponCategory.SniperRifle ? 1.22f : (isSlugShot ? 1.28f : (def.specialEffect == WeaponSpecialEffect.PiercingLaser ? 1.35f : (def.category == WeaponCategory.Shotgun ? 0.85f : 1.0f)));
+            Vector2 akimboRightPerp = new Vector2(AimDirection.y, -AimDirection.x).normalized;
 
             if (isVisualOnly || _isVisibleToLocalPlayer)
             {
@@ -1810,12 +1823,15 @@ namespace CircleRoyale
                 {
                     float spread = Random.Range(-def.spreadDegrees, def.spreadDegrees);
                     Vector2 dir = Quaternion.Euler(0, 0, spread) * AimDirection.normalized;
+                    Vector2 spawnOrigin = isAkimboShot
+                        ? muzzlePos + akimboRightPerp * (i == 0 ? 0.16f : -0.16f)
+                        : muzzlePos;
                     if (def.category == WeaponCategory.RocketLauncher)
-                        Projectile.SpawnRocket(this, muzzlePos, dir, def.projectileSpeed, dmg, def.range, def.explosionRadius, def.knockbackForce, def.structureDamageMultiplier, def.selfDamageFactor, def.specialEffect, def.specialPower, def.accentColor, isVisualOnly);
+                        Projectile.SpawnRocket(this, spawnOrigin, dir, def.projectileSpeed, dmg, def.range, def.explosionRadius, def.knockbackForce, def.structureDamageMultiplier, def.selfDamageFactor, def.specialEffect, def.specialPower, def.accentColor, isVisualOnly);
                     else if (def.category == WeaponCategory.GrenadeLauncher)
-                        Projectile.SpawnGrenade(this, muzzlePos, dir, def.projectileSpeed, dmg, def.fuseTime, def.explosionRadius, def.knockbackForce, def.structureDamageMultiplier, def.selfDamageFactor, def.grenadeEffect, def.specialEffect, def.specialPower, isVisualOnly);
+                        Projectile.SpawnGrenade(this, spawnOrigin, dir, def.projectileSpeed, dmg, def.fuseTime, def.explosionRadius, def.knockbackForce, def.structureDamageMultiplier, def.selfDamageFactor, def.grenadeEffect, def.specialEffect, def.specialPower, isVisualOnly);
                     else
-                        Projectile.SpawnBullet(this, muzzlePos, dir, def.projectileSpeed, dmg, def.range, def.knockbackForce, def.structureDamageMultiplier, bulletCol, lenScale, widScale, def.specialEffect, def.specialPower, def.pierceCount, isVisualOnly, def.damageDropoffStartRatio, def.minDamageAtMaxRange);
+                        Projectile.SpawnBullet(this, spawnOrigin, dir, def.projectileSpeed, dmg, def.range, def.knockbackForce, def.structureDamageMultiplier, bulletCol, lenScale, widScale, def.specialEffect, def.specialPower, def.pierceCount, isVisualOnly, def.damageDropoffStartRatio, def.minDamageAtMaxRange);
                 }
             }
 
@@ -1881,22 +1897,26 @@ namespace CircleRoyale
 
         private void PerformMeleeSwing(WeaponDefinition def)
         {
+            bool isChainsaw = def.id == "melee_chainsaw";
             float dmg = def.baseDamage * RarityUtility.GetDamageMultiplier(Inventory.ActiveSlot.rarity);
             Vector2 origin = transform.position;
             Vector2 aim = AimDirection.normalized;
-            _weaponRecoilOffset = -0.22f; // Lunge forward slightly
+            _weaponRecoilOffset = isChainsaw ? Random.Range(-0.10f, -0.02f) : -0.22f;
 
-            // Slash VFX
+            // Slash / Saw VFX
             GameObject slash = new GameObject("MeleeSlash");
-            slash.transform.position = origin + aim * (def.range * 0.5f);
+            slash.transform.position = origin + aim * (def.range * (isChainsaw ? 0.56f : 0.5f));
             slash.transform.rotation = Quaternion.Euler(0, 0, Mathf.Atan2(aim.y, aim.x) * Mathf.Rad2Deg);
-            slash.transform.localScale = new Vector3(def.range * 0.7f, def.range * 0.9f, 1f);
+            slash.transform.localScale = isChainsaw
+                ? new Vector3(def.range * 0.55f, def.range * 0.42f, 1f)
+                : new Vector3(def.range * 0.7f, def.range * 0.9f, 1f);
             var sr = slash.AddComponent<SpriteRenderer>();
             sr.sprite = ProceduralAssetFactory.SoftGlowSprite;
-            sr.color = new Color(1f, 1f, 1f, 0.65f);
+            sr.color = isChainsaw ? new Color(1f, 0.72f, 0.25f, 0.50f) : new Color(1f, 1f, 1f, 0.65f);
             sr.sortingOrder = 22;
-            Destroy(slash, 0.12f);
+            Destroy(slash, isChainsaw ? 0.08f : 0.12f);
 
+            bool hitAnything = false;
             Collider2D[] hits = Physics2D.OverlapCircleAll(origin, def.range);
             foreach (var h in hits)
             {
@@ -1907,6 +1927,7 @@ namespace CircleRoyale
                 var ce = h.GetComponent<CharacterEntity>();
                 if (ce != null && ce.IsAlive && !IsSameTeam(ce))
                 {
+                    hitAnything = true;
 #if UNITY_RELAY_ENABLED
                     if (IsClientSession && IsHumanPlayer && RelayMatchSync.Instance != null)
                     {
@@ -1925,14 +1946,18 @@ namespace CircleRoyale
                 }
 
                 var sh = h.GetComponent<DeployableShield>();
-                if (sh != null) sh.TakeDamage(dmg * def.structureDamageMultiplier);
+                if (sh != null) { hitAnything = true; sh.TakeDamage(dmg * def.structureDamageMultiplier); }
 
                 var pr = h.GetComponent<DestructibleProp>();
-                if (pr != null) pr.TakeDamage(dmg * def.structureDamageMultiplier);
+                if (pr != null) { hitAnything = true; pr.TakeDamage(dmg * def.structureDamageMultiplier); }
             }
 
-            if (IsHumanPlayer) SoundLibrary.Play2D("melee_swing", 0.55f, 0.06f);
-            else SoundLibrary.PlaySpatial("melee_swing", transform.position, 12f, 0.38f, 0.08f);
+            if (isChainsaw && hitAnything && (_isVisibleToLocalPlayer || IsHumanPlayer))
+                Projectile.SpawnImpactSparks(origin + aim * 1.15f, -aim, new Color(1f, 0.78f, 0.25f), 4);
+
+            string snd = isChainsaw ? "melee_chainsaw" : "melee_swing";
+            if (IsHumanPlayer) SoundLibrary.Play2D(snd, isChainsaw ? 0.44f : 0.55f, 0.06f);
+            else SoundLibrary.PlaySpatial(snd, transform.position, isChainsaw ? 18f : 12f, 0.38f, 0.08f);
         }
 
         public void PerformObstacleBreakAttack()
@@ -2447,6 +2472,7 @@ namespace CircleRoyale
             Inventory.ClearAll();
             if (GameManager.Instance != null && (GameManager.Instance.IsFfaMode || GameManager.Instance.IsTdmMode))
             {
+                Shield = 50f;
                 Inventory.SetAmmoReserve(AmmoType.Light, 24);
                 Inventory.SetAmmoReserve(AmmoType.Medium, 24);
                 Inventory.SetAmmoReserve(AmmoType.Heavy, 8);

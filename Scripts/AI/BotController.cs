@@ -1645,7 +1645,7 @@ namespace CircleRoyale
 
                 float rangeFit = (dist >= def.botPreferredMinRange && dist <= def.botPreferredMaxRange) ? 25f : -Mathf.Abs(dist - (def.botPreferredMinRange + def.botPreferredMaxRange) * 0.5f);
                 float aceBonus = ScoreWeaponForPersonality(def, s.rarity) * 0.65f;
-                float knifePenalty = s.itemId == "melee_knife" ? -500f : (def.category == WeaponCategory.Melee ? -10f : 5f);
+                float knifePenalty = s.itemId == "melee_knife" ? -500f : (s.itemId == "melee_chainsaw" ? 18f : (def.category == WeaponCategory.Melee ? -10f : 5f));
                 float score = rangeFit + aceBonus + knifePenalty;
                 if (score > bestScore)
                 {

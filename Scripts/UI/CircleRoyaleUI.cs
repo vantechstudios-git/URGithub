@@ -157,6 +157,7 @@ namespace CircleRoyale
         private Image _endRankedFill;
         private Text _endRankedLabel;
         private GameObject _augmentPickerPanel;
+        private Text _augHeaderText;
         private readonly Image[] _augCardBg = new Image[3];
         private readonly Text[] _augTitleText = new Text[3];
         private readonly Text[] _augDescText = new Text[3];
@@ -1222,7 +1223,7 @@ namespace CircleRoyale
 
             // Roguelike 4-Kill Augment Picker Overlay (1, 2, 3 or Click)
             _augmentPickerPanel = CreateRoundedBox("AugmentPicker", _hudPanel.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 165f), new Vector2(676f, 206f), new Color(0.07f, 0.08f, 0.12f, 0.95f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.22f, addShadow: true);
-            CreateText("AugHeader", _augmentPickerPanel.transform, new Vector2(0f, 80f), new Vector2(640f, 28f), "KILL-MEILENSTEIN!  WÄHLE EIN AUGMENT  ([1] [2] [3] oder Klick)", 14, FontStyle.Bold, new Color(0.98f, 0.80f, 0.30f), TextAnchor.MiddleCenter);
+            _augHeaderText = CreateText("AugHeader", _augmentPickerPanel.transform, new Vector2(0f, 80f), new Vector2(640f, 28f), "KILL-MEILENSTEIN!  WÄHLE EIN AUGMENT  ([1] [2] [3] oder Klick)", 14, FontStyle.Bold, new Color(0.98f, 0.80f, 0.30f), TextAnchor.MiddleCenter);
             for (int i = 0; i < 3; i++)
             {
                 int optIdx = i;
@@ -1955,6 +1956,12 @@ namespace CircleRoyale
         public void ShowAugmentPicker(List<AugmentId> options, CharacterEntity player)
         {
             if (_augmentPickerPanel == null || options == null || options.Count < 3 || player == null) return;
+            if (_augHeaderText != null)
+            {
+                _augHeaderText.text = InputAdapter.IsUsingController
+                    ? "KILL-MEILENSTEIN!  WÄHLE EIN AUGMENT  ([LB] / [D-Pad↓] / [RB])"
+                    : "KILL-MEILENSTEIN!  WÄHLE EIN AUGMENT  ([1] [2] [3] oder Klick)";
+            }
             for (int i = 0; i < 3; i++)
             {
                 var def = AugmentDatabase.Get(options[i]);
@@ -2235,6 +2242,7 @@ namespace CircleRoyale
 
         private void Update()
         {
+            InputAdapter.PollActiveDevice();
             bool isSpectatingDefeat = GameManager.Instance != null && GameManager.Instance.State == GameState.Defeat && _endPanel != null && !_endPanel.activeSelf;
             if (GameManager.Instance == null || (GameManager.Instance.State != GameState.Playing && !isSpectatingDefeat) || _boundPlayer == null)
             {
@@ -2242,16 +2250,23 @@ namespace CircleRoyale
                 return;
             }
 
-            if (Input.GetKeyDown(KeyCode.M) && _globalMapPanel != null)
+            if (InputAdapter.GetMapToggleDown() && _globalMapPanel != null)
             {
                 _globalMapPanel.SetActive(!_globalMapPanel.activeSelf);
             }
-            if (Input.GetKeyDown(KeyCode.Escape))
+            if (InputAdapter.GetCancelDown())
             {
                 if (_globalMapPanel != null && _globalMapPanel.activeSelf)
                     _globalMapPanel.SetActive(false);
                 else if (_pausePanel != null)
                     _pausePanel.SetActive(!_pausePanel.activeSelf);
+            }
+            else if (InputAdapter.IsUsingController && InputAdapter.GetControllerBackDown())
+            {
+                if (_globalMapPanel != null && _globalMapPanel.activeSelf)
+                    _globalMapPanel.SetActive(false);
+                else if (_pausePanel != null && _pausePanel.activeSelf)
+                    _pausePanel.SetActive(false);
             }
 
             if (_showFps && _fpsText != null)
@@ -2305,7 +2320,8 @@ namespace CircleRoyale
             if (Cursor.visible != showOsCursor)
                 Cursor.visible = showOsCursor;
 
-            UpdateDynamicCrosshair(!showOsCursor);
+            Vector2 aimScreenPos = InputAdapter.GetAimScreenPosition(_boundPlayer.transform.position, _boundPlayer.AimDirection, Camera.main);
+            UpdateDynamicCrosshair(!showOsCursor, aimScreenPos);
 
             if (_hitmarkerImg != null)
             {
@@ -2314,7 +2330,7 @@ namespace CircleRoyale
                     _hitmarkerTimer -= Time.deltaTime;
                     float t = Mathf.Clamp01(_hitmarkerTimer / _hitmarkerDuration);
                     _hitmarkerImg.enabled = true;
-                    _hitmarkerImg.rectTransform.position = InputAdapter.GetMouseScreenPosition();
+                    _hitmarkerImg.rectTransform.position = aimScreenPos;
                     float s = Mathf.Lerp(0.85f, _hitmarkerBaseScale, t);
                     _hitmarkerImg.rectTransform.localScale = new Vector3(s, s, 1f);
                     Color hc = _hitmarkerColor;
@@ -2335,7 +2351,7 @@ namespace CircleRoyale
                     _damageDirTimer -= Time.deltaTime;
                     Vector2 dir = (_damageSourceWorldPos - (Vector2)_boundPlayer.transform.position).normalized;
                     float angle = Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg;
-                    _damageDirRt.position = InputAdapter.GetMouseScreenPosition() + dir * 48f;
+                    _damageDirRt.position = aimScreenPos + dir * 48f;
                     _damageDirRt.rotation = Quaternion.Euler(0f, 0f, angle);
                     _damageDirImg.enabled = true;
                     _damageDirImg.color = new Color(1f, 0.16f, 0.16f, Mathf.Clamp01(_damageDirTimer / 0.85f));
@@ -2350,7 +2366,8 @@ namespace CircleRoyale
             if (_dashStatusText != null)
             {
                 float cd = _boundPlayer.DashCooldownNormalized;
-                _dashStatusText.text = cd <= 0.01f ? "[SPACE] Dash Bereit" : $"Dash: {Mathf.CeilToInt(cd * 2.4f)}s";
+                string dashBtn = InputAdapter.IsUsingController ? "[B]" : "[SPACE]";
+                _dashStatusText.text = cd <= 0.01f ? $"{dashBtn} Dash Bereit" : $"Dash: {Mathf.CeilToInt(cd * 2.4f)}s";
                 _dashStatusText.color = cd <= 0.01f ? new Color(0.50f, 0.90f, 1f) : new Color(0.65f, 0.70f, 0.78f);
             }
             if (_bushBadgeObj != null)
@@ -2363,7 +2380,10 @@ namespace CircleRoyale
                 bool showSpec = !_boundPlayer.IsAlive && spec != null && spec.IsAlive;
                 _spectatorBannerObj.SetActive(showSpec);
                 if (showSpec && _spectatorBannerText != null)
-                    _spectatorBannerText.text = $"Zuschauen: {spec.PlayerName}  •  A/D Wechseln";
+                {
+                    string switchKeys = InputAdapter.IsUsingController ? "LB/RB" : "A/D";
+                    _spectatorBannerText.text = $"Zuschauen: {spec.PlayerName}  •  {switchKeys} Wechseln";
+                }
             }
 
             // Infinite ammo in Shooting Range
@@ -2526,7 +2546,9 @@ namespace CircleRoyale
             {
                 prompt = _boundPlayer.ReviveProgress > 0.01f
                     ? $"WIRD WIEDERBELEBT ({Mathf.RoundToInt(_boundPlayer.ReviveProgress * 100f)}%)"
-                    : "AM BODEN (KNOCKED) — Teammate kann dich mit [E] wiederbeleben!";
+                    : (InputAdapter.IsUsingController
+                        ? "AM BODEN (KNOCKED) — Teammate kann dich mit [A] wiederbeleben!"
+                        : "AM BODEN (KNOCKED) — Teammate kann dich mit [E] wiederbeleben!");
             }
             else if (pc != null)
             {
@@ -2928,14 +2950,14 @@ namespace CircleRoyale
             return img;
         }
 
-        private void UpdateDynamicCrosshair(bool visible)
+        private void UpdateDynamicCrosshair(bool visible, Vector2 aimScreenPos)
         {
             if (_crosshairRoot == null) return;
             if (_crosshairRoot.gameObject.activeSelf != visible)
                 _crosshairRoot.gameObject.SetActive(visible);
             if (!visible) return;
 
-            _crosshairRoot.position = InputAdapter.GetMouseScreenPosition();
+            _crosshairRoot.position = aimScreenPos;
             _crosshairRecoil = Mathf.MoveTowards(_crosshairRecoil, 0f, Time.deltaTime * 42f);
             if (_crosshairHitTintTimer > 0f)
                 _crosshairHitTintTimer = Mathf.Max(0f, _crosshairHitTintTimer - Time.deltaTime);

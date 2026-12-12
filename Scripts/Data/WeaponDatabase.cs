@@ -269,14 +269,12 @@ namespace CircleRoyale
             });
             weapons.Add(new WeaponDefinition
             {
-                id = "pistol_flare", displayName = "Signal-Leuchtpistole", category = WeaponCategory.Pistol,
+                id = "pistol_akimbo", displayName = "Akimbo Dual-9mm", category = WeaponCategory.Pistol,
                 fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.Light,
-                specialEffect = WeaponSpecialEffect.Burn, specialPower = 11f,
-                baseDamage = 22f, fireRate = 1.4f, magazineSize = 1, reloadTime = 1.55f,
-                projectileSpeed = 30f, range = 24f, spreadDegrees = 1.8f, moveSpeedMultiplier = 1.05f,
-                noiseRadius = 26f, botPreferredMinRange = 3f, botPreferredMaxRange = 18f, dropWeight = 0.65f,
-                bodyColor = new Color(0.86f, 0.28f, 0.14f), accentColor = new Color(1.0f, 0.52f, 0.14f),
-                barrelLength = 0.44f, barrelWidth = 0.14f
+                baseDamage = 10.5f, pelletsPerShot = 2, fireRate = 5.0f, magazineSize = 18, reloadTime = 1.55f,
+                projectileSpeed = 39f, range = 18.5f, spreadDegrees = 4.2f, knockbackForce = 0.8f,
+                moveSpeedMultiplier = 1.05f, noiseRadius = 23f, botPreferredMinRange = 1.5f, botPreferredMaxRange = 13f, dropWeight = 0.90f,
+                bodyColor = new Color(0.34f, 0.37f, 0.42f), barrelLength = 0.46f, barrelWidth = 0.14f
             });
 
             // 2. Schwere Pistolen
@@ -319,6 +317,15 @@ namespace CircleRoyale
                 moveSpeedMultiplier = 0.98f, noiseRadius = 26f, botPreferredMinRange = 4f, botPreferredMaxRange = 22f, dropWeight = 0.52f,
                 bodyColor = new Color(0.24f, 0.26f, 0.34f), accentColor = new Color(0.32f, 0.92f, 1.0f),
                 barrelLength = 0.58f, barrelWidth = 0.15f
+            });
+            weapons.Add(new WeaponDefinition
+            {
+                id = "hpistol_sniper", displayName = "Sniper-Revolver .454", category = WeaponCategory.HeavyPistol,
+                fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.Heavy,
+                baseDamage = 52f, fireRate = 1.05f, magazineSize = 5, reloadTime = 2.15f,
+                projectileSpeed = 74f, range = 42f, spreadDegrees = 0.32f, knockbackForce = 4.2f,
+                moveSpeedMultiplier = 0.96f, noiseRadius = 35f, botPreferredMinRange = 10f, botPreferredMaxRange = 30f, dropWeight = 0.56f,
+                bodyColor = new Color(0.30f, 0.33f, 0.38f), barrelLength = 0.78f, barrelWidth = 0.14f
             });
 
             // 3. Autopistolen
@@ -474,6 +481,42 @@ namespace CircleRoyale
                 projectileSpeed = 47f, range = 28f, spreadDegrees = 3.9f, structureDamageMultiplier = 1.4f,
                 moveSpeedMultiplier = 0.87f, noiseRadius = 33f, botPreferredMinRange = 6f, botPreferredMaxRange = 22f, dropWeight = 0.70f,
                 bodyColor = new Color(0.38f, 0.28f, 0.20f), barrelLength = 0.86f, barrelWidth = 0.17f
+            });
+            weapons.Add(new WeaponDefinition
+            {
+                id = "lmg_negev", displayName = "Negev-750 Suppressor", category = WeaponCategory.LMG,
+                fireMode = WeaponFireMode.FullAuto, ammoType = AmmoType.Medium,
+                baseDamage = 10.5f, fireRate = 11.8f, magazineSize = 150, reloadTime = 4.1f,
+                projectileSpeed = 46f, range = 26f, spreadDegrees = 5.1f, structureDamageMultiplier = 1.65f,
+                moveSpeedMultiplier = 0.81f, noiseRadius = 36f, botPreferredMinRange = 5f, botPreferredMaxRange = 20f, dropWeight = 0.55f,
+                bodyColor = new Color(0.24f, 0.27f, 0.24f), barrelLength = 0.90f, barrelWidth = 0.20f
+            });
+            weapons.Add(new WeaponDefinition
+            {
+                id = "lmg_pkp", displayName = "PKP Pecheneg Heavy", category = WeaponCategory.LMG,
+                fireMode = WeaponFireMode.FullAuto, ammoType = AmmoType.Medium,
+                baseDamage = 20.5f, fireRate = 5.4f, magazineSize = 80, reloadTime = 3.45f,
+                projectileSpeed = 52f, range = 31f, spreadDegrees = 3.1f, structureDamageMultiplier = 1.6f, knockbackForce = 1.6f,
+                moveSpeedMultiplier = 0.83f, noiseRadius = 35f, botPreferredMinRange = 7f, botPreferredMaxRange = 25f, dropWeight = 0.58f,
+                bodyColor = new Color(0.30f, 0.29f, 0.25f), barrelLength = 0.92f, barrelWidth = 0.19f
+            });
+            weapons.Add(new WeaponDefinition
+            {
+                id = "lmg_l86", displayName = "L86A2 Sturm-LMG", category = WeaponCategory.LMG,
+                fireMode = WeaponFireMode.FullAuto, ammoType = AmmoType.Medium,
+                baseDamage = 13.8f, fireRate = 8.4f, magazineSize = 50, reloadTime = 2.25f,
+                projectileSpeed = 50f, range = 30f, spreadDegrees = 2.6f, structureDamageMultiplier = 1.25f,
+                moveSpeedMultiplier = 0.91f, noiseRadius = 30f, botPreferredMinRange = 6f, botPreferredMaxRange = 24f, dropWeight = 0.68f,
+                bodyColor = new Color(0.28f, 0.34f, 0.29f), barrelLength = 0.82f, barrelWidth = 0.16f
+            });
+            weapons.Add(new WeaponDefinition
+            {
+                id = "lmg_mg42", displayName = "MG-42 Buzzsaw", category = WeaponCategory.LMG,
+                fireMode = WeaponFireMode.FullAuto, ammoType = AmmoType.Medium,
+                baseDamage = 8.8f, fireRate = 14.5f, magazineSize = 90, reloadTime = 3.4f,
+                projectileSpeed = 48f, range = 25f, spreadDegrees = 4.9f, structureDamageMultiplier = 1.55f,
+                moveSpeedMultiplier = 0.84f, noiseRadius = 37f, botPreferredMinRange = 4f, botPreferredMaxRange = 19f, dropWeight = 0.52f,
+                bodyColor = new Color(0.22f, 0.23f, 0.26f), barrelLength = 0.91f, barrelWidth = 0.18f
             });
             weapons.Add(new WeaponDefinition
             {
@@ -660,21 +703,30 @@ namespace CircleRoyale
             // 10b. Schrotflinten (Shotguns)
             weapons.Add(new WeaponDefinition
             {
-                id = "shotgun_pump", displayName = "Pump-Action 12G", category = WeaponCategory.Shotgun,
+                id = "shotgun_pump", displayName = "Pull-Up Pumpgun", category = WeaponCategory.Shotgun,
                 fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.Shells,
-                baseDamage = 9.4f, pelletsPerShot = 9, fireRate = 1.0f, magazineSize = 6, reloadTime = 2.3f,
-                projectileSpeed = 38f, range = 10.5f, spreadDegrees = 8.5f, knockbackForce = 3.2f,
-                moveSpeedMultiplier = 0.96f, noiseRadius = 30f, botPreferredMinRange = 1f, botPreferredMaxRange = 7.5f, dropWeight = 1.15f,
+                baseDamage = 9.8f, pelletsPerShot = 9, fireRate = 1.05f, magazineSize = 6, reloadTime = 2.25f,
+                projectileSpeed = 39f, range = 10.8f, spreadDegrees = 7.8f, knockbackForce = 3.4f,
+                moveSpeedMultiplier = 0.96f, noiseRadius = 30f, botPreferredMinRange = 1f, botPreferredMaxRange = 7.8f, dropWeight = 1.15f,
                 bodyColor = new Color(0.32f, 0.26f, 0.20f), barrelLength = 0.78f, barrelWidth = 0.17f
             });
             weapons.Add(new WeaponDefinition
             {
                 id = "shotgun_tactical", displayName = "Taktik-Schrotflinte", category = WeaponCategory.Shotgun,
                 fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.Shells,
-                baseDamage = 6.8f, pelletsPerShot = 8, fireRate = 1.75f, magazineSize = 8, reloadTime = 2.4f,
-                projectileSpeed = 37f, range = 9.5f, spreadDegrees = 10.5f, knockbackForce = 2.2f,
-                moveSpeedMultiplier = 0.98f, noiseRadius = 29f, botPreferredMinRange = 1f, botPreferredMaxRange = 7.0f, dropWeight = 1.10f,
+                baseDamage = 7.2f, pelletsPerShot = 8, fireRate = 1.85f, magazineSize = 8, reloadTime = 2.35f,
+                projectileSpeed = 38f, range = 10.0f, spreadDegrees = 9.5f, knockbackForce = 2.3f,
+                moveSpeedMultiplier = 0.98f, noiseRadius = 29f, botPreferredMinRange = 1f, botPreferredMaxRange = 7.2f, dropWeight = 1.15f,
                 bodyColor = new Color(0.24f, 0.26f, 0.29f), barrelLength = 0.74f, barrelWidth = 0.18f
+            });
+            weapons.Add(new WeaponDefinition
+            {
+                id = "shotgun_combat", displayName = "Einsatzschrotflinte", category = WeaponCategory.Shotgun,
+                fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.Shells,
+                baseDamage = 7.8f, pelletsPerShot = 7, fireRate = 2.45f, magazineSize = 10, reloadTime = 2.30f,
+                projectileSpeed = 44f, range = 14.5f, spreadDegrees = 4.4f, knockbackForce = 2.4f,
+                moveSpeedMultiplier = 0.97f, noiseRadius = 30f, botPreferredMinRange = 1.5f, botPreferredMaxRange = 11.0f, dropWeight = 0.85f,
+                bodyColor = new Color(0.19f, 0.22f, 0.24f), barrelLength = 0.86f, barrelWidth = 0.16f
             });
             weapons.Add(new WeaponDefinition
             {
@@ -709,13 +761,31 @@ namespace CircleRoyale
             });
             weapons.Add(new WeaponDefinition
             {
-                id = "shotgun_drum", displayName = "Trommelschrotflinte", category = WeaponCategory.Shotgun,
+                id = "shotgun_drum", displayName = "Trommelschrotflinte (Auto)", category = WeaponCategory.Shotgun,
                 fireMode = WeaponFireMode.FullAuto, ammoType = AmmoType.Shells,
-                baseDamage = 5.0f, pelletsPerShot = 7, fireRate = 3.8f, magazineSize = 12, reloadTime = 2.65f,
-                projectileSpeed = 35f, range = 8.5f, spreadDegrees = 15.5f, knockbackForce = 1.9f,
-                moveSpeedMultiplier = 0.96f, noiseRadius = 31f, botPreferredMinRange = 0.8f, botPreferredMaxRange = 6.0f, dropWeight = 0.72f,
+                baseDamage = 4.6f, pelletsPerShot = 7, fireRate = 3.7f, magazineSize = 12, reloadTime = 2.65f,
+                projectileSpeed = 38f, range = 11.5f, spreadDegrees = 6.8f, knockbackForce = 1.6f,
+                moveSpeedMultiplier = 0.95f, noiseRadius = 31f, botPreferredMinRange = 1.0f, botPreferredMaxRange = 8.0f, dropWeight = 0.78f,
                 bodyColor = new Color(0.20f, 0.22f, 0.25f), accentColor = new Color(0.95f, 0.42f, 0.22f),
                 barrelLength = 0.72f, barrelWidth = 0.22f
+            });
+            weapons.Add(new WeaponDefinition
+            {
+                id = "shotgun_heavy", displayName = "Schwere Schrotflinte", category = WeaponCategory.Shotgun,
+                fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.Shells,
+                baseDamage = 10.8f, pelletsPerShot = 11, fireRate = 0.82f, magazineSize = 5, reloadTime = 2.75f,
+                projectileSpeed = 37f, range = 8.2f, spreadDegrees = 8.5f, structureDamageMultiplier = 1.8f, knockbackForce = 5.2f,
+                moveSpeedMultiplier = 0.92f, noiseRadius = 35f, botPreferredMinRange = 0.8f, botPreferredMaxRange = 5.5f, dropWeight = 0.52f,
+                bodyColor = new Color(0.26f, 0.20f, 0.18f), barrelLength = 0.82f, barrelWidth = 0.22f
+            });
+            weapons.Add(new WeaponDefinition
+            {
+                id = "shotgun_slug", displayName = "Slug-Schrotflinte", category = WeaponCategory.Shotgun,
+                fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.Shells,
+                baseDamage = 58f, pelletsPerShot = 1, fireRate = 1.35f, magazineSize = 6, reloadTime = 2.35f,
+                projectileSpeed = 62f, range = 28f, spreadDegrees = 0.65f, structureDamageMultiplier = 1.6f, knockbackForce = 4.6f,
+                moveSpeedMultiplier = 0.96f, noiseRadius = 32f, botPreferredMinRange = 6f, botPreferredMaxRange = 22f, dropWeight = 0.62f,
+                bodyColor = new Color(0.30f, 0.34f, 0.32f), barrelLength = 0.92f, barrelWidth = 0.16f
             });
 
             // 11. Granatenwerfer
@@ -795,6 +865,15 @@ namespace CircleRoyale
                 range = 2.45f, meleeArcDegrees = 120f, structureDamageMultiplier = 4.0f, knockbackForce = 7.0f,
                 moveSpeedMultiplier = 0.96f, noiseRadius = 9f, botPreferredMinRange = 0.5f, botPreferredMaxRange = 2.2f, dropWeight = 0.55f,
                 bodyColor = new Color(0.45f, 0.35f, 0.25f), barrelLength = 0.78f, barrelWidth = 0.20f
+            });
+            weapons.Add(new WeaponDefinition
+            {
+                id = "melee_chainsaw", displayName = "Kettensäge", category = WeaponCategory.Melee,
+                fireMode = WeaponFireMode.FullAuto, ammoType = AmmoType.None,
+                baseDamage = 13.5f, fireRate = 9.0f, magazineSize = 1, reloadTime = 0.1f,
+                range = 2.35f, meleeArcDegrees = 85f, structureDamageMultiplier = 4.8f, knockbackForce = 1.2f,
+                moveSpeedMultiplier = 0.94f, noiseRadius = 22f, botPreferredMinRange = 0.4f, botPreferredMaxRange = 2.2f, dropWeight = 0.48f,
+                bodyColor = new Color(0.88f, 0.34f, 0.10f), barrelLength = 0.86f, barrelWidth = 0.22f
             });
 
             // 13. Raketenwerfer
@@ -1126,6 +1205,22 @@ namespace CircleRoyale
                         w.damageDropoffStartRatio = 1.0f;
                         w.minDamageAtMaxRange = 1.0f;
                         break;
+                }
+
+                if (w.id == "hpistol_sniper")
+                {
+                    w.damageDropoffStartRatio = 0.84f;
+                    w.minDamageAtMaxRange = 0.92f;
+                }
+                else if (w.id == "shotgun_slug")
+                {
+                    w.damageDropoffStartRatio = 0.72f;
+                    w.minDamageAtMaxRange = 0.82f;
+                }
+                else if (w.id == "shotgun_combat")
+                {
+                    w.damageDropoffStartRatio = 0.55f;
+                    w.minDamageAtMaxRange = 0.62f;
                 }
             }
 

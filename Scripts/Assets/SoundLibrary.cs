@@ -177,7 +177,7 @@ namespace CircleRoyale
             if (def.category == WeaponCategory.Flamethrower) return "shoot_flame";
             if (def.category == WeaponCategory.Placeable) return "place_shield";
             if (def.category == WeaponCategory.Grenade) return "throw_grenade";
-            if (def.category == WeaponCategory.Melee) return "melee_swing";
+            if (def.category == WeaponCategory.Melee) return def.id == "melee_chainsaw" ? "melee_chainsaw" : "melee_swing";
 
             if (def.specialEffect == WeaponSpecialEffect.ChainLightning) return "shoot_tesla";
             if (def.specialEffect == WeaponSpecialEffect.PiercingLaser) return "shoot_laser";
@@ -261,6 +261,7 @@ namespace CircleRoyale
                 "shoot_laser" => CreateLaserPulse(key, 0.24f, 0.88f),
                 "shoot_cryo" => CreateCryoBurst(key, 0.16f, 0.76f),
                 "melee_swing" => CreateWhoosh(key, 0.11f, 520f, 200f, 0.36f),
+                "melee_chainsaw" => CreateChainsawBuzz(key, 0.11f, 0.46f),
                 "throw_grenade" => CreateWhoosh(key, 0.10f, 680f, 320f, 0.30f),
                 "place_shield" => CreateMetalClank(key, 0.16f, 280f, 180f, 0.50f),
                 "explosion" => CreateExplosion(key, 0.52f, 0.85f),
@@ -488,6 +489,30 @@ namespace CircleRoyale
                 lp = Mathf.Lerp(lp, raw, 0.22f);
                 float tone = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(f1, f2, t) * (i / (float)sr));
                 data[i] = (lp * 0.7f + tone * 0.3f) * env * gain;
+            }
+            return BuildClip(name, data, sr);
+        }
+
+        private static AudioClip CreateChainsawBuzz(string name, float dur, float gain)
+        {
+            int sr = 22050;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            System.Random rng = new System.Random(name.GetHashCode());
+            float phase = 0f;
+            float lp = 0f;
+
+            for (int i = 0; i < n; i++)
+            {
+                float t = (float)i / n;
+                float env = Mathf.Sin(Mathf.Min(1f, t * 4f) * Mathf.PI * 0.5f) * Mathf.Pow(1f - t, 0.55f);
+                float freq = 108f + Mathf.Sin(t * 28f) * 18f;
+                phase += freq / sr;
+                if (phase >= 1f) phase -= 1f;
+                float saw = phase * 2f - 1f;
+                float raw = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = Mathf.Lerp(lp, raw, 0.42f);
+                data[i] = Mathf.Clamp((saw * 0.62f + lp * 0.48f) * env * gain, -0.95f, 0.95f);
             }
             return BuildClip(name, data, sr);
         }
