@@ -40,6 +40,7 @@ namespace CircleRoyale
         private const string MsgReturnLobby = "SR_ReturnLobby";
         private const string MsgKillConfirm = "SR_KillConfirm";
         private const string MsgChooseAugment = "SR_ChooseAugment";
+        private const string MsgTdmScores = "SR_TdmScores";
 
         private float _snapshotTimer;
         private float _stormSyncTimer;
@@ -99,6 +100,7 @@ namespace CircleRoyale
             cmm.RegisterNamedMessageHandler(MsgReturnLobby, OnReturnLobbyMsg);
             cmm.RegisterNamedMessageHandler(MsgKillConfirm, OnKillConfirmMsg);
             cmm.RegisterNamedMessageHandler(MsgChooseAugment, OnChooseAugmentMsg);
+            cmm.RegisterNamedMessageHandler(MsgTdmScores, OnTdmScoresMsg);
             _registeredCmm = cmm;
         }
 
@@ -132,6 +134,7 @@ namespace CircleRoyale
                 _registeredCmm.UnregisterNamedMessageHandler(MsgReturnLobby);
                 _registeredCmm.UnregisterNamedMessageHandler(MsgKillConfirm);
                 _registeredCmm.UnregisterNamedMessageHandler(MsgChooseAugment);
+                _registeredCmm.UnregisterNamedMessageHandler(MsgTdmScores);
                 _registeredCmm = null;
             }
         }
@@ -203,10 +206,12 @@ namespace CircleRoyale
             int mCount = members != null ? Mathf.Min(members.Count, 12) : 0;
             byte hostMode = net != null ? (byte)net.HostedTeamMode : (byte)TeamMode.Solo;
             byte hostIsFfa = net != null && net.HostedIsFfa ? (byte)1 : (byte)0;
-            using var writer = new FastBufferWriter(24 + mCount * 72, Allocator.Temp);
+            byte hostTdmTeams = net != null ? (byte)Mathf.Clamp(net.HostedTdmTeams, 0, 4) : (byte)0;
+            using var writer = new FastBufferWriter(28 + mCount * 72, Allocator.Temp);
             writer.WriteValueSafe(connectedCount);
             writer.WriteValueSafe(hostMode);
             writer.WriteValueSafe(hostIsFfa);
+            writer.WriteValueSafe(hostTdmTeams);
             writer.WriteValueSafe(mCount);
             for (int i = 0; i < mCount; i++)
                 writer.WriteValueSafe(new FixedString64Bytes(members[i] ?? ""));
@@ -219,6 +224,7 @@ namespace CircleRoyale
             reader.ReadValueSafe(out int count);
             reader.ReadValueSafe(out byte hostModeByte);
             reader.ReadValueSafe(out byte hostFfaByte);
+            reader.ReadValueSafe(out byte hostTdmByte);
             reader.ReadValueSafe(out int mCount);
             var names = new string[mCount];
             for (int i = 0; i < mCount; i++)
@@ -226,7 +232,7 @@ namespace CircleRoyale
                 reader.ReadValueSafe(out FixedString64Bytes fs);
                 names[i] = fs.ToString();
             }
-            NetworkSessionManager.Instance?.ApplyClientLobbyInfo(count, names, (TeamMode)hostModeByte, hostFfaByte != 0);
+            NetworkSessionManager.Instance?.ApplyClientLobbyInfo(count, names, (TeamMode)hostModeByte, hostFfaByte != 0, hostTdmByte);
         }
 
         public void SendClientHello(string playerName, int colorIndex = 0, int accessoryIndex = 0, int rankedTier = -1)
@@ -250,16 +256,17 @@ namespace CircleRoyale
             NetworkSessionManager.Instance?.RegisterClientProfile(senderClientId, fs.ToString(), colorIdx, accIdx, rankedTier);
         }
 
-        public void StartMatchClientRpc(int mapSeed, int difficultyInt, int teamModeInt, int humanTeamIndex, ulong[] clientIds, bool isFfa = false)
+        public void StartMatchClientRpc(int mapSeed, int difficultyInt, int teamModeInt, int humanTeamIndex, ulong[] clientIds, bool isFfa = false, int tdmTeams = 0)
         {
             if (!IsServer || !IsConnected) return;
             int count = clientIds != null ? clientIds.Length : 0;
             var net = NetworkSessionManager.Instance;
-            using var writer = new FastBufferWriter(36 + count * 84, Allocator.Temp);
+            using var writer = new FastBufferWriter(40 + count * 84, Allocator.Temp);
             writer.WriteValueSafe(mapSeed);
             writer.WriteValueSafe(difficultyInt);
             writer.WriteValueSafe(teamModeInt);
             writer.WriteValueSafe(isFfa ? (byte)1 : (byte)0);
+            writer.WriteValueSafe((byte)Mathf.Clamp(tdmTeams, 0, 4));
             writer.WriteValueSafe(humanTeamIndex);
             writer.WriteValueSafe(count);
             for (int i = 0; i < count; i++)
@@ -284,6 +291,7 @@ namespace CircleRoyale
             reader.ReadValueSafe(out int diffInt);
             reader.ReadValueSafe(out int modeInt);
             reader.ReadValueSafe(out byte isFfaByte);
+            reader.ReadValueSafe(out byte tdmTeamsByte);
             reader.ReadValueSafe(out int humanTeamIndex);
             reader.ReadValueSafe(out int count);
             ulong[] clientIds = new ulong[count];
@@ -304,7 +312,7 @@ namespace CircleRoyale
                 };
             }
             NetworkSessionManager.Instance?.ApplySyncedProfiles(clientIds, profiles);
-            GameManager.Instance?.StartClientMatchFromSync(mapSeed, (BotDifficulty)diffInt, (TeamMode)modeInt, humanTeamIndex, clientIds, isFfaByte != 0);
+            GameManager.Instance?.StartClientMatchFromSync(mapSeed, (BotDifficulty)diffInt, (TeamMode)modeInt, humanTeamIndex, clientIds, isFfaByte != 0, tdmTeamsByte);
         }
 
         public void BroadcastReturnToLobby()
@@ -1267,6 +1275,24 @@ namespace CircleRoyale
             var c = gm.AllCombatants[combatantIdx];
             if (c == null || !c.IsRemoteHuman || c.NetworkOwnerClientId != senderClientId) return;
             c.AddAugment((AugmentId)augmentByte);
+        }
+
+        public void BroadcastTdmScores(int[] scores)
+        {
+            if (!IsServer || !IsConnected || scores == null || scores.Length < 4) return;
+            using var writer = new FastBufferWriter(20, Allocator.Temp);
+            for (int i = 0; i < 4; i++)
+                writer.WriteValueSafe(scores[i]);
+            SendToAllRemoteClients(MsgTdmScores, writer, NetworkDelivery.Reliable);
+        }
+
+        private void OnTdmScoresMsg(ulong senderClientId, FastBufferReader reader)
+        {
+            if (IsServer) return;
+            int[] scores = new int[4];
+            for (int i = 0; i < 4; i++)
+                reader.ReadValueSafe(out scores[i]);
+            GameManager.Instance?.ApplyNetworkTdmScores(scores);
         }
     }
 }

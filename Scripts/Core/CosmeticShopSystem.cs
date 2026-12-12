@@ -50,7 +50,13 @@ namespace CircleRoyale
             new ShopColorOption { name = "Gift-Grün", color = new Color(0.56f, 0.98f, 0.18f), price = 140 },
             new ShopColorOption { name = "Kupfer-Bronze", color = new Color(0.78f, 0.44f, 0.24f), price = 160 },
             new ShopColorOption { name = "Polar-Silber", color = new Color(0.74f, 0.80f, 0.88f), price = 200 },
-            new ShopColorOption { name = "Magma-Orange", color = new Color(1.00f, 0.46f, 0.12f), price = 250 }
+            new ShopColorOption { name = "Magma-Orange", color = new Color(1.00f, 0.46f, 0.12f), price = 250 },
+            new ShopColorOption { name = "Blut-Karmin", color = new Color(0.68f, 0.08f, 0.14f), price = 450 },
+            new ShopColorOption { name = "Abyss-Indigo", color = new Color(0.24f, 0.18f, 0.72f), price = 550 },
+            new ShopColorOption { name = "Aurora-Türkis", color = new Color(0.12f, 0.96f, 0.78f), price = 700 },
+            new ShopColorOption { name = "Plasma-Violett", color = new Color(0.86f, 0.24f, 1.00f), price = 900 },
+            new ShopColorOption { name = "Solargold", color = new Color(1.00f, 0.84f, 0.16f), price = 1200 },
+            new ShopColorOption { name = "Phantom-Schwarz", color = new Color(0.14f, 0.15f, 0.19f), price = 1500 }
         };
 
         public static readonly ShopAccessoryOption[] Accessories =
@@ -72,7 +78,17 @@ namespace CircleRoyale
             new ShopAccessoryOption { name = "Samurai-Kamm", price = 300, previewColor = new Color(0.92f, 0.74f, 0.24f) },
             new ShopAccessoryOption { name = "Sternen-Kranz", price = 360, previewColor = new Color(0.76f, 0.88f, 1.00f) },
             new ShopAccessoryOption { name = "Energie-Kern", price = 420, previewColor = new Color(0.28f, 1.00f, 0.72f) },
-            new ShopAccessoryOption { name = "Schatten-Umhang", price = 450, previewColor = new Color(0.46f, 0.22f, 0.72f) }
+            new ShopAccessoryOption { name = "Schatten-Umhang", price = 450, previewColor = new Color(0.46f, 0.22f, 0.72f) },
+            new ShopAccessoryOption { name = "Phönix-Flügel", price = 600, previewColor = new Color(1.00f, 0.44f, 0.14f) },
+            new ShopAccessoryOption { name = "Cyber-Antennen", price = 680, previewColor = new Color(0.18f, 0.94f, 1.00f) },
+            new ShopAccessoryOption { name = "Platin-Tiara", price = 780, previewColor = new Color(0.84f, 0.92f, 1.00f) },
+            new ShopAccessoryOption { name = "Blitz-Kranz", price = 900, previewColor = new Color(0.42f, 0.88f, 1.00f) },
+            new ShopAccessoryOption { name = "Mecha-Visier", price = 1050, previewColor = new Color(1.00f, 0.68f, 0.14f) },
+            new ShopAccessoryOption { name = "Dämonen-Flügel", price = 1200, previewColor = new Color(0.80f, 0.12f, 0.20f) },
+            new ShopAccessoryOption { name = "Runen-Zirkel", price = 1450, previewColor = new Color(0.76f, 0.36f, 1.00f) },
+            new ShopAccessoryOption { name = "Drachen-Hörner", price = 1700, previewColor = new Color(0.96f, 0.62f, 0.14f) },
+            new ShopAccessoryOption { name = "Nova-Reaktor", price = 2000, previewColor = new Color(1.00f, 0.78f, 0.22f) },
+            new ShopAccessoryOption { name = "Götter-Aura", price = 2500, previewColor = new Color(1.00f, 0.94f, 0.62f) }
         };
 
         public static CosmeticSaveData Data

@@ -653,9 +653,9 @@ namespace CircleRoyale
                 }
             }
 
-            // Follow the Leader (player's AI teammates stay in formation around the human player)
+            // Follow the Leader (player's AI teammates stay in formation around the human player in BR team modes)
             var leader = GameManager.Instance.LocalPlayer;
-            if (leader != null && leader.IsAlive && _entity.IsSameTeam(leader))
+            if (!GameManager.Instance.IsTdmMode && leader != null && leader.IsAlive && _entity.IsSameTeam(leader))
             {
                 float distToLeader = Vector2.Distance(transform.position, leader.transform.position);
                 if (distToLeader > 9.5f)

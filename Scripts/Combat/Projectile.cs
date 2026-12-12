@@ -408,6 +408,8 @@ namespace CircleRoyale
             var target = other.GetComponent<CharacterEntity>();
             if (target != null && target.IsAlive)
             {
+                if (_owner != null && _owner != target && _owner.IsSameTeam(target))
+                    return;
                 if (_isVisualOnly)
                 {
                     SpawnImpactSparks(hitPos, -_direction, _baseColor, 4);
@@ -662,6 +664,9 @@ namespace CircleRoyale
                 var ce = h.GetComponent<CharacterEntity>();
                 if (ce != null && ce.IsAlive)
                 {
+                    if (ce != _owner && _owner != null && _owner.IsSameTeam(ce))
+                        continue;
+
                     float dmg = _damage * falloff;
                     if (ce == _owner) dmg *= _selfDamageFactor;
                     if (isClientOwner)
@@ -825,7 +830,7 @@ namespace CircleRoyale
             for (int i = 0; i < cols.Length; i++)
             {
                 var ce = cols[i].GetComponent<CharacterEntity>();
-                if (ce != null && ce.IsAlive)
+                if (ce != null && ce.IsAlive && (_owner == null || ce == _owner || !_owner.IsSameTeam(ce)))
                     ce.ApplyBurn(_dps, 2.0f, _owner);
 
                 var prop = cols[i].GetComponent<DestructibleProp>();

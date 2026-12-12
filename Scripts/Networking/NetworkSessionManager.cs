@@ -86,6 +86,8 @@ namespace CircleRoyale
         public TeamMode SyncedTeamMode { get; private set; } = TeamMode.Solo;
         public bool HostedIsFfa { get; private set; }
         public bool SyncedIsFfa { get; private set; }
+        public int HostedTdmTeams { get; private set; }
+        public int SyncedTdmTeams { get; private set; }
 
         public readonly List<string> LobbyMembers = new List<string>();
         public readonly List<ulong> ConnectedClientIds = new List<ulong>();
@@ -100,11 +102,14 @@ namespace CircleRoyale
         private float _nextBroadcastTime;
         private string _hostedModeName = "Solo";
 
-        public void SetHostedMode(TeamMode mode, bool isFfa)
+        public void SetHostedMode(TeamMode mode, bool isFfa, int tdmTeams = 0)
         {
-            HostedTeamMode = isFfa ? TeamMode.Solo : mode;
-            HostedIsFfa = isFfa;
-            _hostedModeName = isFfa ? "FFA Endlos" : mode.ToString();
+            HostedTdmTeams = (tdmTeams == 2 || tdmTeams == 4) ? tdmTeams : 0;
+            HostedIsFfa = HostedTdmTeams == 0 && isFfa;
+            HostedTeamMode = (HostedIsFfa || HostedTdmTeams > 0) ? TeamMode.Solo : mode;
+            _hostedModeName = HostedTdmTeams > 0
+                ? $"TDM ({HostedTdmTeams} Teams)"
+                : (HostedIsFfa ? "FFA Endlos" : mode.ToString());
 #if UNITY_RELAY_ENABLED
             if (Role == NetSessionRole.Host)
                 RelayMatchSync.Instance?.BroadcastLobbyInfo(ConnectedPlayersCount);
@@ -113,7 +118,7 @@ namespace CircleRoyale
 
         public void SetHostedTeamMode(TeamMode mode)
         {
-            SetHostedMode(mode, HostedIsFfa);
+            SetHostedMode(mode, HostedIsFfa, HostedTdmTeams);
         }
 
         public void RegisterLocalHostProfile(string hostName)
@@ -293,12 +298,15 @@ namespace CircleRoyale
             catch { }
         }
 
-        public async Task<bool> StartHostRelayAsync(string hostName, TeamMode mode, bool isFfa = false)
+        public async Task<bool> StartHostRelayAsync(string hostName, TeamMode mode, bool isFfa = false, int tdmTeams = 0)
         {
-            HostedTeamMode = isFfa ? TeamMode.Solo : mode;
-            HostedIsFfa = isFfa;
-            _hostedModeName = isFfa ? "FFA Endlos" : mode.ToString();
-            const int maxConnections = 7; // Up to 8 human players across Solo, Duo, Trio, Squad, and FFA
+            HostedTdmTeams = (tdmTeams == 2 || tdmTeams == 4) ? tdmTeams : 0;
+            HostedIsFfa = HostedTdmTeams == 0 && isFfa;
+            HostedTeamMode = (HostedIsFfa || HostedTdmTeams > 0) ? TeamMode.Solo : mode;
+            _hostedModeName = HostedTdmTeams > 0
+                ? $"TDM ({HostedTdmTeams} Teams)"
+                : (HostedIsFfa ? "FFA Endlos" : mode.ToString());
+            const int maxConnections = 7; // Up to 8 human players across Solo, Duo, Trio, Squad, FFA, and TDM
             Disconnect();
             LobbyMembers.Clear();
             _clientDisplayNames.Clear();
@@ -504,6 +512,7 @@ namespace CircleRoyale
             CurrentJoinCode = "";
             ConnectedPlayersCount = 1;
             SyncedIsFfa = false;
+            SyncedTdmTeams = 0;
             ConnectedClientIds.Clear();
             LobbyMembers.Clear();
             _clientDisplayNames.Clear();
@@ -512,12 +521,13 @@ namespace CircleRoyale
             OnSessionStateChanged?.Invoke();
         }
 
-        public void ApplyClientLobbyInfo(int playerCount, string[] memberNames = null, TeamMode hostTeamMode = TeamMode.Solo, bool hostIsFfa = false)
+        public void ApplyClientLobbyInfo(int playerCount, string[] memberNames = null, TeamMode hostTeamMode = TeamMode.Solo, bool hostIsFfa = false, int hostTdmTeams = 0)
         {
             if (Role != NetSessionRole.Client) return;
             ConnectedPlayersCount = Mathf.Max(1, playerCount);
-            SyncedTeamMode = hostIsFfa ? TeamMode.Solo : hostTeamMode;
-            SyncedIsFfa = hostIsFfa;
+            SyncedTdmTeams = (hostTdmTeams == 2 || hostTdmTeams == 4) ? hostTdmTeams : 0;
+            SyncedIsFfa = SyncedTdmTeams == 0 && hostIsFfa;
+            SyncedTeamMode = (SyncedIsFfa || SyncedTdmTeams > 0) ? TeamMode.Solo : hostTeamMode;
             if (memberNames != null && memberNames.Length > 0)
             {
                 LobbyMembers.Clear();

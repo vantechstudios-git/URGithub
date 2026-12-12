@@ -51,8 +51,9 @@ namespace CircleRoyale
         private BotDifficulty _selectedDifficulty = BotDifficulty.Normal;
         private TeamMode _selectedTeamMode = TeamMode.Solo;
         private bool _selectedFfaMode;
+        private int _selectedTdmTeams;
         private readonly Image[] _diffBtnImgs = new Image[6];
-        private readonly Image[] _teamBtnImgs = new Image[5];
+        private readonly Image[] _teamBtnImgs = new Image[7];
         private Text _diffDescText;
 
         // Right-side Stats, Ranked & Online Tabs
@@ -279,7 +280,9 @@ namespace CircleRoyale
             _selectedDifficulty = (BotDifficulty)Mathf.Clamp(PlayerPrefs.GetInt("CR_Difficulty", (int)BotDifficulty.Normal), 0, 5);
             int savedTeam = PlayerPrefs.GetInt("CR_TeamMode", 1);
             _selectedTeamMode = savedTeam == 4 ? TeamMode.Squad : (savedTeam == 3 ? TeamMode.Trio : (savedTeam == 2 ? TeamMode.Duo : TeamMode.Solo));
-            _selectedFfaMode = PlayerPrefs.GetInt("CR_FfaMode", 0) == 1;
+            int savedTdm = PlayerPrefs.GetInt("CR_TdmTeams", 0);
+            _selectedTdmTeams = (savedTdm == 2 || savedTdm == 4) ? savedTdm : 0;
+            _selectedFfaMode = _selectedTdmTeams == 0 && PlayerPrefs.GetInt("CR_FfaMode", 0) == 1;
 
             // Underground Cavern Basalt Card framed as a Mineshaft Entrance (centered so Left Shop & Right Tabs flank it cleanly)
             GameObject card = CreateRoundedBox("LobbyCard", _lobbyPanel.transform, new Vector2(0f, 0f), new Vector2(564f, 646f), new Color(0.08f, 0.09f, 0.12f, 0.96f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.18f, addShadow: true);
@@ -294,7 +297,7 @@ namespace CircleRoyale
             var titleShadow = titleTxt.gameObject.AddComponent<Shadow>();
             titleShadow.effectColor = new Color(0f, 0f, 0f, 0.65f);
             titleShadow.effectDistance = new Vector2(0f, -3f);
-            CreateText("Sub", card.transform, new Vector2(0, 194), new Vector2(490, 26), "Taktisches Untergrund-Battle-Royale  •  Solo, Duo, Trio, Squad & FFA", 15, FontStyle.Normal, new Color(0.56f, 0.78f, 0.86f), TextAnchor.MiddleCenter);
+            CreateText("Sub", card.transform, new Vector2(0, 194), new Vector2(490, 26), "Untergrund-Battle-Royale  •  BR, FFA & Team-Deathmatch", 15, FontStyle.Normal, new Color(0.56f, 0.78f, 0.86f), TextAnchor.MiddleCenter);
 
             // Player Name Label & Rounded Input
             CreateText("NameLbl", card.transform, new Vector2(-115, 146), new Vector2(230, 24), "Dein Spielername:", 15, FontStyle.Bold, new Color(0.82f, 0.86f, 0.92f), TextAnchor.MiddleLeft);
@@ -327,27 +330,46 @@ namespace CircleRoyale
             _diffDescText = CreateText("DiffDesc", card.transform, new Vector2(0, -42), new Vector2(460, 22), "", 12, FontStyle.Normal, new Color(0.68f, 0.74f, 0.82f), TextAnchor.MiddleCenter);
             RefreshDifficultyButtons();
 
-            // Mode Selector (Solo / Duo / Trio / Squad / FFA Endlos)
-            CreateText("TeamLbl", card.transform, new Vector2(-115, -72), new Vector2(230, 22), "Spielmodus:", 15, FontStyle.Bold, new Color(0.82f, 0.86f, 0.92f), TextAnchor.MiddleLeft);
-            string[] teamLabels = { "Solo (1er)", "Duo (2er)", "Trio (3er)", "Squad (4er)", "FFA Endlos" };
-            TeamMode[] teamModes = { TeamMode.Solo, TeamMode.Duo, TeamMode.Trio, TeamMode.Squad, TeamMode.Solo };
-            for (int i = 0; i < 5; i++)
+            // Mode Selector (Row 1: Solo / Duo / Trio / Squad, Row 2: FFA Endlos / TDM 2 Teams / TDM 4 Teams)
+            CreateText("TeamLbl", card.transform, new Vector2(-115, -70), new Vector2(230, 22), "Spielmodus:", 15, FontStyle.Bold, new Color(0.82f, 0.86f, 0.92f), TextAnchor.MiddleLeft);
+            string[] brLabels = { "Solo (1er)", "Duo (2er)", "Trio (3er)", "Squad (4er)" };
+            TeamMode[] brModes = { TeamMode.Solo, TeamMode.Duo, TeamMode.Trio, TeamMode.Squad };
+            for (int i = 0; i < 4; i++)
             {
                 int idx = i;
-                bool isFfaBtn = i == 4;
-                float bx = (i - 2f) * 93f;
-                var tBtn = CreateButton($"Team_{i}", card.transform, new Vector2(bx, -104), new Vector2(87, 35), teamLabels[i], 12, new Color(0.20f, 0.23f, 0.29f), Color.white, () =>
+                float bx = (i - 1.5f) * 116f;
+                var tBtn = CreateButton($"Team_{i}", card.transform, new Vector2(bx, -98), new Vector2(110, 31), brLabels[i], 12, new Color(0.20f, 0.23f, 0.29f), Color.white, () =>
                 {
-                    _selectedFfaMode = isFfaBtn;
-                    if (!isFfaBtn)
-                        _selectedTeamMode = teamModes[idx];
+                    _selectedFfaMode = false;
+                    _selectedTdmTeams = 0;
+                    _selectedTeamMode = brModes[idx];
                     PlayerPrefs.SetInt("CR_TeamMode", (int)_selectedTeamMode);
-                    PlayerPrefs.SetInt("CR_FfaMode", _selectedFfaMode ? 1 : 0);
+                    PlayerPrefs.SetInt("CR_FfaMode", 0);
+                    PlayerPrefs.SetInt("CR_TdmTeams", 0);
                     PlayerPrefs.Save();
-                    NetworkSessionManager.Instance?.SetHostedMode(_selectedTeamMode, _selectedFfaMode);
+                    NetworkSessionManager.Instance?.SetHostedMode(_selectedTeamMode, false, 0);
                     RefreshTeamButtons();
                 });
                 _teamBtnImgs[i] = tBtn.GetComponent<Image>();
+            }
+            string[] arenaLabels = { "FFA Endlos", "TDM (2 Teams)", "TDM (4 Teams)" };
+            int[] arenaTdmCounts = { 0, 2, 4 };
+            for (int j = 0; j < 3; j++)
+            {
+                int tdmCnt = arenaTdmCounts[j];
+                bool isFfaBtn = tdmCnt == 0;
+                float bx = (j - 1f) * 155f;
+                var aBtn = CreateButton($"Team_{4 + j}", card.transform, new Vector2(bx, -134), new Vector2(148, 31), arenaLabels[j], 12, new Color(0.20f, 0.23f, 0.29f), Color.white, () =>
+                {
+                    _selectedFfaMode = isFfaBtn;
+                    _selectedTdmTeams = tdmCnt;
+                    PlayerPrefs.SetInt("CR_FfaMode", isFfaBtn ? 1 : 0);
+                    PlayerPrefs.SetInt("CR_TdmTeams", tdmCnt);
+                    PlayerPrefs.Save();
+                    NetworkSessionManager.Instance?.SetHostedMode(_selectedTeamMode, isFfaBtn, tdmCnt);
+                    RefreshTeamButtons();
+                });
+                _teamBtnImgs[4 + j] = aBtn.GetComponent<Image>();
             }
             RefreshTeamButtons();
 
@@ -387,7 +409,7 @@ namespace CircleRoyale
             {
                 string pname = string.IsNullOrWhiteSpace(_nameInput.text) ? "Spieler_1" : _nameInput.text.Trim();
                 if (NetworkSessionManager.Instance != null)
-                    await NetworkSessionManager.Instance.StartHostRelayAsync(pname, _selectedTeamMode, _selectedFfaMode);
+                    await NetworkSessionManager.Instance.StartHostRelayAsync(pname, _selectedTeamMode, _selectedFfaMode, _selectedTdmTeams);
                 RefreshOnlinePanel();
             });
             _joinCodeInput = CreateInputField("JoinCodeInput", _onlineTabContent.transform, new Vector2(0f, 48f), new Vector2(252f, 38f), "", "Join-Code (z. B. AB12CD)");
@@ -417,7 +439,7 @@ namespace CircleRoyale
                 NetworkSessionManager.Instance.OnSessionStateChanged += RefreshOnlinePanel;
 
             // Primary Start Button (sleek rounded gold CTA)
-            CreateButton("PlayBtn", card.transform, new Vector2(0, -182), new Vector2(460, 58), "SPIEL STARTEN", 24, new Color(0.94f, 0.66f, 0.16f), new Color(0.09f, 0.10f, 0.13f), () =>
+            CreateButton("PlayBtn", card.transform, new Vector2(0, -190), new Vector2(460, 52), "SPIEL STARTEN", 23, new Color(0.94f, 0.66f, 0.16f), new Color(0.09f, 0.10f, 0.13f), () =>
             {
                 if (NetworkSessionManager.Instance != null && NetworkSessionManager.Instance.Role == NetSessionRole.Client)
                 {
@@ -428,19 +450,19 @@ namespace CircleRoyale
                 string pname = string.IsNullOrWhiteSpace(_nameInput.text) ? "Spieler_1" : _nameInput.text.Trim();
                 PlayerPrefs.SetString("CR_PlayerName", pname);
                 PlayerPrefs.Save();
-                GameManager.Instance.StartMatch(pname, _selectedDifficulty, _selectedTeamMode, _selectedFfaMode);
+                GameManager.Instance.StartMatch(pname, _selectedDifficulty, _selectedTeamMode, _selectedFfaMode, _selectedTdmTeams);
             });
 
             // Secondary Action Row: Shooting Range, Lobby Browser & Guide
-            CreateButton("RangeBtn", card.transform, new Vector2(-156, -254), new Vector2(146, 42), "Schießstand", 14, new Color(0.20f, 0.44f, 0.56f), Color.white, () =>
+            CreateButton("RangeBtn", card.transform, new Vector2(-156, -256), new Vector2(146, 40), "Schießstand", 14, new Color(0.20f, 0.44f, 0.56f), Color.white, () =>
             {
                 string pname = string.IsNullOrWhiteSpace(_nameInput.text) ? "Spieler_1" : _nameInput.text.Trim();
                 PlayerPrefs.SetString("CR_PlayerName", pname);
                 PlayerPrefs.Save();
                 GameManager.Instance.StartShootingRange();
             });
-            CreateButton("BrowserBtn", card.transform, new Vector2(0, -254), new Vector2(146, 42), "Lobby-Browser", 14, new Color(0.22f, 0.48f, 0.36f), Color.white, OpenLobbyBrowser);
-            CreateButton("GuideBtn", card.transform, new Vector2(156, -254), new Vector2(146, 42), "Anleitung", 14, new Color(0.20f, 0.23f, 0.29f), new Color(0.90f, 0.92f, 0.96f), () =>
+            CreateButton("BrowserBtn", card.transform, new Vector2(0, -256), new Vector2(146, 40), "Lobby-Browser", 14, new Color(0.22f, 0.48f, 0.36f), Color.white, OpenLobbyBrowser);
+            CreateButton("GuideBtn", card.transform, new Vector2(156, -256), new Vector2(146, 40), "Anleitung", 14, new Color(0.20f, 0.23f, 0.29f), new Color(0.90f, 0.92f, 0.96f), () =>
             {
                 _guidePanel.SetActive(!_guidePanel.activeSelf);
             });
@@ -477,11 +499,15 @@ namespace CircleRoyale
             for (int i = 0; i < 4; i++)
             {
                 if (_teamBtnImgs[i] == null) continue;
-                bool active = !_selectedFfaMode && _selectedTeamMode == modes[i];
+                bool active = !_selectedFfaMode && _selectedTdmTeams == 0 && _selectedTeamMode == modes[i];
                 _teamBtnImgs[i].color = active ? new Color(0.18f, 0.62f, 0.54f) : new Color(0.22f, 0.25f, 0.30f);
             }
             if (_teamBtnImgs[4] != null)
-                _teamBtnImgs[4].color = _selectedFfaMode ? new Color(0.90f, 0.50f, 0.16f) : new Color(0.22f, 0.25f, 0.30f);
+                _teamBtnImgs[4].color = (_selectedFfaMode && _selectedTdmTeams == 0) ? new Color(0.90f, 0.50f, 0.16f) : new Color(0.22f, 0.25f, 0.30f);
+            if (_teamBtnImgs[5] != null)
+                _teamBtnImgs[5].color = _selectedTdmTeams == 2 ? new Color(0.24f, 0.56f, 0.94f) : new Color(0.22f, 0.25f, 0.30f);
+            if (_teamBtnImgs[6] != null)
+                _teamBtnImgs[6].color = _selectedTdmTeams == 4 ? new Color(0.68f, 0.34f, 0.90f) : new Color(0.22f, 0.25f, 0.30f);
         }
 
         private void SwitchSideTab(int tabIndex)
@@ -597,12 +623,12 @@ namespace CircleRoyale
                     _shopPreviewAcc.sprite = ProceduralAssetFactory.GetAccessoryPreviewSprite(_shopBrowseAccIdx);
                 RectTransform rt = _shopPreviewAcc.rectTransform;
                 rt.localRotation = Quaternion.identity;
-                if (_shopBrowseAccIdx == 6 || _shopBrowseAccIdx == 9 || _shopBrowseAccIdx == 15 || _shopBrowseAccIdx == 16 || _shopBrowseAccIdx == 17)
+                if (_browseIdxIsFullAura(_shopBrowseAccIdx))
                 {
                     rt.anchoredPosition = Vector2.zero;
                     rt.sizeDelta = new Vector2(58f, 58f);
                 }
-                else if (_shopBrowseAccIdx == 2 || _shopBrowseAccIdx == 11)
+                else if (_shopBrowseAccIdx == 2 || _shopBrowseAccIdx == 11 || _shopBrowseAccIdx == 22)
                 {
                     rt.anchoredPosition = new Vector2(0f, 6f);
                     rt.sizeDelta = new Vector2(36f, 24f);
@@ -627,6 +653,12 @@ namespace CircleRoyale
             }
         }
 
+        private static bool _browseIdxIsFullAura(int idx)
+        {
+            return idx == 6 || idx == 9 || idx == 15 || idx == 16 || idx == 17 ||
+                   idx == 18 || idx == 21 || idx == 23 || idx == 24 || idx == 26 || idx == 27;
+        }
+
         private void RefreshOnlinePanel()
         {
             if (_onlineStatusText == null) return;
@@ -636,15 +668,19 @@ namespace CircleRoyale
                 _onlineStatusText.text = "Status: Offline";
                 return;
             }
+            int effectiveTdm = net.Role == NetSessionRole.Client ? net.SyncedTdmTeams : _selectedTdmTeams;
             bool effectiveFfa = net.Role == NetSessionRole.Client ? net.SyncedIsFfa : _selectedFfaMode;
             TeamMode effectiveMode = net.Role == NetSessionRole.Client ? net.SyncedTeamMode : _selectedTeamMode;
-            if (net.Role == NetSessionRole.Client && (_selectedTeamMode != net.SyncedTeamMode || _selectedFfaMode != net.SyncedIsFfa))
+            if (net.Role == NetSessionRole.Client && (_selectedTeamMode != net.SyncedTeamMode || _selectedFfaMode != net.SyncedIsFfa || _selectedTdmTeams != net.SyncedTdmTeams))
             {
                 _selectedTeamMode = net.SyncedTeamMode;
                 _selectedFfaMode = net.SyncedIsFfa;
+                _selectedTdmTeams = net.SyncedTdmTeams;
                 RefreshTeamButtons();
             }
-            string modeStr = effectiveFfa ? "FFA Endlos" : effectiveMode.ToString();
+            string modeStr = effectiveTdm > 0
+                ? $"TDM ({effectiveTdm} Teams)"
+                : (effectiveFfa ? "FFA Endlos" : effectiveMode.ToString());
             string relayState = net.IsRelayPackageActive ? "Relay SDK: Aktiv" : "Relay SDK: Setup im Editor-Menü";
             string membersStr = net.LobbyMembers.Count > 0 ? "\nMitglieder: " + string.Join(", ", net.LobbyMembers) : "";
             _onlineStatusText.text =
@@ -1505,15 +1541,15 @@ namespace CircleRoyale
             _lastActiveId = null;
             _lastActiveAmmo = -1;
             _lastActiveReserve = -1;
-            bool isFfa = GameManager.Instance != null && GameManager.Instance.IsFfaMode;
-            if (_zoneInfoBox != null) _zoneInfoBox.SetActive(!isFfa);
-            if (_ffaScoreboardBox != null) _ffaScoreboardBox.SetActive(isFfa);
+            bool isArenaBoard = GameManager.Instance != null && (GameManager.Instance.IsFfaMode || GameManager.Instance.IsTdmMode);
+            if (_zoneInfoBox != null) _zoneInfoBox.SetActive(!isArenaBoard);
+            if (_ffaScoreboardBox != null) _ffaScoreboardBox.SetActive(isArenaBoard);
             _ffaScoreRefreshTimer = 0f;
-            if (isFfa) RefreshFfaScoreboard();
+            if (isArenaBoard) RefreshFfaScoreboard();
 
             if (_killFeedText != null && GameManager.Instance != null)
             {
-                float kfY = (isFfa || GameManager.Instance.SelectedTeamMode == TeamMode.Solo) ? -64f : -178f;
+                float kfY = (isArenaBoard || GameManager.Instance.SelectedTeamMode == TeamMode.Solo) ? -64f : -178f;
                 _killFeedText.GetComponent<RectTransform>().anchoredPosition = new Vector2(240f, kfY);
             }
             if (_boundPlayer != null)
@@ -1674,13 +1710,16 @@ namespace CircleRoyale
             _inventoryPanel.SetActive(false);
             _endPanel.SetActive(true);
 
+            bool isTdmEnd = GameManager.Instance != null && GameManager.Instance.IsTdmMode;
             if (victory)
             {
                 _endBannerImg.color = new Color(0.96f, 0.70f, 0.16f);
-                _endTitleText.text = "VICTORY ROYALE!";
+                _endTitleText.text = isTdmEnd ? "TEAM-SIEG!" : "VICTORY ROYALE!";
                 _endTitleText.color = new Color(0.08f, 0.08f, 0.10f);
                 string coinTag = CosmeticShopSystem.LastEarnedCoins > 0 ? $"  •  +{CosmeticShopSystem.LastEarnedCoins} Coins" : "";
-                _endSubtitleText.text = $"Platz #1  —  Du hast den Untergrund dominiert!{coinTag}";
+                _endSubtitleText.text = isTdmEnd
+                    ? $"{(string.IsNullOrEmpty(killerName) ? "Dein Team" : killerName)} erreicht {GameManager.TdmKillTarget} Kills!{coinTag}"
+                    : $"Platz #1  —  Du hast den Untergrund dominiert!{coinTag}";
                 if (_endVictoryCrown != null) _endVictoryCrown.SetActive(true);
                 if (_endVictoryGlow != null) _endVictoryGlow.gameObject.SetActive(true);
                 SoundLibrary.Play2D("victory", 0.82f, 0.0f);
@@ -1691,7 +1730,9 @@ namespace CircleRoyale
                 _endTitleText.text = $"PLATZ #{placement}";
                 _endTitleText.color = Color.white;
                 string coinTag = CosmeticShopSystem.LastEarnedCoins > 0 ? $"  •  +{CosmeticShopSystem.LastEarnedCoins} Coins" : "";
-                _endSubtitleText.text = (string.IsNullOrEmpty(killerName) ? "Im Sturm eliminiert" : $"Eliminiert von {killerName}") + coinTag;
+                _endSubtitleText.text = isTdmEnd
+                    ? $"{(string.IsNullOrEmpty(killerName) ? "Gegnerteam" : killerName)} gewinnt mit {GameManager.TdmKillTarget} Kills!{coinTag}"
+                    : (string.IsNullOrEmpty(killerName) ? "Im Sturm eliminiert" : $"Eliminiert von {killerName}") + coinTag;
                 if (_endVictoryCrown != null) _endVictoryCrown.SetActive(false);
                 if (_endVictoryGlow != null) _endVictoryGlow.gameObject.SetActive(false);
                 SoundLibrary.Play2D("defeat", 0.72f, 0.0f);
@@ -2047,8 +2088,8 @@ namespace CircleRoyale
                 }
             }
 
-            bool isFfaMode = GameManager.Instance.IsFfaMode;
-            if (isFfaMode)
+            bool isArenaBoard = GameManager.Instance.IsFfaMode || GameManager.Instance.IsTdmMode;
+            if (isArenaBoard)
             {
                 _ffaScoreRefreshTimer -= Time.deltaTime;
                 if (_ffaScoreRefreshTimer <= 0f)
@@ -2307,7 +2348,7 @@ namespace CircleRoyale
         private void RefreshSquadRosterHud()
         {
             var gm = GameManager.Instance;
-            if (gm == null || _boundPlayer == null || gm.SelectedTeamMode == TeamMode.Solo)
+            if (gm == null || _boundPlayer == null || gm.SelectedTeamMode == TeamMode.Solo || gm.IsTdmMode || gm.IsFfaMode)
             {
                 for (int i = 0; i < 3; i++)
                     if (_mateCards[i] != null && _mateCards[i].activeSelf) _mateCards[i].SetActive(false);
@@ -2357,6 +2398,35 @@ namespace CircleRoyale
         {
             var gm = GameManager.Instance;
             if (gm == null || _ffaScoreBodyText == null || _ffaScoreHeaderText == null) return;
+
+            if (gm.IsTdmMode)
+            {
+                int teamCnt = gm.TdmTeamCount;
+                int myTeam = _boundPlayer != null ? _boundPlayer.TeamId : 0;
+                int myTeamKills = (myTeam >= 0 && myTeam < teamCnt) ? gm.TdmTeamKills[myTeam] : 0;
+                _ffaScoreHeaderText.text = $"TDM  •  {myTeamKills} / {GameManager.TdmKillTarget}";
+
+                var order = new List<int>(teamCnt);
+                for (int t = 0; t < teamCnt; t++) order.Add(t);
+                order.Sort((a, b) =>
+                {
+                    int cmp = gm.TdmTeamKills[b].CompareTo(gm.TdmTeamKills[a]);
+                    return cmp != 0 ? cmp : a.CompareTo(b);
+                });
+
+                _ffaSb.Clear();
+                for (int i = 0; i < order.Count; i++)
+                {
+                    int t = order[i];
+                    if (i > 0) _ffaSb.Append('\n');
+                    string prefix = t == myTeam ? "▶ " : "";
+                    _ffaSb.Append($"{prefix}#{i + 1} {GameManager.GetTdmTeamName(t)}: {gm.TdmTeamKills[t]} / {GameManager.TdmKillTarget}");
+                }
+                if (_boundPlayer != null)
+                    _ffaSb.Append($"\n\nDeine Kills: {_boundPlayer.Kills}");
+                _ffaScoreBodyText.text = _ffaSb.ToString();
+                return;
+            }
 
             _ffaSortBuffer.Clear();
             var all = gm.AllCombatants;

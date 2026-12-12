@@ -44,7 +44,7 @@ namespace CircleRoyale
             for (int i = 0; i < hits.Length; i++)
             {
                 var ce = hits[i].GetComponent<CharacterEntity>();
-                if (ce == null || !ce.IsAlive || ce == _owner) continue;
+                if (ce == null || !ce.IsAlive || ce == _owner || (_owner != null && _owner.IsSameTeam(ce))) continue;
 
                 if (!isClient)
                 {
