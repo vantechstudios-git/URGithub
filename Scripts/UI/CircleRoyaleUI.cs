@@ -95,14 +95,32 @@ namespace CircleRoyale
         private Text _shopCoinsText;
         private Image _shopPreviewCircle;
         private Image _shopPreviewAcc;
-        private Text _shopColorNameText;
-        private Text _shopColorActionText;
-        private Image _shopColorActionImg;
-        private Text _shopAccNameText;
-        private Text _shopAccActionText;
-        private Image _shopAccActionImg;
-        private int _shopBrowseColorIdx;
-        private int _shopBrowseAccIdx;
+        private int _shopBrowseCategory; // 0..6 (CosmeticCategory)
+        private readonly int[] _shopBrowseIndices = new int[7];
+        private GameObject _leftShopTabContent;
+        private GameObject _leftCratesTabContent;
+        private GameObject _leftBetsTabContent;
+        private Image _leftTabShopBtnImg;
+        private Image _leftTabCratesBtnImg;
+        private Image _leftTabBetsBtnImg;
+        private readonly Image[] _shopCatPillImgs = new Image[7];
+        private Image _shopPreviewFxIcon;
+        private GameObject _shopPreviewPlayerGroup;
+        private Text _shopCatHeaderText;
+        private Text _shopItemNameText;
+        private Text _shopItemDescText;
+        private Text _shopItemActionText;
+        private Image _shopItemActionImg;
+        private Text _shopLoadoutSummaryText;
+        private Text _crateResultText;
+        private Text _gambleStakeText;
+        private Text _gambleResultText;
+        private int _gambleStakeIdx = 2; // 250 Coins default
+        private Text _boosterStatusText;
+        private Text _boosterToggleBtnText;
+        private Text _betStakeText;
+        private Text _betGoalText;
+        private Text _betSummaryText;
         private Coroutine _lobbyFlyInCoroutine;
 
         // HUD Controls
@@ -205,6 +223,7 @@ namespace CircleRoyale
         private RectTransform _chLeft;
         private RectTransform _chRight;
         private Image _chDotImg;
+        private Image _chRingImg;
         private readonly Image[] _chTickImgs = new Image[4];
         private float _crosshairRecoil;
         private float _crosshairCurrentGap = 10f;
@@ -393,6 +412,7 @@ namespace CircleRoyale
                     PlayerPrefs.Save();
                     NetworkSessionManager.Instance?.SetHostedMode(_selectedTeamMode, false, 0);
                     RefreshTeamButtons();
+                    RefreshLeftShopPanel();
                 });
                 _teamBtnImgs[i] = tBtn.GetComponent<Image>();
             }
@@ -412,6 +432,7 @@ namespace CircleRoyale
                     PlayerPrefs.Save();
                     NetworkSessionManager.Instance?.SetHostedMode(_selectedTeamMode, isFfaBtn, tdmCnt);
                     RefreshTeamButtons();
+                    RefreshLeftShopPanel();
                 });
                 _teamBtnImgs[4 + j] = aBtn.GetComponent<Image>();
             }
@@ -572,63 +593,293 @@ namespace CircleRoyale
             if (showOnline) RefreshOnlinePanel();
         }
 
+        private static readonly int[] _gambleStakePresets = { 50, 100, 250, 500, 1000, 2500, 5000 };
+        private static readonly int[] _matchBetPresets = { 0, 100, 250, 500, 1000, 2500 };
+
         private void BuildLeftShopPanel()
         {
-            GameObject leftPanel = CreateRoundedBox("LeftShopPanel", _lobbyPanel.transform, new Vector2(-468f, 0f), new Vector2(316f, 488f), new Color(0.08f, 0.09f, 0.12f, 0.96f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.18f, addShadow: true);
+            GameObject leftPanel = CreateRoundedBox("LeftShopPanel", _lobbyPanel.transform, new Vector2(-468f, 0f), new Vector2(316f, 528f), new Color(0.08f, 0.09f, 0.12f, 0.96f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.18f, addShadow: true);
             _leftShopPanelRt = leftPanel.GetComponent<RectTransform>();
-            DecorateMineshaftBox(leftPanel.transform, new Vector2(316f, 488f), includeLanterns: false);
+            DecorateMineshaftBox(leftPanel.transform, new Vector2(326f, 528f), includeLanterns: false);
 
-            CreateText("ShopHeader", leftPanel.transform, new Vector2(0f, 206f), new Vector2(276f, 28f), "AUSSEHEN & SHOP", 17, FontStyle.Bold, new Color(0.95f, 0.78f, 0.30f), TextAnchor.MiddleCenter);
-            GameObject coinPill = CreateRoundedBox("CoinPill", leftPanel.transform, new Vector2(0f, 174f), new Vector2(210f, 26f), new Color(0.96f, 0.72f, 0.16f, 0.18f), ProceduralAssetFactory.UiRoundedPillSprite);
-            _shopCoinsText = CreateText("CoinsTxt", coinPill.transform, Vector2.zero, new Vector2(198f, 22f), "COINS: 0", 13, FontStyle.Bold, new Color(1f, 0.84f, 0.28f), TextAnchor.MiddleCenter);
+            GameObject coinPill = CreateRoundedBox("CoinPill", leftPanel.transform, new Vector2(0f, 236f), new Vector2(228f, 24f), new Color(0.96f, 0.72f, 0.16f, 0.18f), ProceduralAssetFactory.UiRoundedPillSprite);
+            _shopCoinsText = CreateText("CoinsTxt", coinPill.transform, Vector2.zero, new Vector2(216f, 22f), "COINS: 0", 13, FontStyle.Bold, new Color(1f, 0.84f, 0.28f), TextAnchor.MiddleCenter);
 
-            // Live Player Circle + Accessory Preview
-            GameObject prevBg = CreateRoundedBox("PreviewBg", leftPanel.transform, new Vector2(0f, 108f), new Vector2(92f, 92f), new Color(0.05f, 0.06f, 0.09f, 0.95f), ProceduralAssetFactory.UiRoundedCardSprite);
-            var prevOut = CreateBox("PrevOut", prevBg.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(62f, 62f), new Color(0.10f, 0.10f, 0.12f)).GetComponent<Image>();
+            var tabShopBtn = CreateButton("LeftTabShopBtn", leftPanel.transform, new Vector2(-98f, 198f), new Vector2(93f, 34f), "Shop", 13, new Color(0.28f, 0.56f, 0.86f), Color.white, () => SwitchLeftTab(0));
+            var tabCratesBtn = CreateButton("LeftTabCratesBtn", leftPanel.transform, new Vector2(0f, 198f), new Vector2(93f, 34f), "Kisten", 13, new Color(0.20f, 0.23f, 0.29f), Color.white, () => SwitchLeftTab(1));
+            var tabBetsBtn = CreateButton("LeftTabBetsBtn", leftPanel.transform, new Vector2(98f, 198f), new Vector2(93f, 34f), "Wetten", 13, new Color(0.20f, 0.23f, 0.29f), Color.white, () => SwitchLeftTab(2));
+            _leftTabShopBtnImg = tabShopBtn.GetComponent<Image>();
+            _leftTabCratesBtnImg = tabCratesBtn.GetComponent<Image>();
+            _leftTabBetsBtnImg = tabBetsBtn.GetComponent<Image>();
+
+            // ---------------------------------------------------------------
+            // TAB 0: SHOP (7 Kosmetik-Kategorien)
+            // ---------------------------------------------------------------
+            _leftShopTabContent = CreateRoundedBox("LeftShopTabContent", leftPanel.transform, new Vector2(0f, -32f), new Vector2(296f, 424f), new Color(0.08f, 0.10f, 0.14f, 0.90f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.06f);
+
+            GameObject prevBg = CreateRoundedBox("PreviewBg", _leftShopTabContent.transform, new Vector2(0f, 162f), new Vector2(84f, 84f), new Color(0.05f, 0.06f, 0.09f, 0.95f), ProceduralAssetFactory.UiRoundedCardSprite);
+            _shopPreviewPlayerGroup = new GameObject("PlayerPrevGrp");
+            _shopPreviewPlayerGroup.transform.SetParent(prevBg.transform, false);
+            var prevOut = CreateBox("PrevOut", _shopPreviewPlayerGroup.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(56f, 56f), new Color(0.10f, 0.10f, 0.12f)).GetComponent<Image>();
             prevOut.sprite = ProceduralAssetFactory.CircleSprite;
-            _shopPreviewCircle = CreateBox("PrevCircle", prevBg.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(54f, 54f), Color.white).GetComponent<Image>();
+            _shopPreviewCircle = CreateBox("PrevCircle", _shopPreviewPlayerGroup.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(48f, 48f), Color.white).GetComponent<Image>();
             _shopPreviewCircle.sprite = ProceduralAssetFactory.CircleSprite;
-            _shopPreviewAcc = CreateBox("PrevAcc", prevBg.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 24f), new Vector2(26f, 20f), Color.white).GetComponent<Image>();
+            _shopPreviewAcc = CreateBox("PrevAcc", _shopPreviewPlayerGroup.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 20f), new Vector2(28f, 22f), Color.white).GetComponent<Image>();
             _shopPreviewAcc.sprite = ProceduralAssetFactory.UiCrownSprite;
 
-            // Color Selector
-            CreateText("ColorTitle", leftPanel.transform, new Vector2(0f, 44f), new Vector2(260f, 20f), "CHARAKTER-FARBE", 12, FontStyle.Bold, new Color(0.76f, 0.84f, 0.92f), TextAnchor.MiddleCenter);
-            CreateButton("ColPrev", leftPanel.transform, new Vector2(-106f, 16f), new Vector2(36f, 30f), "<", 15, new Color(0.20f, 0.23f, 0.29f), Color.white, () => { _shopBrowseColorIdx = (_shopBrowseColorIdx - 1 + CosmeticShopSystem.Colors.Length) % CosmeticShopSystem.Colors.Length; RefreshLeftShopPanel(); });
-            _shopColorNameText = CreateText("ColName", leftPanel.transform, new Vector2(0f, 16f), new Vector2(168f, 26f), "Kobalt-Blau", 13, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
-            CreateButton("ColNext", leftPanel.transform, new Vector2(106f, 16f), new Vector2(36f, 30f), ">", 15, new Color(0.20f, 0.23f, 0.29f), Color.white, () => { _shopBrowseColorIdx = (_shopBrowseColorIdx + 1) % CosmeticShopSystem.Colors.Length; RefreshLeftShopPanel(); });
-            var colActBtn = CreateButton("ColAction", leftPanel.transform, new Vector2(0f, -22f), new Vector2(246f, 34f), "Ausgerüstet", 13, new Color(0.20f, 0.52f, 0.36f), Color.white, () =>
+            _shopPreviewFxIcon = CreateBox("PrevFxIcon", prevBg.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(64f, 64f), Color.white).GetComponent<Image>();
+            _shopPreviewFxIcon.enabled = false;
+
+            string[] catLabels = { "Farbe", "Acc", "Kill-FX", "Trail", "Dash", "Kreuz", "Tracer" };
+            for (int c = 0; c < 4; c++)
             {
-                if (CosmeticShopSystem.TryBuyOrSelectColor(_shopBrowseColorIdx))
+                int catIdx = c;
+                float cx = -105f + c * 70f;
+                var cBtn = CreateButton($"ShopCat_{c}", _leftShopTabContent.transform, new Vector2(cx, 100f), new Vector2(65f, 22f), catLabels[c], 10, new Color(0.20f, 0.23f, 0.29f), Color.white, () =>
+                {
+                    _shopBrowseCategory = catIdx;
+                    RefreshLeftShopPanel();
+                });
+                _shopCatPillImgs[c] = cBtn.GetComponent<Image>();
+            }
+            for (int c = 4; c < 7; c++)
+            {
+                int catIdx = c;
+                float cx = -93f + (c - 4) * 93f;
+                var cBtn = CreateButton($"ShopCat_{c}", _leftShopTabContent.transform, new Vector2(cx, 74f), new Vector2(88f, 22f), catLabels[c], 10, new Color(0.20f, 0.23f, 0.29f), Color.white, () =>
+                {
+                    _shopBrowseCategory = catIdx;
+                    RefreshLeftShopPanel();
+                });
+                _shopCatPillImgs[c] = cBtn.GetComponent<Image>();
+            }
+
+            _shopCatHeaderText = CreateText("ShopCatHdr", _leftShopTabContent.transform, new Vector2(0f, 44f), new Vector2(268f, 20f), "FARBE (1 / 35)", 11, FontStyle.Bold, new Color(0.76f, 0.84f, 0.92f), TextAnchor.MiddleCenter);
+            CreateButton("ShopItemPrev", _leftShopTabContent.transform, new Vector2(-114f, 14f), new Vector2(36f, 30f), "<", 15, new Color(0.20f, 0.23f, 0.29f), Color.white, () =>
+            {
+                var cat = (CosmeticCategory)_shopBrowseCategory;
+                int cnt = CosmeticShopSystem.GetCategoryCount(cat);
+                if (cnt > 0) _shopBrowseIndices[_shopBrowseCategory] = (_shopBrowseIndices[_shopBrowseCategory] - 1 + cnt) % cnt;
+                RefreshLeftShopPanel();
+            });
+            _shopItemNameText = CreateText("ShopItemName", _leftShopTabContent.transform, new Vector2(0f, 14f), new Vector2(182f, 28f), "Kobalt-Blau", 13, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+            _shopItemNameText.resizeTextForBestFit = true;
+            _shopItemNameText.resizeTextMinSize = 9;
+            _shopItemNameText.resizeTextMaxSize = 13;
+            CreateButton("ShopItemNext", _leftShopTabContent.transform, new Vector2(114f, 14f), new Vector2(36f, 30f), ">", 15, new Color(0.20f, 0.23f, 0.29f), Color.white, () =>
+            {
+                var cat = (CosmeticCategory)_shopBrowseCategory;
+                int cnt = CosmeticShopSystem.GetCategoryCount(cat);
+                if (cnt > 0) _shopBrowseIndices[_shopBrowseCategory] = (_shopBrowseIndices[_shopBrowseCategory] + 1) % cnt;
+                RefreshLeftShopPanel();
+            });
+
+            _shopItemDescText = CreateText("ShopItemDesc", _leftShopTabContent.transform, new Vector2(0f, -18f), new Vector2(272f, 24f), "", 10, FontStyle.Normal, new Color(0.74f, 0.80f, 0.88f), TextAnchor.MiddleCenter);
+
+            var itemActBtn = CreateButton("ShopItemAction", _leftShopTabContent.transform, new Vector2(0f, -54f), new Vector2(254f, 36f), "Ausgerüstet", 13, new Color(0.20f, 0.52f, 0.36f), Color.white, () =>
+            {
+                var cat = (CosmeticCategory)_shopBrowseCategory;
+                int idx = _shopBrowseIndices[_shopBrowseCategory];
+                if (CosmeticShopSystem.TryBuyOrSelect(cat, idx))
                 {
                     string pname = _nameInput != null && !string.IsNullOrWhiteSpace(_nameInput.text) ? _nameInput.text.Trim() : PlayerPrefs.GetString("CR_PlayerName", "Spieler_1");
                     NetworkSessionManager.Instance?.NotifyLocalProfileUpdated(pname);
                 }
                 RefreshLeftShopPanel();
             });
-            _shopColorActionImg = colActBtn.GetComponent<Image>();
-            _shopColorActionText = colActBtn.GetComponentInChildren<Text>();
+            _shopItemActionImg = itemActBtn.GetComponent<Image>();
+            _shopItemActionText = itemActBtn.GetComponentInChildren<Text>();
 
-            // Accessory Selector
-            CreateText("AccTitle", leftPanel.transform, new Vector2(0f, -66f), new Vector2(260f, 20f), "ACCESSOIRE", 12, FontStyle.Bold, new Color(0.76f, 0.84f, 0.92f), TextAnchor.MiddleCenter);
-            CreateButton("AccPrev", leftPanel.transform, new Vector2(-106f, -94f), new Vector2(36f, 30f), "<", 15, new Color(0.20f, 0.23f, 0.29f), Color.white, () => { _shopBrowseAccIdx = (_shopBrowseAccIdx - 1 + CosmeticShopSystem.Accessories.Length) % CosmeticShopSystem.Accessories.Length; RefreshLeftShopPanel(); });
-            _shopAccNameText = CreateText("AccName", leftPanel.transform, new Vector2(0f, -94f), new Vector2(168f, 26f), "Keine", 13, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
-            CreateButton("AccNext", leftPanel.transform, new Vector2(106f, -94f), new Vector2(36f, 30f), ">", 15, new Color(0.20f, 0.23f, 0.29f), Color.white, () => { _shopBrowseAccIdx = (_shopBrowseAccIdx + 1) % CosmeticShopSystem.Accessories.Length; RefreshLeftShopPanel(); });
-            var accActBtn = CreateButton("AccAction", leftPanel.transform, new Vector2(0f, -132f), new Vector2(246f, 34f), "Ausgerüstet", 13, new Color(0.20f, 0.52f, 0.36f), Color.white, () =>
+            GameObject loadoutBox = CreateRoundedBox("LoadoutSummaryBg", _leftShopTabContent.transform, new Vector2(0f, -118f), new Vector2(274f, 68f), new Color(0.05f, 0.06f, 0.09f, 0.88f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.06f);
+            _shopLoadoutSummaryText = CreateText("LoadoutSumTxt", loadoutBox.transform, Vector2.zero, new Vector2(260f, 60f), "", 10, FontStyle.Normal, new Color(0.78f, 0.84f, 0.90f), TextAnchor.MiddleCenter);
+
+            CreateText("CoinInfo", _leftShopTabContent.transform, new Vector2(0f, -180f), new Vector2(274f, 38f), "Coins: Match (+15) • Kill (+8) • Sieg (+45)\nRanked-Sieg (+15 bis +105)", 10, FontStyle.Normal, new Color(0.62f, 0.68f, 0.76f), TextAnchor.MiddleCenter);
+
+            // ---------------------------------------------------------------
+            // TAB 1: KISTEN & GAMBLING
+            // ---------------------------------------------------------------
+            _leftCratesTabContent = CreateRoundedBox("LeftCratesTabContent", leftPanel.transform, new Vector2(0f, -32f), new Vector2(296f, 424f), new Color(0.08f, 0.10f, 0.14f, 0.90f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.06f);
+            CreateText("CratesHdr", _leftCratesTabContent.transform, new Vector2(0f, 186f), new Vector2(270f, 24f), "MYSTERY-KISTEN (ZUFALLS-DROPS)", 13, FontStyle.Bold, new Color(0.96f, 0.80f, 0.32f), TextAnchor.MiddleCenter);
+
+            for (int k = 0; k < CosmeticShopSystem.Crates.Length; k++)
             {
-                if (CosmeticShopSystem.TryBuyOrSelectAccessory(_shopBrowseAccIdx))
+                int crateIdx = k;
+                var cr = CosmeticShopSystem.Crates[k];
+                float cy = 144f - k * 42f;
+                Color bgCol = Color.Lerp(new Color(0.14f, 0.16f, 0.22f), cr.accentColor, 0.26f);
+                CreateButton($"CrateBtn_{k}", _leftCratesTabContent.transform, new Vector2(0f, cy), new Vector2(270f, 36f), $"{cr.name}  ({cr.price} Coins)", 12, bgCol, Color.white, () =>
                 {
-                    string pname = _nameInput != null && !string.IsNullOrWhiteSpace(_nameInput.text) ? _nameInput.text.Trim() : PlayerPrefs.GetString("CR_PlayerName", "Spieler_1");
-                    NetworkSessionManager.Instance?.NotifyLocalProfileUpdated(pname);
+                    if (CosmeticShopSystem.TryOpenCrate(crateIdx, out var res))
+                    {
+                        string catLbl = CosmeticShopSystem.GetCategoryDisplayName(res.category);
+                        if (res.isDuplicate)
+                        {
+                            _crateResultText.text = $"DUPLIKAT: {res.itemName} ({catLbl})\n+{res.refundCoins} Coins zurück!";
+                            _crateResultText.color = new Color(0.96f, 0.78f, 0.34f);
+                        }
+                        else
+                        {
+                            _crateResultText.text = $"NEU! {res.itemName} ({catLbl})\nWert: {res.itemPrice} Coins — freigeschaltet!";
+                            _crateResultText.color = new Color(0.38f, 0.96f, 0.62f);
+                            _shopBrowseCategory = (int)res.category;
+                            _shopBrowseIndices[_shopBrowseCategory] = res.itemIndex;
+                        }
+                    }
+                    else
+                    {
+                        _crateResultText.text = $"Zu wenig Coins für {cr.name} ({cr.price})!";
+                        _crateResultText.color = new Color(1f, 0.42f, 0.38f);
+                    }
+                    RefreshLeftShopPanel();
+                });
+            }
+
+            GameObject crateResBg = CreateRoundedBox("CrateResBg", _leftCratesTabContent.transform, new Vector2(0f, 6f), new Vector2(270f, 54f), new Color(0.05f, 0.06f, 0.09f, 0.92f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.08f);
+            _crateResultText = CreateText("CrateResTxt", crateResBg.transform, Vector2.zero, new Vector2(258f, 48f), "Öffne eine Kiste für ein Zufalls-Item!\nDuplikate erstatten 45% in Coins.", 11, FontStyle.Bold, new Color(0.80f, 0.86f, 0.92f), TextAnchor.MiddleCenter);
+
+            CreateText("GambleHdr", _leftCratesTabContent.transform, new Vector2(0f, -42f), new Vector2(270f, 22f), "RISIKO-GAMBLING", 13, FontStyle.Bold, new Color(0.42f, 0.90f, 1f), TextAnchor.MiddleCenter);
+            CreateButton("GambleStakePrev", _leftCratesTabContent.transform, new Vector2(-112f, -76f), new Vector2(36f, 30f), "<", 14, new Color(0.20f, 0.23f, 0.29f), Color.white, () =>
+            {
+                _gambleStakeIdx = (_gambleStakeIdx - 1 + _gambleStakePresets.Length) % _gambleStakePresets.Length;
+                RefreshLeftShopPanel();
+            });
+            _gambleStakeText = CreateText("GambleStakeTxt", _leftCratesTabContent.transform, new Vector2(0f, -76f), new Vector2(180f, 26f), "Einsatz: 250 Coins", 12, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+            CreateButton("GambleStakeNext", _leftCratesTabContent.transform, new Vector2(112f, -76f), new Vector2(36f, 30f), ">", 14, new Color(0.20f, 0.23f, 0.29f), Color.white, () =>
+            {
+                _gambleStakeIdx = (_gambleStakeIdx + 1) % _gambleStakePresets.Length;
+                RefreshLeftShopPanel();
+            });
+
+            CreateButton("CoinFlipBtn", _leftCratesTabContent.transform, new Vector2(-69f, -118f), new Vector2(130f, 36f), "Münzwurf (2x)", 12, new Color(0.22f, 0.50f, 0.80f), Color.white, () =>
+            {
+                int stake = _gambleStakePresets[_gambleStakeIdx];
+                if (CosmeticShopSystem.TryPlayCoinFlip(stake, out bool won, out int delta))
+                {
+                    _gambleResultText.text = won
+                        ? $"KOPF! Gewonnen: +{delta} Coins!"
+                        : $"ZAHL! Verloren: {delta} Coins.";
+                    _gambleResultText.color = won ? new Color(0.38f, 0.96f, 0.58f) : new Color(1f, 0.42f, 0.38f);
+                }
+                else
+                {
+                    _gambleResultText.text = $"Nicht genug Coins für {stake} Einsatz!";
+                    _gambleResultText.color = new Color(1f, 0.56f, 0.32f);
                 }
                 RefreshLeftShopPanel();
             });
-            _shopAccActionImg = accActBtn.GetComponent<Image>();
-            _shopAccActionText = accActBtn.GetComponentInChildren<Text>();
+            CreateButton("VaultSpinBtn", _leftCratesTabContent.transform, new Vector2(69f, -118f), new Vector2(130f, 36f), "Tresor (3.5x)", 12, new Color(0.68f, 0.32f, 0.84f), Color.white, () =>
+            {
+                int stake = _gambleStakePresets[_gambleStakeIdx];
+                if (CosmeticShopSystem.TryPlayVaultSpin(stake, out int multX10, out int delta))
+                {
+                    if (multX10 == 35)
+                    {
+                        _gambleResultText.text = $"JACKPOT 3.5x! +{delta} Coins!";
+                        _gambleResultText.color = new Color(1f, 0.86f, 0.28f);
+                    }
+                    else if (multX10 == 15)
+                    {
+                        _gambleResultText.text = $"TREFFER 1.5x! +{delta} Coins!";
+                        _gambleResultText.color = new Color(0.42f, 0.94f, 0.62f);
+                    }
+                    else
+                    {
+                        _gambleResultText.text = $"TRESOR LEER! {delta} Coins.";
+                        _gambleResultText.color = new Color(1f, 0.42f, 0.38f);
+                    }
+                }
+                else
+                {
+                    _gambleResultText.text = $"Nicht genug Coins für {stake} Einsatz!";
+                    _gambleResultText.color = new Color(1f, 0.56f, 0.32f);
+                }
+                RefreshLeftShopPanel();
+            });
 
-            CreateText("CoinInfo", leftPanel.transform, new Vector2(0f, -186f), new Vector2(276f, 52f), "Coins durch Matches (+15), Kills (+8),\nSiege (+45) & Ranked-Siege (+15 bis +105)", 11, FontStyle.Normal, new Color(0.68f, 0.74f, 0.82f), TextAnchor.MiddleCenter);
+            GameObject gamResBg = CreateRoundedBox("GambleResBg", _leftCratesTabContent.transform, new Vector2(0f, -170f), new Vector2(270f, 48f), new Color(0.05f, 0.06f, 0.09f, 0.92f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.08f);
+            _gambleResultText = CreateText("GambleResTxt", gamResBg.transform, Vector2.zero, new Vector2(258f, 42f), "Münzwurf: 50% auf 2x Gewinn\nTresor: 22% 3.5x  •  28% 1.5x  •  50% Niete", 10, FontStyle.Bold, new Color(0.76f, 0.82f, 0.90f), TextAnchor.MiddleCenter);
+            _leftCratesTabContent.SetActive(false);
 
-            _shopBrowseColorIdx = CosmeticShopSystem.Data.selectedColorIndex;
-            _shopBrowseAccIdx = CosmeticShopSystem.GetSelectedAccessoryIndex();
+            // ---------------------------------------------------------------
+            // TAB 2: COIN-BOOSTER & MATCH-WETTEN
+            // ---------------------------------------------------------------
+            _leftBetsTabContent = CreateRoundedBox("LeftBetsTabContent", leftPanel.transform, new Vector2(0f, -32f), new Vector2(296f, 424f), new Color(0.08f, 0.10f, 0.14f, 0.90f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.06f);
+            CreateText("BoosterHdr", _leftBetsTabContent.transform, new Vector2(0f, 186f), new Vector2(270f, 22f), "COIN-BOOSTER (NÄCHSTES MATCH)", 13, FontStyle.Bold, new Color(0.42f, 0.94f, 0.68f), TextAnchor.MiddleCenter);
+            _boosterStatusText = CreateText("BoosterStatTxt", _leftBetsTabContent.transform, new Vector2(0f, 156f), new Vector2(270f, 26f), "", 11, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+
+            CreateButton("BuyBoost2xBtn", _leftBetsTabContent.transform, new Vector2(0f, 118f), new Vector2(268f, 34f), $"2x Coin-Booster kaufen ({CosmeticShopSystem.Booster2xPrice} Coins)", 12, new Color(0.18f, 0.54f, 0.42f), Color.white, () =>
+            {
+                CosmeticShopSystem.TryBuyBooster(2);
+                RefreshLeftShopPanel();
+            });
+            CreateButton("BuyBoost3xBtn", _leftBetsTabContent.transform, new Vector2(0f, 78f), new Vector2(268f, 34f), $"3x Jackpot-Booster kaufen ({CosmeticShopSystem.Booster3xPrice} Coins)", 12, new Color(0.68f, 0.44f, 0.14f), Color.white, () =>
+            {
+                CosmeticShopSystem.TryBuyBooster(3);
+                RefreshLeftShopPanel();
+            });
+            var boostToggleBtn = CreateButton("ToggleBoostBtn", _leftBetsTabContent.transform, new Vector2(0f, 38f), new Vector2(268f, 30f), "Aktiven Booster wechseln", 11, new Color(0.22f, 0.26f, 0.34f), Color.white, () =>
+            {
+                CosmeticShopSystem.CycleActiveBooster();
+                RefreshLeftShopPanel();
+            });
+            _boosterToggleBtnText = boostToggleBtn.GetComponentInChildren<Text>();
+
+            CreateText("MatchBetHdr", _leftBetsTabContent.transform, new Vector2(0f, -6f), new Vector2(270f, 22f), "MATCH-WETTE (BR, TDM & FFA)", 13, FontStyle.Bold, new Color(1f, 0.80f, 0.28f), TextAnchor.MiddleCenter);
+
+            CreateButton("BetStakePrev", _leftBetsTabContent.transform, new Vector2(-112f, -40f), new Vector2(36f, 30f), "<", 14, new Color(0.20f, 0.23f, 0.29f), Color.white, () =>
+            {
+                int cur = CosmeticShopSystem.Data.matchBetAmount;
+                int idx = System.Array.IndexOf(_matchBetPresets, cur);
+                if (idx < 0) idx = 0;
+                idx = (idx - 1 + _matchBetPresets.Length) % _matchBetPresets.Length;
+                CosmeticShopSystem.SetMatchBet(_matchBetPresets[idx], CosmeticShopSystem.Data.matchBetGoal);
+                RefreshLeftShopPanel();
+            });
+            _betStakeText = CreateText("BetStakeTxt", _leftBetsTabContent.transform, new Vector2(0f, -40f), new Vector2(180f, 26f), "Einsatz: Aus", 12, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+            CreateButton("BetStakeNext", _leftBetsTabContent.transform, new Vector2(112f, -40f), new Vector2(36f, 30f), ">", 14, new Color(0.20f, 0.23f, 0.29f), Color.white, () =>
+            {
+                int cur = CosmeticShopSystem.Data.matchBetAmount;
+                int idx = System.Array.IndexOf(_matchBetPresets, cur);
+                if (idx < 0) idx = 0;
+                idx = (idx + 1) % _matchBetPresets.Length;
+                CosmeticShopSystem.SetMatchBet(_matchBetPresets[idx], CosmeticShopSystem.Data.matchBetGoal);
+                RefreshLeftShopPanel();
+            });
+
+            CreateButton("BetGoalPrev", _leftBetsTabContent.transform, new Vector2(-112f, -80f), new Vector2(36f, 30f), "<", 14, new Color(0.20f, 0.23f, 0.29f), Color.white, () =>
+            {
+                int g = (CosmeticShopSystem.Data.matchBetGoal - 1 + 4) % 4;
+                CosmeticShopSystem.SetMatchBet(CosmeticShopSystem.Data.matchBetAmount, g);
+                RefreshLeftShopPanel();
+            });
+            _betGoalText = CreateText("BetGoalTxt", _leftBetsTabContent.transform, new Vector2(0f, -80f), new Vector2(180f, 26f), "Ziel: Sieg / #1 (2.5x)", 12, FontStyle.Bold, new Color(0.46f, 0.90f, 1f), TextAnchor.MiddleCenter);
+            CreateButton("BetGoalNext", _leftBetsTabContent.transform, new Vector2(112f, -80f), new Vector2(36f, 30f), ">", 14, new Color(0.20f, 0.23f, 0.29f), Color.white, () =>
+            {
+                int g = (CosmeticShopSystem.Data.matchBetGoal + 1) % 4;
+                CosmeticShopSystem.SetMatchBet(CosmeticShopSystem.Data.matchBetAmount, g);
+                RefreshLeftShopPanel();
+            });
+
+            GameObject betSumBg = CreateRoundedBox("BetSummaryBg", _leftBetsTabContent.transform, new Vector2(0f, -148f), new Vector2(270f, 78f), new Color(0.05f, 0.06f, 0.09f, 0.92f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.08f);
+            _betSummaryText = CreateText("BetSumTxt", betSumBg.transform, Vector2.zero, new Vector2(256f, 70f), "", 10, FontStyle.Normal, new Color(0.82f, 0.88f, 0.94f), TextAnchor.MiddleCenter);
+            _leftBetsTabContent.SetActive(false);
+
+            for (int c = 0; c < 7; c++)
+                _shopBrowseIndices[c] = CosmeticShopSystem.GetSelectedIndex((CosmeticCategory)c);
+        }
+
+        private void SwitchLeftTab(int tabIndex)
+        {
+            bool showShop = tabIndex == 0;
+            bool showCrates = tabIndex == 1;
+            bool showBets = tabIndex == 2;
+            if (_leftShopTabContent != null) _leftShopTabContent.SetActive(showShop);
+            if (_leftCratesTabContent != null) _leftCratesTabContent.SetActive(showCrates);
+            if (_leftBetsTabContent != null) _leftBetsTabContent.SetActive(showBets);
+            if (_leftTabShopBtnImg != null) _leftTabShopBtnImg.color = showShop ? new Color(0.28f, 0.56f, 0.86f) : new Color(0.20f, 0.23f, 0.29f);
+            if (_leftTabCratesBtnImg != null) _leftTabCratesBtnImg.color = showCrates ? new Color(0.76f, 0.42f, 0.90f) : new Color(0.20f, 0.23f, 0.29f);
+            if (_leftTabBetsBtnImg != null) _leftTabBetsBtnImg.color = showBets ? new Color(0.90f, 0.60f, 0.16f) : new Color(0.20f, 0.23f, 0.29f);
+            RefreshLeftShopPanel();
         }
 
         private void RefreshLeftShopPanel()
@@ -637,66 +888,147 @@ namespace CircleRoyale
             var data = CosmeticShopSystem.Data;
             _shopCoinsText.text = $"COINS: {data.coins}";
 
-            var colOpt = CosmeticShopSystem.Colors[Mathf.Clamp(_shopBrowseColorIdx, 0, CosmeticShopSystem.Colors.Length - 1)];
-            if (_shopPreviewCircle != null) _shopPreviewCircle.color = colOpt.color;
-            if (_shopColorNameText != null)
+            // Tab 0: Shop
+            for (int c = 0; c < _shopCatPillImgs.Length; c++)
             {
-                _shopColorNameText.text = colOpt.name;
-                _shopColorNameText.color = colOpt.color;
+                if (_shopCatPillImgs[c] != null)
+                    _shopCatPillImgs[c].color = _shopBrowseCategory == c ? new Color(0.28f, 0.58f, 0.88f) : new Color(0.18f, 0.21f, 0.27f);
             }
-            bool colOwned = CosmeticShopSystem.IsColorUnlocked(_shopBrowseColorIdx);
-            bool colEquipped = data.selectedColorIndex == _shopBrowseColorIdx;
-            if (_shopColorActionText != null && _shopColorActionImg != null)
+
+            CosmeticCategory cat = (CosmeticCategory)Mathf.Clamp(_shopBrowseCategory, 0, 6);
+            int total = CosmeticShopSystem.GetCategoryCount(cat);
+            int idx = total > 0 ? Mathf.Clamp(_shopBrowseIndices[_shopBrowseCategory], 0, total - 1) : 0;
+            _shopBrowseIndices[_shopBrowseCategory] = idx;
+            var opt = CosmeticShopSystem.GetOption(cat, idx);
+
+            if (_shopCatHeaderText != null)
+                _shopCatHeaderText.text = $"{CosmeticShopSystem.GetCategoryDisplayName(cat).ToUpper()}  ({idx + 1} / {total})";
+
+            if (_shopItemNameText != null)
             {
-                if (colEquipped) { _shopColorActionText.text = "Ausgerüstet"; _shopColorActionImg.color = new Color(0.18f, 0.54f, 0.38f); }
-                else if (colOwned) { _shopColorActionText.text = "Auswählen"; _shopColorActionImg.color = new Color(0.26f, 0.50f, 0.82f); }
+                _shopItemNameText.text = opt.name;
+                _shopItemNameText.color = opt.primaryColor;
+            }
+            if (_shopItemDescText != null)
+                _shopItemDescText.text = opt.description;
+
+            bool showPlayerPreview = cat == CosmeticCategory.Color || cat == CosmeticCategory.Accessory;
+            if (_shopPreviewPlayerGroup != null) _shopPreviewPlayerGroup.SetActive(showPlayerPreview);
+            if (_shopPreviewFxIcon != null) _shopPreviewFxIcon.enabled = !showPlayerPreview;
+
+            if (showPlayerPreview)
+            {
+                int prevColorIdx = cat == CosmeticCategory.Color ? idx : data.selectedColorIndex;
+                int prevAccIdx = cat == CosmeticCategory.Accessory ? idx : CosmeticShopSystem.GetSelectedAccessoryIndex();
+                if (_shopPreviewCircle != null)
+                    _shopPreviewCircle.color = CosmeticShopSystem.Colors[Mathf.Clamp(prevColorIdx, 0, CosmeticShopSystem.Colors.Length - 1)].color;
+                if (_shopPreviewAcc != null)
+                {
+                    _shopPreviewAcc.enabled = prevAccIdx > 0;
+                    _shopPreviewAcc.color = Color.white;
+                    if (prevAccIdx > 0)
+                        _shopPreviewAcc.sprite = ProceduralAssetFactory.GetAccessoryPreviewSprite(prevAccIdx);
+                    RectTransform rt = _shopPreviewAcc.rectTransform;
+                    rt.localRotation = Quaternion.identity;
+                    if (_browseIdxIsFullAura(prevAccIdx))
+                    {
+                        rt.anchoredPosition = Vector2.zero;
+                        rt.sizeDelta = new Vector2(52f, 52f);
+                    }
+                    else if (prevAccIdx == 2 || prevAccIdx == 11 || prevAccIdx == 22 || prevAccIdx == 30)
+                    {
+                        rt.anchoredPosition = new Vector2(0f, 5f);
+                        rt.sizeDelta = new Vector2(32f, 22f);
+                    }
+                    else
+                    {
+                        rt.anchoredPosition = new Vector2(0f, 19f);
+                        rt.sizeDelta = new Vector2(30f, 30f);
+                    }
+                }
+            }
+            else if (_shopPreviewFxIcon != null)
+            {
+                _shopPreviewFxIcon.sprite = ProceduralAssetFactory.GetCosmeticPreviewSprite(cat, idx);
+                _shopPreviewFxIcon.color = Color.white;
+            }
+
+            bool owned = CosmeticShopSystem.IsUnlocked(cat, idx);
+            bool equipped = CosmeticShopSystem.GetSelectedIndex(cat) == idx;
+            if (_shopItemActionText != null && _shopItemActionImg != null)
+            {
+                if (equipped) { _shopItemActionText.text = "Ausgerüstet"; _shopItemActionImg.color = new Color(0.18f, 0.54f, 0.38f); }
+                else if (owned) { _shopItemActionText.text = "Auswählen"; _shopItemActionImg.color = new Color(0.26f, 0.50f, 0.82f); }
                 else
                 {
-                    _shopColorActionText.text = $"Kaufen ({colOpt.price} Coins)";
-                    _shopColorActionImg.color = data.coins >= colOpt.price ? new Color(0.84f, 0.58f, 0.16f) : new Color(0.32f, 0.24f, 0.24f);
+                    _shopItemActionText.text = $"Kaufen ({opt.price} Coins)";
+                    _shopItemActionImg.color = data.coins >= opt.price ? new Color(0.84f, 0.58f, 0.16f) : new Color(0.32f, 0.24f, 0.24f);
                 }
             }
 
-            var accOpt = CosmeticShopSystem.Accessories[Mathf.Clamp(_shopBrowseAccIdx, 0, CosmeticShopSystem.Accessories.Length - 1)];
-            if (_shopAccNameText != null)
+            if (_shopLoadoutSummaryText != null)
             {
-                _shopAccNameText.text = accOpt.name;
-                _shopAccNameText.color = accOpt.previewColor;
+                string colN = CosmeticShopSystem.GetOption(CosmeticCategory.Color, CosmeticShopSystem.GetSelectedIndex(CosmeticCategory.Color)).name;
+                string accN = CosmeticShopSystem.GetOption(CosmeticCategory.Accessory, CosmeticShopSystem.GetSelectedIndex(CosmeticCategory.Accessory)).name;
+                string kfxN = CosmeticShopSystem.GetOption(CosmeticCategory.KillFx, CosmeticShopSystem.GetSelectedIndex(CosmeticCategory.KillFx)).name;
+                string trlN = CosmeticShopSystem.GetOption(CosmeticCategory.RunTrail, CosmeticShopSystem.GetSelectedIndex(CosmeticCategory.RunTrail)).name;
+                string dshN = CosmeticShopSystem.GetOption(CosmeticCategory.DashTrail, CosmeticShopSystem.GetSelectedIndex(CosmeticCategory.DashTrail)).name;
+                string chN = CosmeticShopSystem.GetOption(CosmeticCategory.Crosshair, CosmeticShopSystem.GetSelectedIndex(CosmeticCategory.Crosshair)).name;
+                string trcN = CosmeticShopSystem.GetOption(CosmeticCategory.Tracer, CosmeticShopSystem.GetSelectedIndex(CosmeticCategory.Tracer)).name;
+                _shopLoadoutSummaryText.text = $"Aktiv: {colN} • {accN}\nKill: {kfxN} • Trail: {trlN}\nDash: {dshN} • Kreuz: {chN}\nTracer: {trcN}";
             }
-            if (_shopPreviewAcc != null)
+
+            // Tab 1: Gambling stake
+            if (_gambleStakeText != null)
             {
-                _shopPreviewAcc.enabled = _shopBrowseAccIdx > 0;
-                _shopPreviewAcc.color = Color.white;
-                if (_shopBrowseAccIdx > 0)
-                    _shopPreviewAcc.sprite = ProceduralAssetFactory.GetAccessoryPreviewSprite(_shopBrowseAccIdx);
-                RectTransform rt = _shopPreviewAcc.rectTransform;
-                rt.localRotation = Quaternion.identity;
-                if (_browseIdxIsFullAura(_shopBrowseAccIdx))
+                int stake = _gambleStakePresets[Mathf.Clamp(_gambleStakeIdx, 0, _gambleStakePresets.Length - 1)];
+                _gambleStakeText.text = $"Einsatz: {stake} Coins";
+                _gambleStakeText.color = data.coins >= stake ? Color.white : new Color(1f, 0.45f, 0.40f);
+            }
+
+            // Tab 2: Boosters & Match Bet
+            if (_boosterStatusText != null)
+            {
+                int activeMult = CosmeticShopSystem.GetEffectiveBoosterMultiplier();
+                string activeLabel = activeMult > 1 ? $"{activeMult}x AKTIV" : "Aus";
+                _boosterStatusText.text = $"Status: {activeLabel}  •  Vorrat: {data.booster2xCharges}× (2x)  |  {data.booster3xCharges}× (3x)";
+                _boosterStatusText.color = activeMult == 3 ? new Color(1f, 0.84f, 0.28f) : (activeMult == 2 ? new Color(0.42f, 0.96f, 0.68f) : new Color(0.84f, 0.88f, 0.92f));
+            }
+            if (_boosterToggleBtnText != null)
+            {
+                int activeMult = CosmeticShopSystem.GetEffectiveBoosterMultiplier();
+                _boosterToggleBtnText.text = activeMult > 1 ? $"Aktiver Booster: {activeMult}x (Klick = Wechseln)" : "Booster aktivieren / wechseln";
+            }
+
+            if (_betStakeText != null)
+            {
+                int bet = data.matchBetAmount;
+                _betStakeText.text = bet > 0 ? $"Einsatz: {bet} Coins" : "Einsatz: Aus (0 Coins)";
+                _betStakeText.color = bet == 0 ? new Color(0.76f, 0.80f, 0.86f) : (data.coins >= bet ? new Color(1f, 0.86f, 0.30f) : new Color(1f, 0.42f, 0.38f));
+            }
+            if (_betGoalText != null)
+                _betGoalText.text = $"Ziel: {CosmeticShopSystem.GetBetGoalLabel(data.matchBetGoal)}";
+
+            if (_betSummaryText != null)
+            {
+                int bet = data.matchBetAmount;
+                bool isTdm = _selectedTdmTeams == 2 || _selectedTdmTeams == 4;
+                if (bet <= 0)
                 {
-                    rt.anchoredPosition = Vector2.zero;
-                    rt.sizeDelta = new Vector2(58f, 58f);
+                    _betSummaryText.text = "Keine Match-Wette aktiv.\nWähle Einsatz & Ziel für Bonus-Coins!";
+                    _betSummaryText.color = new Color(0.74f, 0.80f, 0.88f);
                 }
-                else if (_shopBrowseAccIdx == 2 || _shopBrowseAccIdx == 11 || _shopBrowseAccIdx == 22 || _shopBrowseAccIdx == 30)
+                else if (data.coins < bet)
                 {
-                    rt.anchoredPosition = new Vector2(0f, 6f);
-                    rt.sizeDelta = new Vector2(36f, 24f);
+                    _betSummaryText.text = $"Zu wenig Coins für {bet} Einsatz!\nDie Wette wird beim Start sonst zurückgesetzt.";
+                    _betSummaryText.color = new Color(1f, 0.45f, 0.40f);
                 }
                 else
                 {
-                    rt.anchoredPosition = new Vector2(0f, 22f);
-                    rt.sizeDelta = new Vector2(34f, 34f);
-                }
-            }
-            bool accOwned = CosmeticShopSystem.IsAccessoryUnlocked(_shopBrowseAccIdx);
-            bool accEquipped = data.selectedAccessoryIndex == _shopBrowseAccIdx;
-            if (_shopAccActionText != null && _shopAccActionImg != null)
-            {
-                if (accEquipped) { _shopAccActionText.text = "Ausgerüstet"; _shopAccActionImg.color = new Color(0.18f, 0.54f, 0.38f); }
-                else if (accOwned) { _shopAccActionText.text = "Auswählen"; _shopAccActionImg.color = new Color(0.26f, 0.50f, 0.82f); }
-                else
-                {
-                    _shopAccActionText.text = $"Kaufen ({accOpt.price} Coins)";
-                    _shopAccActionImg.color = data.coins >= accOpt.price ? new Color(0.84f, 0.58f, 0.16f) : new Color(0.32f, 0.24f, 0.24f);
+                    float mult = CosmeticShopSystem.GetBetMultiplier(data.matchBetGoal, isTdm);
+                    int payout = Mathf.RoundToInt(bet * mult);
+                    _betSummaryText.text = $"Einsatz: {bet} Coins  →  Auszahlung: {payout} Coins ({mult:0.0}x)\nWird beim Match-Start eingesetzt & bei Erfolg ausgezahlt!";
+                    _betSummaryText.color = new Color(0.46f, 0.96f, 0.66f);
                 }
             }
         }
@@ -1196,6 +1528,11 @@ namespace CircleRoyale
             _crosshairRoot.sizeDelta = new Vector2(40, 40);
 
             _chDotImg = CreateCrosshairPiece("Dot", _crosshairRoot, Vector2.zero, new Vector2(3.5f, 3.5f), ProceduralAssetFactory.UiRoundedPillSprite);
+            GameObject ringGo = CreateBox("Ring", _crosshairRoot, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(28f, 28f), new Color(1f, 1f, 1f, 0.9f));
+            _chRingImg = ringGo.GetComponent<Image>();
+            _chRingImg.sprite = ProceduralAssetFactory.CircleOutlineSprite;
+            _chRingImg.raycastTarget = false;
+            _chRingImg.enabled = false;
             _chTop = CreateCrosshairPiece("Top", _crosshairRoot, new Vector2(0, 10), new Vector2(2.5f, 9f), ProceduralAssetFactory.UiRoundedPillSprite).rectTransform;
             _chBottom = CreateCrosshairPiece("Bottom", _crosshairRoot, new Vector2(0, -10), new Vector2(2.5f, 9f), ProceduralAssetFactory.UiRoundedPillSprite).rectTransform;
             _chLeft = CreateCrosshairPiece("Left", _crosshairRoot, new Vector2(-10, 0), new Vector2(9f, 2.5f), ProceduralAssetFactory.UiRoundedPillSprite).rectTransform;
@@ -2196,12 +2533,19 @@ namespace CircleRoyale
             _endPanel.SetActive(true);
 
             bool isTdmEnd = GameManager.Instance != null && GameManager.Instance.IsTdmMode;
+            string boostTag = CosmeticShopSystem.LastBoosterUsed > 1 ? $" ({CosmeticShopSystem.LastBoosterUsed}x Boost)" : "";
+            string betTag = CosmeticShopSystem.LastBetStake > 0
+                ? (CosmeticShopSystem.LastBetWon ? $" • Wette +{CosmeticShopSystem.LastBetPayout}!" : $" • Wette -{CosmeticShopSystem.LastBetStake}")
+                : "";
+            string coinTag = CosmeticShopSystem.LastEarnedCoins > 0
+                ? $"  •  +{CosmeticShopSystem.LastEarnedCoins} Coins{boostTag}{betTag}"
+                : (!string.IsNullOrEmpty(betTag) ? $"  •  0 Coins{betTag}" : "");
+
             if (victory)
             {
                 _endBannerImg.color = new Color(0.96f, 0.70f, 0.16f);
                 _endTitleText.text = isTdmEnd ? "TEAM-SIEG!" : "VICTORY ROYALE!";
                 _endTitleText.color = new Color(0.08f, 0.08f, 0.10f);
-                string coinTag = CosmeticShopSystem.LastEarnedCoins > 0 ? $"  •  +{CosmeticShopSystem.LastEarnedCoins} Coins" : "";
                 _endSubtitleText.text = isTdmEnd
                     ? $"{(string.IsNullOrEmpty(killerName) ? "Dein Team" : killerName)} erreicht {GameManager.TdmKillTarget} Kills!{coinTag}"
                     : $"Platz #1  —  Du hast den Untergrund dominiert!{coinTag}";
@@ -2214,7 +2558,6 @@ namespace CircleRoyale
                 _endBannerImg.color = new Color(0.72f, 0.22f, 0.24f);
                 _endTitleText.text = $"PLATZ #{placement}";
                 _endTitleText.color = Color.white;
-                string coinTag = CosmeticShopSystem.LastEarnedCoins > 0 ? $"  •  +{CosmeticShopSystem.LastEarnedCoins} Coins" : "";
                 _endSubtitleText.text = isTdmEnd
                     ? $"{(string.IsNullOrEmpty(killerName) ? "Gegnerteam" : killerName)} gewinnt mit {GameManager.TdmKillTarget} Kills!{coinTag}"
                     : (string.IsNullOrEmpty(killerName) ? "Im Sturm eliminiert" : $"Eliminiert von {killerName}") + coinTag;
@@ -3389,22 +3732,57 @@ namespace CircleRoyale
             }
 
             _crosshairCurrentGap = Mathf.Lerp(_crosshairCurrentGap, targetGap, Time.deltaTime * 18f);
-            if (_chTop != null) _chTop.anchoredPosition = new Vector2(0f, _crosshairCurrentGap);
-            if (_chBottom != null) _chBottom.anchoredPosition = new Vector2(0f, -_crosshairCurrentGap);
-            if (_chLeft != null) _chLeft.anchoredPosition = new Vector2(-_crosshairCurrentGap, 0f);
-            if (_chRight != null) _chRight.anchoredPosition = new Vector2(_crosshairCurrentGap, 0f);
 
+            int chStyle = CosmeticShopSystem.GetSelectedCrosshairIndex();
+            bool showDot = chStyle != 2;
+            bool showTicks = chStyle != 1 && chStyle != 3;
+            bool showRing = chStyle == 3 || chStyle == 6 || chStyle == 8;
+            bool isXRot = chStyle == 4 || chStyle == 8;
+            bool isBracketBox = chStyle == 5;
+
+            _crosshairRoot.localRotation = isXRot ? Quaternion.Euler(0f, 0f, 45f) : Quaternion.identity;
+
+            float tickGap = chStyle == 6 ? _crosshairCurrentGap * 1.45f : _crosshairCurrentGap;
+            Vector2 vSize = isBracketBox ? new Vector2(11f, 2.5f) : (chStyle == 7 ? new Vector2(1.7f, 14f) : (chStyle == 6 ? new Vector2(2.5f, 6f) : new Vector2(2.5f, 9f)));
+            Vector2 hSize = isBracketBox ? new Vector2(2.5f, 11f) : (chStyle == 7 ? new Vector2(14f, 1.7f) : (chStyle == 6 ? new Vector2(6f, 2.5f) : new Vector2(9f, 2.5f)));
+
+            if (_chTop != null) { _chTop.anchoredPosition = new Vector2(0f, tickGap); _chTop.sizeDelta = vSize; }
+            if (_chBottom != null) { _chBottom.anchoredPosition = new Vector2(0f, -tickGap); _chBottom.sizeDelta = vSize; }
+            if (_chLeft != null) { _chLeft.anchoredPosition = new Vector2(-tickGap, 0f); _chLeft.sizeDelta = hSize; }
+            if (_chRight != null) { _chRight.anchoredPosition = new Vector2(tickGap, 0f); _chRight.sizeDelta = hSize; }
+
+            if (_chRingImg != null)
+            {
+                _chRingImg.enabled = showRing;
+                float ringDiameter = Mathf.Clamp(_crosshairCurrentGap * 2.5f, 18f, 76f);
+                _chRingImg.rectTransform.sizeDelta = new Vector2(ringDiameter, ringDiameter);
+            }
+
+            Color styleBaseCol = CosmeticShopSystem.CrosshairOptions[chStyle].primaryColor;
             Color chColor = _crosshairHitTintTimer > 0f
                 ? _crosshairHitTintCol
                 : (_boundPlayer.IsReloading ? new Color(0.96f, 0.78f, 0.24f, 0.92f)
                 : (_boundPlayer.IsHealing ? new Color(0.32f, 0.92f, 0.52f, 0.92f)
                 : (emptyMag ? new Color(0.96f, 0.32f, 0.28f, 0.92f)
-                : new Color(0.96f, 0.98f, 1.0f, 0.94f))));
+                : new Color(styleBaseCol.r, styleBaseCol.g, styleBaseCol.b, 0.95f))));
 
-            if (_chDotImg != null) _chDotImg.color = chColor;
+            if (_chDotImg != null)
+            {
+                _chDotImg.enabled = showDot;
+                float dotSz = chStyle == 1 ? 5.5f : (chStyle == 7 ? 2.5f : 3.5f);
+                _chDotImg.rectTransform.sizeDelta = new Vector2(dotSz, dotSz);
+                _chDotImg.color = chColor;
+            }
+            if (_chRingImg != null && showRing)
+                _chRingImg.color = chColor;
+
             for (int i = 0; i < _chTickImgs.Length; i++)
             {
-                if (_chTickImgs[i] != null) _chTickImgs[i].color = chColor;
+                if (_chTickImgs[i] != null)
+                {
+                    _chTickImgs[i].enabled = showTicks;
+                    _chTickImgs[i].color = chColor;
+                }
             }
         }
 

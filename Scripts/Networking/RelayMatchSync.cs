@@ -242,14 +242,18 @@ namespace CircleRoyale
             NetworkSessionManager.Instance?.ApplyClientLobbyInfo(count, names, (TeamMode)hostModeByte, hostFfaByte != 0, hostTdmByte);
         }
 
-        public void SendClientHello(string playerName, int colorIndex = 0, int accessoryIndex = 0, int rankedTier = -1)
+        public void SendClientHello(string playerName, int colorIndex = 0, int accessoryIndex = 0, int rankedTier = -1, int killFxIndex = 0, int runTrailIndex = 0, int dashTrailIndex = 0, int tracerIndex = 0)
         {
             if (IsServer || !IsConnected) return;
-            using var writer = new FastBufferWriter(80, Allocator.Temp);
+            using var writer = new FastBufferWriter(88, Allocator.Temp);
             writer.WriteValueSafe(new FixedString64Bytes(SafeTruncate(playerName ?? "Spieler", 40)));
             writer.WriteValueSafe((byte)Mathf.Clamp(colorIndex, 0, 255));
             writer.WriteValueSafe((byte)Mathf.Clamp(accessoryIndex, 0, 255));
             writer.WriteValueSafe((sbyte)Mathf.Clamp(rankedTier, -1, 6));
+            writer.WriteValueSafe((byte)Mathf.Clamp(killFxIndex, 0, 255));
+            writer.WriteValueSafe((byte)Mathf.Clamp(runTrailIndex, 0, 255));
+            writer.WriteValueSafe((byte)Mathf.Clamp(dashTrailIndex, 0, 255));
+            writer.WriteValueSafe((byte)Mathf.Clamp(tracerIndex, 0, 255));
             NetworkManager.Singleton.CustomMessagingManager.SendNamedMessage(MsgClientHello, NetworkManager.ServerClientId, writer, NetworkDelivery.Reliable);
         }
 
@@ -260,7 +264,11 @@ namespace CircleRoyale
             reader.ReadValueSafe(out byte colorIdx);
             reader.ReadValueSafe(out byte accIdx);
             reader.ReadValueSafe(out sbyte rankedTier);
-            NetworkSessionManager.Instance?.RegisterClientProfile(senderClientId, fs.ToString(), colorIdx, accIdx, rankedTier);
+            reader.ReadValueSafe(out byte killFxIdx);
+            reader.ReadValueSafe(out byte runTrailIdx);
+            reader.ReadValueSafe(out byte dashTrailIdx);
+            reader.ReadValueSafe(out byte tracerIdx);
+            NetworkSessionManager.Instance?.RegisterClientProfile(senderClientId, fs.ToString(), colorIdx, accIdx, rankedTier, killFxIdx, runTrailIdx, dashTrailIdx, tracerIdx);
         }
 
         public void StartMatchClientRpc(int mapSeed, int difficultyInt, int teamModeInt, int humanTeamIndex, ulong[] clientIds, bool isFfa = false, int tdmTeams = 0)
@@ -269,7 +277,7 @@ namespace CircleRoyale
             int count = clientIds != null ? clientIds.Length : 0;
             var net = NetworkSessionManager.Instance;
             ItemCustomizationSystem.GetLocalMasks(WeaponDatabase.Instance.weapons, out ulong disabledWLo, out ulong disabledWHi, out byte disabledRMask);
-            using var writer = new FastBufferWriter(64 + count * 84, Allocator.Temp);
+            using var writer = new FastBufferWriter(64 + count * 92, Allocator.Temp);
             writer.WriteValueSafe(mapSeed);
             writer.WriteValueSafe(difficultyInt);
             writer.WriteValueSafe(teamModeInt);
@@ -290,6 +298,10 @@ namespace CircleRoyale
                 writer.WriteValueSafe((byte)(hasProf ? Mathf.Clamp(prof.colorIndex, 0, 255) : 0));
                 writer.WriteValueSafe((byte)(hasProf ? Mathf.Clamp(prof.accessoryIndex, 0, 255) : 0));
                 writer.WriteValueSafe((sbyte)(hasProf ? Mathf.Clamp(prof.rankedTier, -1, 6) : -1));
+                writer.WriteValueSafe((byte)(hasProf ? Mathf.Clamp(prof.killFxIndex, 0, 255) : 0));
+                writer.WriteValueSafe((byte)(hasProf ? Mathf.Clamp(prof.runTrailIndex, 0, 255) : 0));
+                writer.WriteValueSafe((byte)(hasProf ? Mathf.Clamp(prof.dashTrailIndex, 0, 255) : 0));
+                writer.WriteValueSafe((byte)(hasProf ? Mathf.Clamp(prof.tracerIndex, 0, 255) : 0));
             }
 
             SendToAllRemoteClients(MsgStartMatch, writer, NetworkDelivery.Reliable);
@@ -317,12 +329,20 @@ namespace CircleRoyale
                 reader.ReadValueSafe(out byte colIdx);
                 reader.ReadValueSafe(out byte accIdx);
                 reader.ReadValueSafe(out sbyte rTier);
+                reader.ReadValueSafe(out byte killFxIdx);
+                reader.ReadValueSafe(out byte runTrailIdx);
+                reader.ReadValueSafe(out byte dashTrailIdx);
+                reader.ReadValueSafe(out byte tracerIdx);
                 profiles[i] = new NetworkSessionManager.ClientProfile
                 {
                     displayName = nameFs.ToString(),
                     colorIndex = colIdx,
                     accessoryIndex = accIdx,
-                    rankedTier = rTier
+                    rankedTier = rTier,
+                    killFxIndex = killFxIdx,
+                    runTrailIndex = runTrailIdx,
+                    dashTrailIndex = dashTrailIdx,
+                    tracerIndex = tracerIdx
                 };
             }
             ItemCustomizationSystem.ApplyMatchOverrideFromMasks(WeaponDatabase.Instance.weapons, disabledWLo, disabledWHi, disabledRMask);

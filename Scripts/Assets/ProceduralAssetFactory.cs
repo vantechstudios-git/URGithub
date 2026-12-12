@@ -63,6 +63,7 @@ namespace CircleRoyale
         public static Sprite UiShineSweepSprite => GetOrCreateShineSweep("UI_ShineSweep_128", 128);
         public static Sprite UiCrownSprite => GetOrCreateCrown("UI_Crown_64", 64);
         public static Sprite GetAccessoryPreviewSprite(int accIdx) => GetOrCreateAccessorySprite(accIdx);
+        public static Sprite GetCosmeticPreviewSprite(CosmeticCategory cat, int idx) => GetOrCreateCosmeticPreviewSprite(cat, idx);
         public static Sprite BlackWhiteAuraSprite => GetOrCreateBlackWhiteAura("BW_Aura_64", 64);
         public static Sprite BlackWhiteBarSprite => GetOrCreateBlackWhiteBar("BW_Bar_64x8", 64, 8);
 
@@ -2432,6 +2433,174 @@ namespace CircleRoyale
             tex.Apply();
             Sprite sp = Sprite.Create(tex, new Rect(0, 0, sz, sz), new Vector2(0.5f, 0.5f), sz);
             _accCache[accIdx] = sp;
+            return sp;
+        }
+
+        private static readonly Dictionary<string, Sprite> _cosmeticPrevCache = new Dictionary<string, Sprite>();
+
+        private static Sprite GetOrCreateCosmeticPreviewSprite(CosmeticCategory cat, int idx)
+        {
+            string key = $"{(int)cat}_{idx}";
+            if (_cosmeticPrevCache.TryGetValue(key, out var cached) && cached != null) return cached;
+
+            const int sz = 64;
+            Texture2D tex = CreateTex(sz, sz);
+            Color[] px = new Color[sz * sz];
+
+            void Plot(int x, int y, Color c)
+            {
+                if (x < 0 || x >= sz || y < 0 || y >= sz) return;
+                px[y * sz + x] = c;
+            }
+            void FillCircle(float cx, float cy, float r, Color c)
+            {
+                int x0 = Mathf.Max(0, Mathf.FloorToInt(cx - r));
+                int x1 = Mathf.Min(sz - 1, Mathf.CeilToInt(cx + r));
+                int y0 = Mathf.Max(0, Mathf.FloorToInt(cy - r));
+                int y1 = Mathf.Min(sz - 1, Mathf.CeilToInt(cy + r));
+                for (int y = y0; y <= y1; y++)
+                    for (int x = x0; x <= x1; x++)
+                    {
+                        float d = Vector2.Distance(new Vector2(x, y), new Vector2(cx, cy));
+                        if (d <= r)
+                        {
+                            float a = Mathf.Clamp01((r - d) * 1.4f + 0.35f) * c.a;
+                            Color prev = px[y * sz + x];
+                            px[y * sz + x] = new Color(
+                                Mathf.Lerp(prev.r, c.r, a),
+                                Mathf.Lerp(prev.g, c.g, a),
+                                Mathf.Lerp(prev.b, c.b, a),
+                                Mathf.Max(prev.a, a));
+                        }
+                    }
+            }
+            void FillRect(int x0, int y0, int x1, int y1, Color c)
+            {
+                for (int y = Mathf.Max(0, y0); y <= Mathf.Min(sz - 1, y1); y++)
+                    for (int x = Mathf.Max(0, x0); x <= Mathf.Min(sz - 1, x1); x++)
+                        px[y * sz + x] = c;
+            }
+            void DrawRing(float cx, float cy, float rIn, float rOut, Color c)
+            {
+                for (int y = 0; y < sz; y++)
+                    for (int x = 0; x < sz; x++)
+                    {
+                        float d = Vector2.Distance(new Vector2(x, y), new Vector2(cx, cy));
+                        if (d >= rIn && d <= rOut) px[y * sz + x] = c;
+                    }
+            }
+
+            var opt = CosmeticShopSystem.GetOption(cat, idx);
+            Color c1 = opt.primaryColor;
+            Color c2 = opt.secondaryColor;
+
+            switch (cat)
+            {
+                case CosmeticCategory.KillFx:
+                    DrawRing(32f, 32f, 20f, 24f, c1);
+                    DrawRing(32f, 32f, 11f, 14f, c2);
+                    for (int k = 0; k < 8; k++)
+                    {
+                        float ang = k * 45f * Mathf.Deg2Rad;
+                        Color sc = k % 2 == 0 ? c1 : c2;
+                        FillCircle(32f + Mathf.Cos(ang) * 25f, 32f + Mathf.Sin(ang) * 25f, 3.6f, sc);
+                    }
+                    FillCircle(32f, 32f, 6f, idx == 9 ? new Color(0.06f, 0.03f, 0.10f) : c2);
+                    break;
+
+                case CosmeticCategory.RunTrail:
+                    for (int i = 0; i < 6; i++)
+                    {
+                        float t = i / 5f;
+                        Color tc = idx == 10 ? Color.HSVToRGB(t * 0.85f, 0.95f, 1f) : Color.Lerp(c2, c1, t);
+                        float cx = 12f + t * 38f;
+                        float cy = 22f + Mathf.Sin(t * 4.5f) * 9f;
+                        FillCircle(cx, cy, Mathf.Lerp(3.2f, 7.5f, t), tc);
+                    }
+                    break;
+
+                case CosmeticCategory.DashTrail:
+                    for (int i = 0; i < 4; i++)
+                    {
+                        float t = i / 3f;
+                        Color dc = Color.Lerp(c2, c1, t);
+                        dc.a = Mathf.Lerp(0.32f, 0.95f, t);
+                        FillCircle(14f + t * 32f, 32f, 8f + t * 5f, dc);
+                    }
+                    FillRect(14, 30, 50, 34, c2);
+                    break;
+
+                case CosmeticCategory.Crosshair:
+                {
+                    if (idx == 1) // Präzisions-Punkt
+                    {
+                        FillCircle(32f, 32f, 5.5f, c1);
+                    }
+                    else if (idx == 3 || idx == 6 || idx == 8) // Ring styles
+                    {
+                        DrawRing(32f, 32f, 16f, 20f, c1);
+                        if (idx == 6) DrawRing(32f, 32f, 9f, 12f, c2);
+                        FillCircle(32f, 32f, 3.2f, c2);
+                        if (idx == 8)
+                        {
+                            for (int s = -18; s <= 18; s++)
+                            {
+                                if (Mathf.Abs(s) < 7) continue;
+                                Plot(32 + s, 32 + s, c2); Plot(32 + s, 32 - s, c2);
+                                Plot(32 + s, 33 + s, c2); Plot(32 + s, 31 - s, c2);
+                            }
+                        }
+                    }
+                    else if (idx == 4) // X-Jäger
+                    {
+                        for (int s = -20; s <= 20; s++)
+                        {
+                            if (Mathf.Abs(s) < 6) continue;
+                            FillRect(31 + s, 31 + s, 33 + s, 33 + s, c1);
+                            FillRect(31 + s, 31 - s, 33 + s, 33 - s, c1);
+                        }
+                        FillCircle(32f, 32f, 3f, c2);
+                    }
+                    else if (idx == 5) // Neon-Viereck
+                    {
+                        FillRect(14, 14, 50, 17, c1);
+                        FillRect(14, 47, 50, 50, c1);
+                        FillRect(14, 14, 17, 50, c1);
+                        FillRect(47, 14, 50, 50, c1);
+                        FillCircle(32f, 32f, 3f, c2);
+                    }
+                    else // Standard / Offenes Kreuz / Laser-Sniper
+                    {
+                        int thick = idx == 7 ? 1 : 2;
+                        FillRect(32 - thick, 40, 32 + thick, 54, c1);
+                        FillRect(32 - thick, 10, 32 + thick, 24, c1);
+                        FillRect(10, 32 - thick, 24, 32 + thick, c1);
+                        FillRect(40, 32 - thick, 54, 32 + thick, c1);
+                        if (idx != 2) FillCircle(32f, 32f, 3f, c2);
+                    }
+                    break;
+                }
+
+                case CosmeticCategory.Tracer:
+                    for (int x = 8; x <= 54; x++)
+                    {
+                        float t = (x - 8f) / 46f;
+                        Color tc = idx == 9 ? Color.HSVToRGB(t * 0.9f, 0.95f, 1f) : Color.Lerp(c2, c1, t);
+                        int halfH = Mathf.RoundToInt(Mathf.Lerp(1.5f, 5.5f, t));
+                        FillRect(x, 32 - halfH, x, 32 + halfH, tc);
+                    }
+                    FillCircle(53f, 32f, 6f, Color.white);
+                    break;
+
+                default:
+                    FillCircle(32f, 32f, 14f, c1);
+                    break;
+            }
+
+            tex.SetPixels(px);
+            tex.Apply();
+            Sprite sp = Sprite.Create(tex, new Rect(0, 0, sz, sz), new Vector2(0.5f, 0.5f), sz);
+            _cosmeticPrevCache[key] = sp;
             return sp;
         }
     }

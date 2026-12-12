@@ -5,14 +5,51 @@ using UnityEngine;
 
 namespace CircleRoyale
 {
+    public enum CosmeticCategory
+    {
+        Color = 0,
+        Accessory = 1,
+        KillFx = 2,
+        RunTrail = 3,
+        DashTrail = 4,
+        Crosshair = 5,
+        Tracer = 6
+    }
+
+    public enum MatchBetGoal
+    {
+        WinOrFirst = 0,
+        TopThree = 1,
+        Kills5 = 2,
+        Kills10 = 3
+    }
+
     [Serializable]
     public class CosmeticSaveData
     {
         public int coins = 0;
         public int selectedColorIndex = 0;
         public int selectedAccessoryIndex = 0;
+        public int selectedKillFxIndex = 0;
+        public int selectedTrailIndex = 0;
+        public int selectedDashIndex = 0;
+        public int selectedCrosshairIndex = 0;
+        public int selectedTracerIndex = 0;
+
         public List<int> unlockedColors = new List<int> { 0 };
         public List<int> unlockedAccessories = new List<int> { 0 };
+        public List<int> unlockedKillFx = new List<int> { 0 };
+        public List<int> unlockedTrails = new List<int> { 0 };
+        public List<int> unlockedDashes = new List<int> { 0 };
+        public List<int> unlockedCrosshairs = new List<int> { 0 };
+        public List<int> unlockedTracers = new List<int> { 0 };
+
+        public int booster2xCharges = 0;
+        public int booster3xCharges = 0;
+        public int activeBoosterTier = 0; // 0 = Aus, 2 = 2x, 3 = 3x
+
+        public int matchBetAmount = 0;
+        public int matchBetGoal = 0;
     }
 
     public struct ShopColorOption
@@ -29,13 +66,63 @@ namespace CircleRoyale
         public Color previewColor;
     }
 
+    public struct ShopCosmeticOption
+    {
+        public string name;
+        public int price;
+        public Color primaryColor;
+        public Color secondaryColor;
+        public string description;
+    }
+
+    public struct ShopCrateOption
+    {
+        public string name;
+        public int price;
+        public int minItemPrice;
+        public int maxItemPrice;
+        public Color accentColor;
+        public string description;
+    }
+
+    public struct CrateRollResult
+    {
+        public bool success;
+        public CosmeticCategory category;
+        public int itemIndex;
+        public string itemName;
+        public int itemPrice;
+        public Color itemColor;
+        public bool isDuplicate;
+        public int refundCoins;
+    }
+
     public static class CosmeticShopSystem
     {
         private static CosmeticSaveData _data;
         private static string SavePath => Path.Combine(Application.persistentDataPath, "cosmetics_shop.json");
 
+        public const int Booster2xPrice = 180;
+        public const int Booster3xPrice = 450;
+
         public static int LastEarnedCoins { get; private set; }
-        public static void ClearLastEarnedCoins() => LastEarnedCoins = 0;
+        public static int LastBoosterUsed { get; private set; } = 1;
+        public static int LastBetStake { get; private set; }
+        public static int LastBetPayout { get; private set; }
+        public static bool LastBetWon { get; private set; }
+
+        private static int _committedBetAmount;
+        private static int _committedBetGoal;
+        public static bool HasCommittedBet => _committedBetAmount > 0;
+
+        public static void ClearLastEarnedCoins()
+        {
+            LastEarnedCoins = 0;
+            LastBoosterUsed = 1;
+            LastBetStake = 0;
+            LastBetPayout = 0;
+            LastBetWon = false;
+        }
 
         public static readonly ShopColorOption[] Colors =
         {
@@ -128,6 +215,109 @@ namespace CircleRoyale
             new ShopAccessoryOption { name = "Apex-Singularität", price = 15000, previewColor = new Color(0.88f, 0.78f, 1.00f) }
         };
 
+        public static readonly ShopCosmeticOption[] KillFxOptions =
+        {
+            new ShopCosmeticOption { name = "Standard-Ring", price = 0, primaryColor = new Color(1f, 0.86f, 0.28f), secondaryColor = Color.white, description = "Klassischer Eliminierungs-Ring" },
+            new ShopCosmeticOption { name = "Gold-Regen", price = 220, primaryColor = new Color(1f, 0.84f, 0.16f), secondaryColor = new Color(1f, 0.96f, 0.62f), description = "Funkelnde Goldmünzen beim Kill" },
+            new ShopCosmeticOption { name = "Blitzschlag", price = 380, primaryColor = new Color(0.32f, 0.92f, 1f), secondaryColor = Color.white, description = "Himmelsblitz & Elektro-Schockwelle" },
+            new ShopCosmeticOption { name = "Seelen-Flammen", price = 580, primaryColor = new Color(1f, 0.42f, 0.08f), secondaryColor = new Color(1f, 0.86f, 0.22f), description = "Lodernder Feuer-Ausbruch beim Kill" },
+            new ShopCosmeticOption { name = "Frost-Nova", price = 850, primaryColor = new Color(0.42f, 0.94f, 1f), secondaryColor = new Color(0.86f, 0.98f, 1f), description = "Gefrorene Kristallsplitter-Welle" },
+            new ShopCosmeticOption { name = "Pixel-Konfetti", price = 1200, primaryColor = new Color(1f, 0.34f, 0.78f), secondaryColor = new Color(0.28f, 0.96f, 0.62f), description = "Buntes Sieger-Konfetti-Feuerwerk" },
+            new ShopCosmeticOption { name = "Gift-Wolke", price = 1800, primaryColor = new Color(0.54f, 0.98f, 0.18f), secondaryColor = new Color(0.18f, 0.54f, 0.12f), description = "Toxischer Säure-Nebel beim Kill" },
+            new ShopCosmeticOption { name = "Cyber-Glitch", price = 2800, primaryColor = new Color(0.98f, 0.22f, 0.88f), secondaryColor = new Color(0.20f, 0.96f, 1f), description = "Digitale Glitch-Pixel & Scan-Ring" },
+            new ShopCosmeticOption { name = "Blut-Vortex", price = 4500, primaryColor = new Color(0.88f, 0.10f, 0.22f), secondaryColor = new Color(0.16f, 0.04f, 0.08f), description = "Scharlachroter Vampir-Strudel" },
+            new ShopCosmeticOption { name = "Schwarzes Loch", price = 7200, primaryColor = new Color(0.58f, 0.20f, 1f), secondaryColor = new Color(0.08f, 0.04f, 0.14f), description = "Dunkle Singularität mit Void-Ring" },
+            new ShopCosmeticOption { name = "Sternen-Supernova", price = 11000, primaryColor = new Color(1f, 0.88f, 0.34f), secondaryColor = new Color(0.32f, 0.96f, 1f), description = "Galaktische Doppel-Supernova" }
+        };
+
+        public static readonly ShopCosmeticOption[] RunTrailOptions =
+        {
+            new ShopCosmeticOption { name = "Standard-Staub", price = 0, primaryColor = new Color(0.76f, 0.72f, 0.62f), secondaryColor = new Color(0.55f, 0.52f, 0.45f), description = "Dezenter Sprint-Staub" },
+            new ShopCosmeticOption { name = "Feuer-Spur", price = 180, primaryColor = new Color(1f, 0.44f, 0.10f), secondaryColor = new Color(1f, 0.86f, 0.22f), description = "Glühende Funken beim Laufen" },
+            new ShopCosmeticOption { name = "Eis-Kristalle", price = 320, primaryColor = new Color(0.45f, 0.94f, 1f), secondaryColor = Color.white, description = "Frostige Schneekristall-Spur" },
+            new ShopCosmeticOption { name = "Gift-Tropfen", price = 500, primaryColor = new Color(0.56f, 0.98f, 0.18f), secondaryColor = new Color(0.22f, 0.62f, 0.14f), description = "Leuchtende Säure-Tropfen" },
+            new ShopCosmeticOption { name = "Neon-Cyan", price = 750, primaryColor = new Color(0.20f, 0.96f, 1f), secondaryColor = new Color(0.18f, 0.52f, 1f), description = "Elektrische Tron-Lichtspur" },
+            new ShopCosmeticOption { name = "Goldstaub", price = 1150, primaryColor = new Color(1f, 0.84f, 0.22f), secondaryColor = new Color(1f, 0.96f, 0.68f), description = "Edler Goldglitzer beim Sprint" },
+            new ShopCosmeticOption { name = "Sakura-Blüten", price = 1750, primaryColor = new Color(1f, 0.62f, 0.82f), secondaryColor = Color.white, description = "Schwebende Kirschblütenblätter" },
+            new ShopCosmeticOption { name = "Schatten-Nebel", price = 2600, primaryColor = new Color(0.50f, 0.20f, 0.88f), secondaryColor = new Color(0.12f, 0.08f, 0.18f), description = "Düstere Phantom-Rauchspur" },
+            new ShopCosmeticOption { name = "Blitz-Funken", price = 4200, primaryColor = new Color(0.38f, 0.90f, 1f), secondaryColor = new Color(1f, 0.90f, 0.30f), description = "Knistern & kleine Lichtbögen" },
+            new ShopCosmeticOption { name = "Matrix-Code", price = 6800, primaryColor = new Color(0.22f, 1f, 0.44f), secondaryColor = new Color(0.75f, 1f, 0.82f), description = "Digitale grüne Pixel-Kaskade" },
+            new ShopCosmeticOption { name = "Regenbogen-Prisma", price = 9800, primaryColor = new Color(1f, 0.38f, 0.82f), secondaryColor = new Color(0.32f, 0.96f, 1f), description = "Dynamische Prisma-Farbspur" }
+        };
+
+        public static readonly ShopCosmeticOption[] DashTrailOptions =
+        {
+            new ShopCosmeticOption { name = "Standard-Impuls", price = 0, primaryColor = new Color(0.85f, 0.92f, 1f), secondaryColor = Color.white, description = "Klassischer Dash-Luftstoß" },
+            new ShopCosmeticOption { name = "Phantom-Nachbild", price = 240, primaryColor = new Color(0.45f, 0.88f, 1f), secondaryColor = new Color(0.85f, 0.96f, 1f), description = "Hinterlässt leuchtende Echo-Kreise" },
+            new ShopCosmeticOption { name = "Flammen-Jet", price = 420, primaryColor = new Color(1f, 0.40f, 0.08f), secondaryColor = new Color(1f, 0.88f, 0.26f), description = "Explosiver Feuerstoß beim Dash" },
+            new ShopCosmeticOption { name = "Blitz-Warp", price = 680, primaryColor = new Color(0.32f, 0.94f, 1f), secondaryColor = Color.white, description = "Verbindet Start & Ziel mit Blitzbogen" },
+            new ShopCosmeticOption { name = "Frost-Gleiter", price = 950, primaryColor = new Color(0.48f, 0.94f, 1f), secondaryColor = new Color(0.86f, 0.98f, 1f), description = "Gefrierende Eissplitter-Welle" },
+            new ShopCosmeticOption { name = "Gold-Komet", price = 1450, primaryColor = new Color(1f, 0.84f, 0.22f), secondaryColor = new Color(1f, 0.62f, 0.14f), description = "Strahlender Kometenschweif" },
+            new ShopCosmeticOption { name = "Blut-Schritt", price = 2300, primaryColor = new Color(0.90f, 0.14f, 0.24f), secondaryColor = new Color(0.20f, 0.04f, 0.08f), description = "Scharlachrotes Vampir-Nachbild" },
+            new ShopCosmeticOption { name = "Cyber-Streifen", price = 3600, primaryColor = new Color(0.98f, 0.24f, 0.88f), secondaryColor = new Color(0.24f, 0.96f, 1f), description = "Neon-Gitter-Nachbilder" },
+            new ShopCosmeticOption { name = "Smaragd-Warp", price = 5400, primaryColor = new Color(0.22f, 0.96f, 0.58f), secondaryColor = new Color(0.70f, 1f, 0.86f), description = "Leuchtende Kristall-Warp-Spur" },
+            new ShopCosmeticOption { name = "Void-Riss", price = 7800, primaryColor = new Color(0.62f, 0.22f, 1f), secondaryColor = new Color(0.12f, 0.06f, 0.20f), description = "Dunkler Portal-Riss an Start & Ziel" },
+            new ShopCosmeticOption { name = "Sternen-Warp", price = 10500, primaryColor = new Color(1f, 0.88f, 0.34f), secondaryColor = new Color(0.96f, 0.42f, 0.92f), description = "Astrale Lichtsprung-Explosion" }
+        };
+
+        public static readonly ShopCosmeticOption[] CrosshairOptions =
+        {
+            new ShopCosmeticOption { name = "Standard-Taktik", price = 0, primaryColor = new Color(0.96f, 0.98f, 1f), secondaryColor = Color.white, description = "Dynamisches 4-Balken-Kreuz + Punkt" },
+            new ShopCosmeticOption { name = "Präzisions-Punkt", price = 120, primaryColor = new Color(0.30f, 0.94f, 1f), secondaryColor = Color.white, description = "Kompakter Leuchtpunkt ohne Balken" },
+            new ShopCosmeticOption { name = "Offenes Kreuz", price = 260, primaryColor = new Color(0.42f, 1f, 0.48f), secondaryColor = Color.white, description = "Klare Balken ohne Mittelpunkt" },
+            new ShopCosmeticOption { name = "Kreis-Visier", price = 480, primaryColor = new Color(1f, 0.86f, 0.26f), secondaryColor = Color.white, description = "Schrot- & Taktik-Ring mit Punkt" },
+            new ShopCosmeticOption { name = "X-Jäger", price = 850, primaryColor = new Color(1f, 0.56f, 0.18f), secondaryColor = Color.white, description = "Diagonales X-Fadenkreuz" },
+            new ShopCosmeticOption { name = "Neon-Viereck", price = 1500, primaryColor = new Color(0.98f, 0.34f, 0.84f), secondaryColor = Color.white, description = "Einklammernder Zielrahmen" },
+            new ShopCosmeticOption { name = "Doppel-Ring", price = 2900, primaryColor = new Color(0.24f, 0.96f, 1f), secondaryColor = new Color(0.98f, 0.38f, 0.92f), description = "Präzisionsring mit Außen-Ticks" },
+            new ShopCosmeticOption { name = "Laser-Sniper", price = 5200, primaryColor = new Color(1f, 0.28f, 0.30f), secondaryColor = Color.white, description = "Ultradünnes Langstrecken-Kreuz" },
+            new ShopCosmeticOption { name = "Apex-Visier", price = 8500, primaryColor = new Color(1f, 0.84f, 0.24f), secondaryColor = new Color(0.32f, 0.96f, 1f), description = "Meistervisier mit Ring & X-Balken" }
+        };
+
+        public static readonly ShopCosmeticOption[] TracerOptions =
+        {
+            new ShopCosmeticOption { name = "Standard-Waffe", price = 0, primaryColor = new Color(1f, 0.88f, 0.36f), secondaryColor = Color.white, description = "Standard-Schussfarbe je Waffe" },
+            new ShopCosmeticOption { name = "Laser-Pink", price = 250, primaryColor = new Color(1f, 0.24f, 0.78f), secondaryColor = new Color(1f, 0.72f, 0.94f), description = "Knallpinke Leuchtspur-Projektile" },
+            new ShopCosmeticOption { name = "Plasma-Cyan", price = 450, primaryColor = new Color(0.20f, 0.94f, 1f), secondaryColor = Color.white, description = "Helle Cyan-Plasma-Schweife" },
+            new ShopCosmeticOption { name = "Gift-Säure", price = 720, primaryColor = new Color(0.56f, 1f, 0.18f), secondaryColor = new Color(0.84f, 1f, 0.62f), description = "Radioaktive grüne Tracer" },
+            new ShopCosmeticOption { name = "Glut-Rot", price = 1100, primaryColor = new Color(1f, 0.22f, 0.24f), secondaryColor = new Color(1f, 0.66f, 0.22f), description = "Tiefrote Feuer-Leuchtspur" },
+            new ShopCosmeticOption { name = "Eis-Weiß", price = 1700, primaryColor = new Color(0.76f, 0.96f, 1f), secondaryColor = Color.white, description = "Kristallklare Frost-Schweife" },
+            new ShopCosmeticOption { name = "Schatten-Violett", price = 2700, primaryColor = new Color(0.68f, 0.22f, 1f), secondaryColor = new Color(0.34f, 0.12f, 0.62f), description = "Dunkle Void-Energie-Projektile" },
+            new ShopCosmeticOption { name = "Gold-Spur", price = 4400, primaryColor = new Color(1f, 0.84f, 0.20f), secondaryColor = new Color(1f, 0.98f, 0.72f), description = "Lange, edle Gold-Schweife" },
+            new ShopCosmeticOption { name = "Cyber-Duotone", price = 6800, primaryColor = new Color(0.22f, 0.96f, 1f), secondaryColor = new Color(1f, 0.22f, 0.86f), description = "Zweifarbige High-Tech-Schweife" },
+            new ShopCosmeticOption { name = "Regenbogen-Prisma", price = 9500, primaryColor = new Color(1f, 0.42f, 0.86f), secondaryColor = new Color(0.28f, 0.96f, 1f), description = "Jeder Schuss im Prisma-Spektrum" }
+        };
+
+        public static readonly ShopCrateOption[] Crates =
+        {
+            new ShopCrateOption
+            {
+                name = "Standard-Kiste",
+                price = 350,
+                minItemPrice = 60,
+                maxItemPrice = 2000,
+                accentColor = new Color(0.34f, 0.78f, 0.98f),
+                description = "Normale & Seltene Kosmetik (60–2.000 Coins)"
+            },
+            new ShopCrateOption
+            {
+                name = "Elite-Kiste",
+                price = 1400,
+                minItemPrice = 900,
+                maxItemPrice = 6200,
+                accentColor = new Color(0.78f, 0.36f, 1.00f),
+                description = "Epische & Legendäre Kosmetik (900–6.200 Coins)"
+            },
+            new ShopCrateOption
+            {
+                name = "Mythische Kiste",
+                price = 4000,
+                minItemPrice = 4000,
+                maxItemPrice = 15000,
+                accentColor = new Color(1.00f, 0.80f, 0.20f),
+                description = "Top-Tier Kosmetik bis 15.000 Coins!"
+            }
+        };
+
         public static CosmeticSaveData Data
         {
             get
@@ -143,62 +333,460 @@ namespace CircleRoyale
             return Colors[idx].color;
         }
 
-        public static int GetSelectedAccessoryIndex()
+        public static int GetSelectedAccessoryIndex() => Mathf.Clamp(Data.selectedAccessoryIndex, 0, Accessories.Length - 1);
+        public static int GetSelectedKillFxIndex() => Mathf.Clamp(Data.selectedKillFxIndex, 0, KillFxOptions.Length - 1);
+        public static int GetSelectedRunTrailIndex() => Mathf.Clamp(Data.selectedTrailIndex, 0, RunTrailOptions.Length - 1);
+        public static int GetSelectedDashTrailIndex() => Mathf.Clamp(Data.selectedDashIndex, 0, DashTrailOptions.Length - 1);
+        public static int GetSelectedCrosshairIndex() => Mathf.Clamp(Data.selectedCrosshairIndex, 0, CrosshairOptions.Length - 1);
+        public static int GetSelectedTracerIndex() => Mathf.Clamp(Data.selectedTracerIndex, 0, TracerOptions.Length - 1);
+
+        public static string GetCategoryDisplayName(CosmeticCategory cat)
         {
-            return Mathf.Clamp(Data.selectedAccessoryIndex, 0, Accessories.Length - 1);
+            return cat switch
+            {
+                CosmeticCategory.Color => "Farbe",
+                CosmeticCategory.Accessory => "Accessoire",
+                CosmeticCategory.KillFx => "Kill-FX",
+                CosmeticCategory.RunTrail => "Lauf-Trail",
+                CosmeticCategory.DashTrail => "Dash-Spur",
+                CosmeticCategory.Crosshair => "Fadenkreuz",
+                CosmeticCategory.Tracer => "Schuss-Tracer",
+                _ => "Kosmetik"
+            };
         }
 
+        public static int GetCategoryCount(CosmeticCategory cat)
+        {
+            return cat switch
+            {
+                CosmeticCategory.Color => Colors.Length,
+                CosmeticCategory.Accessory => Accessories.Length,
+                CosmeticCategory.KillFx => KillFxOptions.Length,
+                CosmeticCategory.RunTrail => RunTrailOptions.Length,
+                CosmeticCategory.DashTrail => DashTrailOptions.Length,
+                CosmeticCategory.Crosshair => CrosshairOptions.Length,
+                CosmeticCategory.Tracer => TracerOptions.Length,
+                _ => 0
+            };
+        }
+
+        public static ShopCosmeticOption GetOption(CosmeticCategory cat, int idx)
+        {
+            int count = GetCategoryCount(cat);
+            if (count <= 0) return default;
+            int cIdx = Mathf.Clamp(idx, 0, count - 1);
+            switch (cat)
+            {
+                case CosmeticCategory.Color:
+                    var col = Colors[cIdx];
+                    return new ShopCosmeticOption
+                    {
+                        name = col.name,
+                        price = col.price,
+                        primaryColor = col.color,
+                        secondaryColor = Color.white,
+                        description = "Kreis- & Handfarbe im Match"
+                    };
+                case CosmeticCategory.Accessory:
+                    var acc = Accessories[cIdx];
+                    return new ShopCosmeticOption
+                    {
+                        name = acc.name,
+                        price = acc.price,
+                        primaryColor = acc.previewColor,
+                        secondaryColor = Color.white,
+                        description = "Sichtbares Kopf-/Aura-Accessoire"
+                    };
+                case CosmeticCategory.KillFx:
+                    return KillFxOptions[cIdx];
+                case CosmeticCategory.RunTrail:
+                    return RunTrailOptions[cIdx];
+                case CosmeticCategory.DashTrail:
+                    return DashTrailOptions[cIdx];
+                case CosmeticCategory.Crosshair:
+                    return CrosshairOptions[cIdx];
+                case CosmeticCategory.Tracer:
+                    return TracerOptions[cIdx];
+                default:
+                    return default;
+            }
+        }
+
+        public static int GetSelectedIndex(CosmeticCategory cat)
+        {
+            return cat switch
+            {
+                CosmeticCategory.Color => Mathf.Clamp(Data.selectedColorIndex, 0, Colors.Length - 1),
+                CosmeticCategory.Accessory => GetSelectedAccessoryIndex(),
+                CosmeticCategory.KillFx => GetSelectedKillFxIndex(),
+                CosmeticCategory.RunTrail => GetSelectedRunTrailIndex(),
+                CosmeticCategory.DashTrail => GetSelectedDashTrailIndex(),
+                CosmeticCategory.Crosshair => GetSelectedCrosshairIndex(),
+                CosmeticCategory.Tracer => GetSelectedTracerIndex(),
+                _ => 0
+            };
+        }
+
+        private static List<int> GetUnlockedList(CosmeticCategory cat)
+        {
+            return cat switch
+            {
+                CosmeticCategory.Color => Data.unlockedColors,
+                CosmeticCategory.Accessory => Data.unlockedAccessories,
+                CosmeticCategory.KillFx => Data.unlockedKillFx,
+                CosmeticCategory.RunTrail => Data.unlockedTrails,
+                CosmeticCategory.DashTrail => Data.unlockedDashes,
+                CosmeticCategory.Crosshair => Data.unlockedCrosshairs,
+                CosmeticCategory.Tracer => Data.unlockedTracers,
+                _ => Data.unlockedColors
+            };
+        }
+
+        private static void SetSelectedIndex(CosmeticCategory cat, int idx)
+        {
+            switch (cat)
+            {
+                case CosmeticCategory.Color: Data.selectedColorIndex = idx; break;
+                case CosmeticCategory.Accessory: Data.selectedAccessoryIndex = idx; break;
+                case CosmeticCategory.KillFx: Data.selectedKillFxIndex = idx; break;
+                case CosmeticCategory.RunTrail: Data.selectedTrailIndex = idx; break;
+                case CosmeticCategory.DashTrail: Data.selectedDashIndex = idx; break;
+                case CosmeticCategory.Crosshair: Data.selectedCrosshairIndex = idx; break;
+                case CosmeticCategory.Tracer: Data.selectedTracerIndex = idx; break;
+            }
+        }
+
+        public static bool IsUnlocked(CosmeticCategory cat, int idx) => GetUnlockedList(cat).Contains(idx);
         public static bool IsColorUnlocked(int idx) => Data.unlockedColors.Contains(idx);
         public static bool IsAccessoryUnlocked(int idx) => Data.unlockedAccessories.Contains(idx);
 
-        public static bool TryBuyOrSelectColor(int idx)
+        public static bool TryBuyOrSelect(CosmeticCategory cat, int idx)
         {
-            if (idx < 0 || idx >= Colors.Length) return false;
-            if (IsColorUnlocked(idx))
+            int count = GetCategoryCount(cat);
+            if (idx < 0 || idx >= count) return false;
+            var list = GetUnlockedList(cat);
+            if (list.Contains(idx))
             {
-                Data.selectedColorIndex = idx;
+                SetSelectedIndex(cat, idx);
                 Save();
                 return true;
             }
-            int price = Colors[idx].price;
+
+            int price = GetOption(cat, idx).price;
             if (Data.coins < price) return false;
             Data.coins -= price;
-            Data.unlockedColors.Add(idx);
-            Data.selectedColorIndex = idx;
+            list.Add(idx);
+            SetSelectedIndex(cat, idx);
             SoundLibrary.Play2D("pickup", 0.62f, 0.04f);
             Save();
             return true;
         }
 
-        public static bool TryBuyOrSelectAccessory(int idx)
+        public static bool TryBuyOrSelectColor(int idx) => TryBuyOrSelect(CosmeticCategory.Color, idx);
+        public static bool TryBuyOrSelectAccessory(int idx) => TryBuyOrSelect(CosmeticCategory.Accessory, idx);
+
+        public static bool TryOpenCrate(int crateIdx, out CrateRollResult result)
         {
-            if (idx < 0 || idx >= Accessories.Length) return false;
-            if (IsAccessoryUnlocked(idx))
+            result = default;
+            if (crateIdx < 0 || crateIdx >= Crates.Length) return false;
+            var crate = Crates[crateIdx];
+            if (Data.coins < crate.price) return false;
+
+            var candidates = new List<(CosmeticCategory cat, int idx, ShopCosmeticOption opt)>();
+            CosmeticCategory[] cats =
             {
-                Data.selectedAccessoryIndex = idx;
-                Save();
-                return true;
+                CosmeticCategory.Color,
+                CosmeticCategory.Accessory,
+                CosmeticCategory.KillFx,
+                CosmeticCategory.RunTrail,
+                CosmeticCategory.DashTrail,
+                CosmeticCategory.Crosshair,
+                CosmeticCategory.Tracer
+            };
+
+            for (int c = 0; c < cats.Length; c++)
+            {
+                CosmeticCategory cat = cats[c];
+                int len = GetCategoryCount(cat);
+                for (int i = 1; i < len; i++)
+                {
+                    var opt = GetOption(cat, i);
+                    if (opt.price >= crate.minItemPrice && opt.price <= crate.maxItemPrice)
+                        candidates.Add((cat, i, opt));
+                }
             }
-            int price = Accessories[idx].price;
+
+            if (candidates.Count == 0) return false;
+
+            Data.coins -= crate.price;
+
+            // Slight bias toward unowned items so crates feel rewarding while still allowing duplicates
+            var unowned = new List<int>();
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                if (!IsUnlocked(candidates[i].cat, candidates[i].idx))
+                    unowned.Add(i);
+            }
+
+            var pick = (unowned.Count > 0 && UnityEngine.Random.value < 0.72f)
+                ? candidates[unowned[UnityEngine.Random.Range(0, unowned.Count)]]
+                : candidates[UnityEngine.Random.Range(0, candidates.Count)];
+
+            bool dup = IsUnlocked(pick.cat, pick.idx);
+            int refund = 0;
+            if (dup)
+            {
+                refund = Mathf.Max(75, Mathf.RoundToInt(pick.opt.price * 0.45f));
+                Data.coins += refund;
+                SoundLibrary.Play2D("ammo_pickup", 0.58f, 0.06f);
+            }
+            else
+            {
+                GetUnlockedList(pick.cat).Add(pick.idx);
+                SoundLibrary.Play2D("chest_open", 0.72f, 0.04f);
+            }
+
+            Save();
+
+            result = new CrateRollResult
+            {
+                success = true,
+                category = pick.cat,
+                itemIndex = pick.idx,
+                itemName = pick.opt.name,
+                itemPrice = pick.opt.price,
+                itemColor = pick.opt.primaryColor,
+                isDuplicate = dup,
+                refundCoins = refund
+            };
+            return true;
+        }
+
+        public static bool TryPlayCoinFlip(int stake, out bool won, out int netDelta)
+        {
+            won = false;
+            netDelta = 0;
+            if (stake <= 0 || Data.coins < stake) return false;
+
+            Data.coins -= stake;
+            won = UnityEngine.Random.value < 0.50f;
+            if (won)
+            {
+                int payout = stake * 2;
+                Data.coins += payout;
+                netDelta = stake;
+                SoundLibrary.Play2D("pickup", 0.65f, 0.05f);
+            }
+            else
+            {
+                netDelta = -stake;
+                SoundLibrary.Play2D("empty_click", 0.50f, 0.04f);
+            }
+            Save();
+            return true;
+        }
+
+        public static bool TryPlayVaultSpin(int stake, out int multTimes10, out int netDelta)
+        {
+            multTimes10 = 0;
+            netDelta = 0;
+            if (stake <= 0 || Data.coins < stake) return false;
+
+            Data.coins -= stake;
+            float roll = UnityEngine.Random.value;
+            if (roll < 0.22f)
+            {
+                multTimes10 = 35; // 3.5x Jackpot
+                int payout = Mathf.RoundToInt(stake * 3.5f);
+                Data.coins += payout;
+                netDelta = payout - stake;
+                SoundLibrary.Play2D("chest_open", 0.76f, 0.03f);
+            }
+            else if (roll < 0.50f)
+            {
+                multTimes10 = 15; // 1.5x Treffer
+                int payout = Mathf.RoundToInt(stake * 1.5f);
+                Data.coins += payout;
+                netDelta = payout - stake;
+                SoundLibrary.Play2D("pickup", 0.60f, 0.05f);
+            }
+            else
+            {
+                multTimes10 = 0;
+                netDelta = -stake;
+                SoundLibrary.Play2D("empty_click", 0.50f, 0.04f);
+            }
+            Save();
+            return true;
+        }
+
+        public static bool TryBuyBooster(int tier)
+        {
+            if (tier != 2 && tier != 3) return false;
+            int price = tier == 3 ? Booster3xPrice : Booster2xPrice;
             if (Data.coins < price) return false;
+
             Data.coins -= price;
-            Data.unlockedAccessories.Add(idx);
-            Data.selectedAccessoryIndex = idx;
+            if (tier == 3) Data.booster3xCharges++;
+            else Data.booster2xCharges++;
+
+            Data.activeBoosterTier = tier;
             SoundLibrary.Play2D("pickup", 0.62f, 0.04f);
             Save();
             return true;
         }
 
-        public static int AwardMatchCoins(bool victory, int kills, bool isRanked)
+        public static void CycleActiveBooster()
         {
-            int earned = 15; // Match played
-            earned += Mathf.Max(0, kills) * 8;
+            int cur = Data.activeBoosterTier;
+            if (cur == 0)
+            {
+                if (Data.booster2xCharges > 0) Data.activeBoosterTier = 2;
+                else if (Data.booster3xCharges > 0) Data.activeBoosterTier = 3;
+            }
+            else if (cur == 2)
+            {
+                Data.activeBoosterTier = Data.booster3xCharges > 0 ? 3 : 0;
+            }
+            else
+            {
+                Data.activeBoosterTier = 0;
+            }
+            Save();
+        }
+
+        public static int GetEffectiveBoosterMultiplier()
+        {
+            if (Data.activeBoosterTier == 3 && Data.booster3xCharges > 0) return 3;
+            if (Data.activeBoosterTier == 2 && Data.booster2xCharges > 0) return 2;
+            return 1;
+        }
+
+        private static void ConsumeActiveBoosterCharge()
+        {
+            if (Data.activeBoosterTier == 3 && Data.booster3xCharges > 0)
+            {
+                Data.booster3xCharges--;
+                if (Data.booster3xCharges <= 0)
+                    Data.activeBoosterTier = Data.booster2xCharges > 0 ? 2 : 0;
+            }
+            else if (Data.activeBoosterTier == 2 && Data.booster2xCharges > 0)
+            {
+                Data.booster2xCharges--;
+                if (Data.booster2xCharges <= 0)
+                    Data.activeBoosterTier = Data.booster3xCharges > 0 ? 3 : 0;
+            }
+        }
+
+        public static void SetMatchBet(int amount, int goal)
+        {
+            Data.matchBetAmount = Mathf.Max(0, amount);
+            Data.matchBetGoal = Mathf.Clamp(goal, 0, 3);
+            Save();
+        }
+
+        public static string GetBetGoalLabel(int goal)
+        {
+            return (MatchBetGoal)Mathf.Clamp(goal, 0, 3) switch
+            {
+                MatchBetGoal.WinOrFirst => "Sieg / #1 (2.5x)",
+                MatchBetGoal.TopThree => "Top 3 Platz (1.6x)",
+                MatchBetGoal.Kills5 => "5+ Kills (2.0x)",
+                MatchBetGoal.Kills10 => "10+ Kills (3.2x)",
+                _ => "Sieg"
+            };
+        }
+
+        public static float GetBetMultiplier(int goal, bool isTdmMode)
+        {
+            return (MatchBetGoal)Mathf.Clamp(goal, 0, 3) switch
+            {
+                MatchBetGoal.WinOrFirst => isTdmMode ? 2.0f : 2.5f,
+                MatchBetGoal.TopThree => 1.6f,
+                MatchBetGoal.Kills5 => 2.0f,
+                MatchBetGoal.Kills10 => 3.2f,
+                _ => 2.0f
+            };
+        }
+
+        public static void CommitMatchBetForMatchStart()
+        {
+            _committedBetAmount = 0;
+            _committedBetGoal = 0;
+            int want = Mathf.Max(0, Data.matchBetAmount);
+            if (want <= 0) return;
+            if (Data.coins < want)
+            {
+                Data.matchBetAmount = 0;
+                Save();
+                return;
+            }
+            Data.coins -= want;
+            _committedBetAmount = want;
+            _committedBetGoal = Mathf.Clamp(Data.matchBetGoal, 0, 3);
+            Save();
+        }
+
+        private static bool EvaluateBetWon(int goal, bool victory, int kills, int placement, bool isTdmMode)
+        {
+            return (MatchBetGoal)goal switch
+            {
+                MatchBetGoal.WinOrFirst => victory,
+                MatchBetGoal.TopThree => isTdmMode ? (victory || placement <= 2 && kills >= 4 || kills >= 6) : (placement > 0 && placement <= 3),
+                MatchBetGoal.Kills5 => kills >= 5,
+                MatchBetGoal.Kills10 => kills >= 10,
+                _ => false
+            };
+        }
+
+        public static void SettleFfaBetOnExit(int kills, int placement)
+        {
+            if (_committedBetAmount <= 0) return;
+            bool won = EvaluateBetWon(_committedBetGoal, placement == 1 && kills > 0, kills, placement, isTdmMode: false);
+            if (won)
+            {
+                int payout = Mathf.RoundToInt(_committedBetAmount * GetBetMultiplier(_committedBetGoal, isTdmMode: false));
+                Data.coins += payout;
+                Save();
+            }
+            _committedBetAmount = 0;
+            _committedBetGoal = 0;
+        }
+
+        public static int AwardMatchCoins(bool victory, int kills, bool isRanked, int placement = 1, bool isTdmMode = false)
+        {
+            int baseEarned = 15; // Match played
+            baseEarned += Mathf.Max(0, kills) * 8;
             if (victory)
             {
-                earned += 45;
+                baseEarned += 45;
                 if (isRanked)
-                    earned += 15 * ((int)RankedSystem.CurrentTier + 1);
+                    baseEarned += 15 * ((int)RankedSystem.CurrentTier + 1);
             }
+
+            int mult = GetEffectiveBoosterMultiplier();
+            int earned = baseEarned * mult;
+            LastBoosterUsed = mult;
+            if (mult > 1)
+                ConsumeActiveBoosterCharge();
+
+            LastBetStake = _committedBetAmount;
+            LastBetPayout = 0;
+            LastBetWon = false;
+            if (_committedBetAmount > 0)
+            {
+                bool won = EvaluateBetWon(_committedBetGoal, victory, kills, placement, isTdmMode);
+                if (won)
+                {
+                    int payout = Mathf.RoundToInt(_committedBetAmount * GetBetMultiplier(_committedBetGoal, isTdmMode));
+                    LastBetWon = true;
+                    LastBetPayout = payout;
+                    earned += payout;
+                }
+                _committedBetAmount = 0;
+                _committedBetGoal = 0;
+            }
+
             Data.coins += earned;
             LastEarnedCoins = earned;
             Save();
@@ -230,10 +818,20 @@ namespace CircleRoyale
             {
                 _data = new CosmeticSaveData();
             }
-            if (_data.unlockedColors == null) _data.unlockedColors = new List<int> { 0 };
-            if (!_data.unlockedColors.Contains(0)) _data.unlockedColors.Add(0);
-            if (_data.unlockedAccessories == null) _data.unlockedAccessories = new List<int> { 0 };
-            if (!_data.unlockedAccessories.Contains(0)) _data.unlockedAccessories.Add(0);
+
+            EnsureListHasZero(ref _data.unlockedColors);
+            EnsureListHasZero(ref _data.unlockedAccessories);
+            EnsureListHasZero(ref _data.unlockedKillFx);
+            EnsureListHasZero(ref _data.unlockedTrails);
+            EnsureListHasZero(ref _data.unlockedDashes);
+            EnsureListHasZero(ref _data.unlockedCrosshairs);
+            EnsureListHasZero(ref _data.unlockedTracers);
+        }
+
+        private static void EnsureListHasZero(ref List<int> list)
+        {
+            if (list == null) list = new List<int> { 0 };
+            if (!list.Contains(0)) list.Add(0);
         }
 
         public static void Save()

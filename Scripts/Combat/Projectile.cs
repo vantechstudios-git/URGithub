@@ -58,9 +58,35 @@ namespace CircleRoyale
             CharacterEntity owner, Vector2 pos, Vector2 dir, float speed, float damage, float range,
             float knockback, float structureMult, Color color, float lengthScale = 1.0f, float widthScale = 1.0f,
             WeaponSpecialEffect special = WeaponSpecialEffect.None, float specialPower = 1f, int pierceCount = 0, bool isVisualOnly = false,
-            float dropoffStartRatio = 0.72f, float minDamageRatio = 0.82f)
+            float dropoffStartRatio = 0.72f, float minDamageRatio = 0.82f, int tracerIndex = 0)
         {
             bool isFlame = special == WeaponSpecialEffect.FlameStream;
+
+            Color tracerHeadCol = color;
+            Color tracerTailCol = color;
+            float tracerLenBonus = 1.0f;
+            float tracerWidthBonus = 1.0f;
+            bool hasCustomTracer = !isFlame && tracerIndex > 0 && tracerIndex < CosmeticShopSystem.TracerOptions.Length;
+            if (hasCustomTracer)
+            {
+                if (tracerIndex == 9) // Regenbogen-Prisma
+                {
+                    float hue = Mathf.Repeat(Time.time * 1.45f + (pos.x + pos.y) * 0.08f, 1f);
+                    tracerHeadCol = Color.HSVToRGB(hue, 0.92f, 1f);
+                    tracerTailCol = Color.HSVToRGB(Mathf.Repeat(hue + 0.35f, 1f), 0.92f, 1f);
+                    tracerLenBonus = 1.38f;
+                    tracerWidthBonus = 1.25f;
+                }
+                else
+                {
+                    var trOpt = CosmeticShopSystem.TracerOptions[tracerIndex];
+                    tracerHeadCol = trOpt.primaryColor;
+                    tracerTailCol = trOpt.secondaryColor;
+                    tracerLenBonus = tracerIndex >= 7 ? 1.35f : 1.18f;
+                    tracerWidthBonus = tracerIndex >= 7 ? 1.22f : 1.12f;
+                }
+                color = tracerHeadCol;
+            }
 
             GameObject go = new GameObject(isFlame ? "FlamePuff" : "Bullet");
             go.transform.position = pos;
@@ -84,24 +110,39 @@ namespace CircleRoyale
                 // Soft glowing halo around bullet
                 GameObject halo = new GameObject("BulletGlow");
                 halo.transform.SetParent(go.transform, false);
-                halo.transform.localScale = new Vector3(1.6f, 2.2f, 1f);
+                halo.transform.localScale = new Vector3(1.6f * tracerWidthBonus, 2.2f * tracerWidthBonus, 1f);
                 var hsr = halo.AddComponent<SpriteRenderer>();
                 hsr.sprite = ProceduralAssetFactory.SoftGlowSprite;
-                hsr.color = new Color(color.r, color.g, color.b, 0.44f);
+                hsr.color = new Color(color.r, color.g, color.b, hasCustomTracer ? 0.58f : 0.44f);
                 hsr.sortingOrder = 14;
 
                 var trail = go.AddComponent<TrailRenderer>();
                 trail.material = GetTrailMaterial();
-                trail.time = special == WeaponSpecialEffect.PiercingLaser ? 0.22f : (speed > 60f ? 0.13f : 0.085f);
-                trail.startWidth = 0.14f * widthScale;
-                trail.endWidth = 0.01f;
+                trail.time = (special == WeaponSpecialEffect.PiercingLaser ? 0.22f : (speed > 60f ? 0.13f : 0.085f)) * tracerLenBonus;
+                trail.startWidth = 0.14f * widthScale * tracerWidthBonus;
+                trail.endWidth = hasCustomTracer ? 0.03f : 0.01f;
                 trail.minVertexDistance = 0.08f;
                 trail.sortingOrder = 14;
                 Gradient grad = new Gradient();
-                grad.SetKeys(
-                    new[] { new GradientColorKey(Color.Lerp(color, Color.white, 0.45f), 0f), new GradientColorKey(color, 1f) },
-                    new[] { new GradientAlphaKey(0.92f, 0f), new GradientAlphaKey(0f, 1f) }
-                );
+                if (hasCustomTracer)
+                {
+                    grad.SetKeys(
+                        new[]
+                        {
+                            new GradientColorKey(Color.Lerp(tracerHeadCol, Color.white, 0.35f), 0f),
+                            new GradientColorKey(tracerHeadCol, 0.45f),
+                            new GradientColorKey(tracerTailCol, 1f)
+                        },
+                        new[] { new GradientAlphaKey(0.96f, 0f), new GradientAlphaKey(0.65f, 0.5f), new GradientAlphaKey(0f, 1f) }
+                    );
+                }
+                else
+                {
+                    grad.SetKeys(
+                        new[] { new GradientColorKey(Color.Lerp(color, Color.white, 0.45f), 0f), new GradientColorKey(color, 1f) },
+                        new[] { new GradientAlphaKey(0.92f, 0f), new GradientAlphaKey(0f, 1f) }
+                    );
+                }
                 trail.colorGradient = grad;
             }
 

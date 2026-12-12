@@ -80,6 +80,10 @@ namespace CircleRoyale
             public int colorIndex;
             public int accessoryIndex;
             public int rankedTier;
+            public int killFxIndex;
+            public int runTrailIndex;
+            public int dashTrailIndex;
+            public int tracerIndex;
         }
 
         public TeamMode HostedTeamMode { get; private set; } = TeamMode.Solo;
@@ -130,7 +134,11 @@ namespace CircleRoyale
                 displayName = clean,
                 colorIndex = CosmeticShopSystem.Data.selectedColorIndex,
                 accessoryIndex = CosmeticShopSystem.GetSelectedAccessoryIndex(),
-                rankedTier = RankedSystem.Data.selectedCosmeticTier
+                rankedTier = RankedSystem.Data.selectedCosmeticTier,
+                killFxIndex = CosmeticShopSystem.GetSelectedKillFxIndex(),
+                runTrailIndex = CosmeticShopSystem.GetSelectedRunTrailIndex(),
+                dashTrailIndex = CosmeticShopSystem.GetSelectedDashTrailIndex(),
+                tracerIndex = CosmeticShopSystem.GetSelectedTracerIndex()
             };
             _clientDisplayNames[0] = clean;
             if (LobbyMembers.Count > 0)
@@ -161,7 +169,11 @@ namespace CircleRoyale
                         clean,
                         CosmeticShopSystem.Data.selectedColorIndex,
                         CosmeticShopSystem.GetSelectedAccessoryIndex(),
-                        RankedSystem.Data.selectedCosmeticTier);
+                        RankedSystem.Data.selectedCosmeticTier,
+                        CosmeticShopSystem.GetSelectedKillFxIndex(),
+                        CosmeticShopSystem.GetSelectedRunTrailIndex(),
+                        CosmeticShopSystem.GetSelectedDashTrailIndex(),
+                        CosmeticShopSystem.GetSelectedTracerIndex());
                 }
 #endif
             }
@@ -538,7 +550,7 @@ namespace CircleRoyale
             OnSessionStateChanged?.Invoke();
         }
 
-        public void RegisterClientProfile(ulong clientId, string displayName, int colorIndex, int accessoryIndex, int rankedTier)
+        public void RegisterClientProfile(ulong clientId, string displayName, int colorIndex, int accessoryIndex, int rankedTier, int killFxIndex = 0, int runTrailIndex = 0, int dashTrailIndex = 0, int tracerIndex = 0)
         {
             if (Role != NetSessionRole.Host) return;
             string clean = string.IsNullOrWhiteSpace(displayName) ? $"Spieler_{clientId}" : displayName.Trim();
@@ -549,7 +561,11 @@ namespace CircleRoyale
                 displayName = clean,
                 colorIndex = Mathf.Clamp(colorIndex, 0, CosmeticShopSystem.Colors.Length - 1),
                 accessoryIndex = Mathf.Clamp(accessoryIndex, 0, CosmeticShopSystem.Accessories.Length - 1),
-                rankedTier = Mathf.Clamp(rankedTier, -1, 6)
+                rankedTier = Mathf.Clamp(rankedTier, -1, 6),
+                killFxIndex = Mathf.Clamp(killFxIndex, 0, CosmeticShopSystem.KillFxOptions.Length - 1),
+                runTrailIndex = Mathf.Clamp(runTrailIndex, 0, CosmeticShopSystem.RunTrailOptions.Length - 1),
+                dashTrailIndex = Mathf.Clamp(dashTrailIndex, 0, CosmeticShopSystem.DashTrailOptions.Length - 1),
+                tracerIndex = Mathf.Clamp(tracerIndex, 0, CosmeticShopSystem.TracerOptions.Length - 1)
             };
 
             int idx = LobbyMembers.IndexOf(oldLabel);
@@ -632,7 +648,11 @@ namespace CircleRoyale
                         GetLocalPreferredPlayerName("Spieler"),
                         CosmeticShopSystem.Data.selectedColorIndex,
                         CosmeticShopSystem.GetSelectedAccessoryIndex(),
-                        RankedSystem.Data.selectedCosmeticTier);
+                        RankedSystem.Data.selectedCosmeticTier,
+                        CosmeticShopSystem.GetSelectedKillFxIndex(),
+                        CosmeticShopSystem.GetSelectedRunTrailIndex(),
+                        CosmeticShopSystem.GetSelectedDashTrailIndex(),
+                        CosmeticShopSystem.GetSelectedTracerIndex());
                 }
             }
             OnSessionStateChanged?.Invoke();

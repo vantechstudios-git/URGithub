@@ -190,6 +190,18 @@ namespace CircleRoyale
             if (disconnectIfClient && NetSession != null && NetSession.Role == NetSessionRole.Client)
                 NetSession.Disconnect();
 
+            if (IsFfaMode && State == GameState.Playing && CosmeticShopSystem.HasCommittedBet)
+            {
+                int myKills = LocalPlayer != null ? LocalPlayer.Kills : 0;
+                int better = 0;
+                for (int i = 0; i < AllCombatants.Count; i++)
+                {
+                    var c = AllCombatants[i];
+                    if (c != null && c != LocalPlayer && c.Kills > myKills) better++;
+                }
+                CosmeticShopSystem.SettleFfaBetOnExit(myKills, 1 + better);
+            }
+
             StormZone.StopZone();
             FogOfWar?.SetFogActive(false);
             CleanupMatchObjects();
@@ -293,6 +305,8 @@ namespace CircleRoyale
         {
             if (NetSession != null && NetSession.Role == NetSessionRole.Client) return;
             ItemCustomizationSystem.ClearMatchOverride();
+            CosmeticShopSystem.ClearLastEarnedCoins();
+            CosmeticShopSystem.CommitMatchBetForMatchStart();
             IsLobbyDemo = false;
             IsShootingRange = false;
             int clampedTdm = (tdmTeams == 2 || tdmTeams == 4) ? tdmTeams : 0;
@@ -341,6 +355,8 @@ namespace CircleRoyale
         public void StartClientMatchFromSync(int mapSeed, BotDifficulty difficulty, TeamMode teamMode, int humanTeamIndex, ulong[] clientIds, bool isFfa = false, int tdmTeams = 0)
         {
             if (NetSession == null || NetSession.Role != NetSessionRole.Client) return;
+            CosmeticShopSystem.ClearLastEarnedCoins();
+            CosmeticShopSystem.CommitMatchBetForMatchStart();
             IsLobbyDemo = false;
             IsShootingRange = false;
             int clampedTdm = (tdmTeams == 2 || tdmTeams == 4) ? tdmTeams : 0;
@@ -637,6 +653,10 @@ namespace CircleRoyale
                     string entityName = isLocalHuman ? playerName : botNames[botNameIdx];
                     int remoteAccIdx = -1;
                     int remoteRankedTier = -1;
+                    int remoteKillFxIdx = -1;
+                    int remoteRunTrailIdx = -1;
+                    int remoteDashTrailIdx = -1;
+                    int remoteTracerIdx = -1;
                     Color color = IsTdmMode
                         ? teamColor
                         : (isLocalHuman
@@ -655,6 +675,10 @@ namespace CircleRoyale
                             }
                             remoteAccIdx = prof.accessoryIndex;
                             remoteRankedTier = prof.rankedTier;
+                            remoteKillFxIdx = prof.killFxIndex;
+                            remoteRunTrailIdx = prof.runTrailIndex;
+                            remoteDashTrailIdx = prof.dashTrailIndex;
+                            remoteTracerIdx = prof.tracerIndex;
                         }
                         else
                         {
@@ -694,7 +718,7 @@ namespace CircleRoyale
                     ce.CombatantIndex = AllCombatants.Count;
                     ce.NetworkOwnerClientId = slotOwnerId;
                     ce.IsRemoteHuman = isRemoteHuman;
-                    ce.Initialize(entityName, isLocalHuman, color, botDiff, dropDuration, t, remoteAccIdx, remoteRankedTier);
+                    ce.Initialize(entityName, isLocalHuman, color, botDiff, dropDuration, t, remoteAccIdx, remoteRankedTier, remoteKillFxIdx, remoteRunTrailIdx, remoteDashTrailIdx, remoteTracerIdx);
                     if (isRemoteHuman && ce.Bot != null)
                         Destroy(ce.Bot); // Remote human player is controlled over network, not by Bot AI!
                     AllCombatants.Add(ce);
@@ -1107,7 +1131,7 @@ namespace CircleRoyale
         {
             if (_localEndScreenShown || State == GameState.Lobby) return;
             _localEndScreenShown = true;
-            RecordCareerStats(victory, kills);
+            RecordCareerStats(victory, kills, placement);
             State = victory ? GameState.Victory : GameState.Defeat;
             StormZone.StopZone();
             FogOfWar?.SetFogActive(false);
@@ -1270,7 +1294,7 @@ namespace CircleRoyale
                 int sh = LocalPlayer != null ? LocalPlayer.ShotsHit : 0;
                 int co = LocalPlayer != null ? LocalPlayer.ChestsOpened : 0;
                 SpectateTarget = GetFirstAliveTeammate(LocalPlayer) ?? killer;
-                RecordCareerStats(victory: false, kills: finalKills);
+                RecordCareerStats(victory: false, kills: finalKills, placement: placement);
                 UI.ShowEndScreen(false, placement, stormDeath ? null : killer?.PlayerName, finalKills, finalDmg, Time.time - _matchStartTime, sf, sh, co);
 
                 // Keep Host simulation alive if remote human clients are still fighting!
@@ -1313,7 +1337,7 @@ namespace CircleRoyale
                 if (LocalPlayer != null && LocalPlayer.TeamId == survivingTeam && !_localEndScreenShown)
                 {
                     _localEndScreenShown = true;
-                    RecordCareerStats(victory: true, kills: LocalPlayer.Kills);
+                    RecordCareerStats(victory: true, kills: LocalPlayer.Kills, placement: 1);
                     State = GameState.Victory;
                     StormZone.StopZone();
                     FogOfWar?.SetFogActive(false);
@@ -1419,7 +1443,7 @@ namespace CircleRoyale
             int sh = LocalPlayer != null ? LocalPlayer.ShotsHit : 0;
             int co = LocalPlayer != null ? LocalPlayer.ChestsOpened : 0;
             int localPlace = LocalPlayer != null ? GetTeamPlacement(LocalPlayer.TeamId) : 2;
-            RecordCareerStats(localWin, localKills);
+            RecordCareerStats(localWin, localKills, localPlace);
             State = localWin ? GameState.Victory : GameState.Defeat;
             StormZone.StopZone();
             FogOfWar?.SetFogActive(false);
@@ -1660,7 +1684,7 @@ namespace CircleRoyale
                 Physics2D.SyncTransforms();
         }
 
-        private void RecordCareerStats(bool victory, int kills)
+        private void RecordCareerStats(bool victory, int kills, int placement = 1)
         {
             PlayerPrefs.SetInt("CR_Matches", PlayerPrefs.GetInt("CR_Matches", 0) + 1);
             PlayerPrefs.SetInt("CR_Kills", PlayerPrefs.GetInt("CR_Kills", 0) + kills);
@@ -1673,7 +1697,7 @@ namespace CircleRoyale
             else
                 RankedSystem.ClearLastMatchReport();
 
-            CosmeticShopSystem.AwardMatchCoins(victory, kills, SelectedDifficulty == BotDifficulty.Ranked);
+            CosmeticShopSystem.AwardMatchCoins(victory, kills, SelectedDifficulty == BotDifficulty.Ranked, placement, IsTdmMode);
         }
 
         public void ActivateTdmKillstreak(CharacterEntity caller, TdmKillstreakType type, Vector2 targetPos, bool fromNetwork = false)

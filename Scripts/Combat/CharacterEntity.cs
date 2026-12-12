@@ -413,23 +413,60 @@ namespace CircleRoyale
             _dashDir = moveInput.sqrMagnitude > 0.04f ? moveInput.normalized : AimDirection.normalized;
             if (_dashDir.sqrMagnitude < 0.01f) _dashDir = Vector2.right;
             _dashTimer = DashDuration;
+            _dashTrailVfxTimer = 0f;
             _dashCooldownTimer = DashCooldown * Mathf.Pow(0.85f, GetAugmentRank(AugmentId.KineticDash));
             if (_isVisibleToLocalPlayer || IsHumanPlayer)
-                Projectile.SpawnImpactSparks(transform.position, -_dashDir, new Color(0.85f, 0.92f, 1f), 7);
+                SpawnDashBurstVfx(_dashTrailIndex, transform.position, _dashDir);
             if (IsHumanPlayer)
                 SoundLibrary.Play2D("footstep", 0.36f, 0.16f);
         }
 
         private int _overrideAccessoryIndex = -1;
         private int _overrideRankedTier = -1;
+        private int _overrideKillFxIndex = -1;
+        private int _overrideRunTrailIndex = -1;
+        private int _overrideDashTrailIndex = -1;
+        private int _overrideTracerIndex = -1;
+        private int _killFxIndex;
+        private int _runTrailIndex;
+        private int _dashTrailIndex;
+        private int _tracerIndex;
+        private float _runTrailTimer;
+        private float _dashTrailVfxTimer;
 
-        public void Initialize(string playerName, bool isHuman, Color bodyColor, BotDifficulty difficulty = BotDifficulty.Normal, float dropDuration = 1.05f, int teamId = 0, int accessoryIndex = -1, int rankedCosmeticTier = -1)
+        public void Initialize(string playerName, bool isHuman, Color bodyColor, BotDifficulty difficulty = BotDifficulty.Normal, float dropDuration = 1.05f, int teamId = 0, int accessoryIndex = -1, int rankedCosmeticTier = -1, int killFxIndex = -1, int runTrailIndex = -1, int dashTrailIndex = -1, int tracerIndex = -1)
         {
             PlayerName = playerName;
             IsHumanPlayer = isHuman;
             TeamId = teamId;
             _overrideAccessoryIndex = accessoryIndex;
             _overrideRankedTier = rankedCosmeticTier;
+            _overrideKillFxIndex = killFxIndex;
+            _overrideRunTrailIndex = runTrailIndex;
+            _overrideDashTrailIndex = dashTrailIndex;
+            _overrideTracerIndex = tracerIndex;
+            if (isHuman)
+            {
+                _killFxIndex = CosmeticShopSystem.GetSelectedKillFxIndex();
+                _runTrailIndex = CosmeticShopSystem.GetSelectedRunTrailIndex();
+                _dashTrailIndex = CosmeticShopSystem.GetSelectedDashTrailIndex();
+                _tracerIndex = CosmeticShopSystem.GetSelectedTracerIndex();
+            }
+            else if (IsRemoteHuman)
+            {
+                _killFxIndex = killFxIndex >= 0 ? Mathf.Clamp(killFxIndex, 0, CosmeticShopSystem.KillFxOptions.Length - 1) : 0;
+                _runTrailIndex = runTrailIndex >= 0 ? Mathf.Clamp(runTrailIndex, 0, CosmeticShopSystem.RunTrailOptions.Length - 1) : 0;
+                _dashTrailIndex = dashTrailIndex >= 0 ? Mathf.Clamp(dashTrailIndex, 0, CosmeticShopSystem.DashTrailOptions.Length - 1) : 0;
+                _tracerIndex = tracerIndex >= 0 ? Mathf.Clamp(tracerIndex, 0, CosmeticShopSystem.TracerOptions.Length - 1) : 0;
+            }
+            else
+            {
+                // AI Bots only use Kill-FX, Lauf-Trails, and Dash-Spuren (no Bullet Tracers or Crosshair styles)
+                _killFxIndex = Random.value < 0.28f ? Random.Range(1, CosmeticShopSystem.KillFxOptions.Length) : 0;
+                _runTrailIndex = Random.value < 0.24f ? Random.Range(1, CosmeticShopSystem.RunTrailOptions.Length) : 0;
+                _dashTrailIndex = Random.value < 0.26f ? Random.Range(1, CosmeticShopSystem.DashTrailOptions.Length) : 0;
+                _tracerIndex = 0;
+            }
             IsAlive = true;
             Health = 100f;
             Shield = 0f;
@@ -1240,10 +1277,10 @@ namespace CircleRoyale
                     }
                 }
 
-                if (_netSprinting && !IsDowned && !IsDropping && _isVisibleToLocalPlayer)
+                if (!IsDowned && !IsDropping && _isVisibleToLocalPlayer)
                 {
                     Vector2 delta = (Vector2)transform.position - _lastNetPos;
-                    if (delta.sqrMagnitude > 0.0004f)
+                    if (_netSprinting && delta.sqrMagnitude > 0.0004f)
                     {
                         _netSprintDustTimer -= Time.deltaTime;
                         if (_netSprintDustTimer <= 0f)
@@ -1252,6 +1289,25 @@ namespace CircleRoyale
                             Vector2 moveDir = delta.normalized;
                             Projectile.SpawnImpactSparks((Vector2)transform.position - moveDir * 0.28f, -moveDir, new Color(0.76f, 0.72f, 0.62f), 2);
                             SoundLibrary.PlaySpatial("footstep", transform.position, 18f, 0.24f, 0.10f);
+                        }
+                    }
+                    if (_runTrailIndex > 0 && delta.sqrMagnitude > 0.0003f)
+                    {
+                        _runTrailTimer -= Time.deltaTime;
+                        if (_runTrailTimer <= 0f)
+                        {
+                            _runTrailTimer = _netSprinting ? 0.065f : 0.115f;
+                            SpawnRunTrailParticle(_runTrailIndex, transform.position, delta.normalized);
+                        }
+                    }
+                    if (_netDashing && _dashTrailIndex > 0)
+                    {
+                        _dashTrailVfxTimer -= Time.deltaTime;
+                        if (_dashTrailVfxTimer <= 0f)
+                        {
+                            _dashTrailVfxTimer = 0.032f;
+                            Vector2 dDir = delta.sqrMagnitude > 0.0001f ? delta.normalized : AimDirection.normalized;
+                            SpawnDashTrailStepVfx(_dashTrailIndex, transform.position, dDir);
                         }
                     }
                 }
@@ -1343,7 +1399,19 @@ namespace CircleRoyale
             }
 
             if (_dashCooldownTimer > 0f) _dashCooldownTimer = Mathf.Max(0f, _dashCooldownTimer - Time.deltaTime);
-            if (_dashTimer > 0f) _dashTimer = Mathf.Max(0f, _dashTimer - Time.deltaTime);
+            if (_dashTimer > 0f)
+            {
+                _dashTimer = Mathf.Max(0f, _dashTimer - Time.deltaTime);
+                if ((_isVisibleToLocalPlayer || IsHumanPlayer) && !IsDropping)
+                {
+                    _dashTrailVfxTimer -= Time.deltaTime;
+                    if (_dashTrailVfxTimer <= 0f)
+                    {
+                        _dashTrailVfxTimer = 0.032f;
+                        SpawnDashTrailStepVfx(_dashTrailIndex, transform.position, _dashDir);
+                    }
+                }
+            }
             if (_overdriveTimer > 0f)
             {
                 _overdriveTimer = Mathf.Max(0f, _overdriveTimer - Time.deltaTime);
@@ -1459,6 +1527,16 @@ namespace CircleRoyale
                         SoundLibrary.Play2D("footstep", _isSprinting ? 0.20f : 0.11f, 0.08f);
                     else if (GameManager.Instance != null && !GameManager.Instance.IsLobbyDemo)
                         SoundLibrary.PlaySpatial("footstep", transform.position, _isSprinting ? 19f : 12f, _isSprinting ? 0.26f : 0.16f, 0.10f);
+                }
+
+                if (_runTrailIndex > 0 && (_isVisibleToLocalPlayer || IsHumanPlayer))
+                {
+                    _runTrailTimer -= Time.deltaTime;
+                    if (_runTrailTimer <= 0f)
+                    {
+                        _runTrailTimer = _isSprinting ? 0.065f : 0.115f;
+                        SpawnRunTrailParticle(_runTrailIndex, transform.position, moveInput.normalized);
+                    }
                 }
             }
 
@@ -1728,7 +1806,8 @@ namespace CircleRoyale
             if (dashing && !_netDashing && _isVisibleToLocalPlayer && !IsDropping)
             {
                 Vector2 dir = AimDirection.sqrMagnitude > 0.01f ? AimDirection.normalized : Vector2.right;
-                Projectile.SpawnImpactSparks(transform.position, -dir, new Color(0.85f, 0.92f, 1f), 7);
+                _dashTrailVfxTimer = 0f;
+                SpawnDashBurstVfx(_dashTrailIndex, transform.position, dir);
                 SoundLibrary.PlaySpatial("footstep", transform.position, 16f, 0.30f, 0.14f);
             }
             _netDashing = dashing;
@@ -2106,7 +2185,7 @@ namespace CircleRoyale
                 }
                 else
                 {
-                    Projectile.SpawnBullet(this, spawnOrigin, dir, def.projectileSpeed, dmg, def.range, kbForce, structMult, bulletCol, lenScale, widScale, def.specialEffect, def.specialPower, def.pierceCount, false, def.damageDropoffStartRatio, def.minDamageAtMaxRange);
+                    Projectile.SpawnBullet(this, spawnOrigin, dir, def.projectileSpeed, dmg, def.range, kbForce, structMult, bulletCol, lenScale, widScale, def.specialEffect, def.specialPower, def.pierceCount, false, def.damageDropoffStartRatio, def.minDamageAtMaxRange, _tracerIndex);
                 }
             }
 
@@ -2201,7 +2280,7 @@ namespace CircleRoyale
                     else if (def.category == WeaponCategory.GrenadeLauncher)
                         Projectile.SpawnGrenade(this, spawnOrigin, dir, def.projectileSpeed, dmg, def.fuseTime, def.explosionRadius, def.knockbackForce, def.structureDamageMultiplier, def.selfDamageFactor, def.grenadeEffect, def.specialEffect, def.specialPower, isVisualOnly);
                     else
-                        Projectile.SpawnBullet(this, spawnOrigin, dir, def.projectileSpeed, dmg, def.range, def.knockbackForce, def.structureDamageMultiplier, bulletCol, lenScale, widScale, def.specialEffect, def.specialPower, def.pierceCount, isVisualOnly, def.damageDropoffStartRatio, def.minDamageAtMaxRange);
+                        Projectile.SpawnBullet(this, spawnOrigin, dir, def.projectileSpeed, dmg, def.range, def.knockbackForce, def.structureDamageMultiplier, bulletCol, lenScale, widScale, def.specialEffect, def.specialPower, def.pierceCount, isVisualOnly, def.damageDropoffStartRatio, def.minDamageAtMaxRange, _tracerIndex);
                 }
             }
 
@@ -2930,7 +3009,8 @@ namespace CircleRoyale
             if (_isVisibleToLocalPlayer || IsHumanPlayer || (killer != null && killer.IsHumanPlayer))
             {
                 bool isLocalKill = killer != null && killer.IsHumanPlayer && killer != this;
-                SpawnEliminationAnimation(transform.position, _baseBodyColor, isLocalKill, IsHumanPlayer);
+                int killerKillFx = (killer != null && killer != this && !stormDeath) ? killer._killFxIndex : 0;
+                SpawnEliminationAnimation(transform.position, _baseBodyColor, isLocalKill, IsHumanPlayer, killerKillFx);
                 if (isLocalKill)
                 {
                     killer.GetComponent<PlayerController>()?.AddCameraShake(0.18f);
@@ -2962,18 +3042,241 @@ namespace CircleRoyale
             }
         }
 
-        private static void SpawnEliminationAnimation(Vector2 pos, Color bodyColor, bool isLocalKill, bool isLocalDeath)
+        private static void SpawnEliminationAnimation(Vector2 pos, Color bodyColor, bool isLocalKill, bool isLocalDeath, int killFxIndex = 0)
         {
             Color ringCol = isLocalDeath ? new Color(1f, 0.22f, 0.20f)
                 : (isLocalKill ? new Color(1f, 0.84f, 0.24f) : bodyColor);
 
-            Projectile.SpawnImpactSparks(pos, Vector2.up, ringCol, isLocalKill || isLocalDeath ? 18 : 12);
+            if (killFxIndex <= 0 || killFxIndex >= CosmeticShopSystem.KillFxOptions.Length)
+            {
+                Projectile.SpawnImpactSparks(pos, Vector2.up, ringCol, isLocalKill || isLocalDeath ? 18 : 12);
+                EliminationRingAnim.Spawn(pos, ringCol, 0.5f, isLocalKill || isLocalDeath ? 3.8f : 2.6f, 0.38f);
+                if (isLocalKill || isLocalDeath)
+                    EliminationRingAnim.Spawn(pos, Color.white, 0.35f, 2.2f, 0.26f);
+                return;
+            }
 
-            // Outer shockwave ring
-            EliminationRingAnim.Spawn(pos, ringCol, 0.5f, isLocalKill || isLocalDeath ? 3.8f : 2.6f, 0.38f);
-            // Inner flash ring
-            if (isLocalKill || isLocalDeath)
-                EliminationRingAnim.Spawn(pos, Color.white, 0.35f, 2.2f, 0.26f);
+            var opt = CosmeticShopSystem.KillFxOptions[killFxIndex];
+            Color c1 = opt.primaryColor;
+            Color c2 = opt.secondaryColor;
+
+            switch (killFxIndex)
+            {
+                case 1: // Gold-Regen
+                    EliminationRingAnim.Spawn(pos, c1, 0.5f, 3.8f, 0.42f);
+                    for (int i = 0; i < 12; i++)
+                    {
+                        float ang = (i * 30f + Random.Range(-10f, 10f)) * Mathf.Deg2Rad;
+                        var coin = QuickParticle.Rent(pos, Quaternion.identity, new Vector3(0.24f, 0.24f, 1f), ProceduralAssetFactory.CircleSprite, i % 2 == 0 ? c1 : c2, 26);
+                        coin.velocity = new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * Random.Range(3.2f, 6.8f);
+                        coin.lifetime = Random.Range(0.32f, 0.52f);
+                        coin.drag = 4.5f;
+                    }
+                    break;
+                case 2: // Blitzschlag
+                    EliminationRingAnim.Spawn(pos, c1, 0.55f, 4.0f, 0.34f);
+                    for (int i = 0; i < 4; i++)
+                    {
+                        float ang = (i * 90f + Random.Range(-22f, 22f)) * Mathf.Deg2Rad;
+                        Projectile.SpawnLightningArc(pos, pos + new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * 2.4f, c1);
+                    }
+                    Projectile.SpawnImpactSparks(pos, Vector2.up, c2, 14);
+                    break;
+                case 3: // Seelen-Flammen
+                    EliminationRingAnim.Spawn(pos, c1, 0.5f, 3.9f, 0.40f);
+                    EliminationRingAnim.Spawn(pos, c2, 0.3f, 2.2f, 0.28f);
+                    for (int i = 0; i < 14; i++)
+                    {
+                        float ang = Random.Range(0f, 360f) * Mathf.Deg2Rad;
+                        var fl = QuickParticle.Rent(pos, Quaternion.identity, new Vector3(0.34f, 0.34f, 1f), ProceduralAssetFactory.SoftGlowSprite, i % 2 == 0 ? c1 : c2, 25);
+                        fl.velocity = new Vector2(Mathf.Cos(ang), Mathf.Sin(ang) + 0.45f) * Random.Range(2.4f, 5.5f);
+                        fl.lifetime = Random.Range(0.28f, 0.48f);
+                        fl.drag = 4f;
+                    }
+                    break;
+                case 4: // Frost-Nova
+                    EliminationRingAnim.Spawn(pos, c1, 0.6f, 4.2f, 0.42f);
+                    for (int i = 0; i < 8; i++)
+                    {
+                        float ang = i * 45f * Mathf.Deg2Rad;
+                        var ice = QuickParticle.Rent(pos, Quaternion.Euler(0f, 0f, ang * Mathf.Rad2Deg + 45f), new Vector3(0.22f, 0.22f, 1f), ProceduralAssetFactory.SquareSprite, i % 2 == 0 ? c1 : c2, 26);
+                        ice.velocity = new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * 5.8f;
+                        ice.angularVelocity = 240f;
+                        ice.lifetime = 0.38f;
+                        ice.drag = 5.5f;
+                    }
+                    break;
+                case 5: // Pixel-Konfetti
+                    EliminationRingAnim.Spawn(pos, c1, 0.45f, 3.4f, 0.36f);
+                    for (int i = 0; i < 16; i++)
+                    {
+                        float ang = (i * 22.5f + Random.Range(-8f, 8f)) * Mathf.Deg2Rad;
+                        Color pc = Color.HSVToRGB((i / 16f), 0.92f, 1f);
+                        var cf = QuickParticle.Rent(pos, Quaternion.Euler(0f, 0f, Random.Range(0f, 360f)), new Vector3(0.18f, 0.12f, 1f), ProceduralAssetFactory.SquareSprite, pc, 26);
+                        cf.velocity = new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * Random.Range(3.2f, 7.6f);
+                        cf.angularVelocity = Random.Range(-380f, 380f);
+                        cf.lifetime = Random.Range(0.35f, 0.58f);
+                        cf.drag = 4.2f;
+                    }
+                    break;
+                case 6: // Gift-Wolke
+                    EliminationRingAnim.Spawn(pos, c1, 0.55f, 4.0f, 0.46f);
+                    for (int i = 0; i < 10; i++)
+                    {
+                        float ang = i * 36f * Mathf.Deg2Rad;
+                        var sm = QuickParticle.Rent(pos, Quaternion.identity, new Vector3(0.55f, 0.55f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(c1.r, c1.g, c1.b, 0.72f), 25);
+                        sm.velocity = new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * Random.Range(1.8f, 3.8f);
+                        sm.lifetime = 0.55f;
+                        sm.drag = 4.5f;
+                    }
+                    break;
+                case 7: // Cyber-Glitch
+                    EliminationRingAnim.Spawn(pos, c1, 0.5f, 3.9f, 0.30f);
+                    EliminationRingAnim.Spawn(pos, c2, 0.3f, 2.8f, 0.38f);
+                    for (int i = 0; i < 12; i++)
+                    {
+                        Vector2 off = new Vector2(Random.Range(-0.85f, 0.85f), Random.Range(-0.85f, 0.85f));
+                        var gl = QuickParticle.Rent(pos + off, Quaternion.identity, new Vector3(Random.Range(0.16f, 0.34f), Random.Range(0.08f, 0.18f), 1f), ProceduralAssetFactory.SquareSprite, i % 2 == 0 ? c1 : c2, 27);
+                        gl.velocity = off.normalized * Random.Range(2f, 5.2f);
+                        gl.lifetime = Random.Range(0.20f, 0.36f);
+                        gl.drag = 6f;
+                    }
+                    break;
+                case 8: // Blut-Vortex
+                    EliminationRingAnim.Spawn(pos, c1, 0.6f, 4.2f, 0.42f);
+                    EliminationRingAnim.Spawn(pos, c2, 0.35f, 2.5f, 0.30f);
+                    Projectile.SpawnImpactSparks(pos, Vector2.up, c1, 16);
+                    break;
+                case 9: // Schwarzes Loch
+                    EliminationRingAnim.Spawn(pos, c1, 0.8f, 4.4f, 0.48f);
+                    EliminationRingAnim.Spawn(pos, new Color(0.06f, 0.03f, 0.10f), 1.6f, 0.15f, 0.44f);
+                    for (int i = 0; i < 10; i++)
+                    {
+                        float ang = i * 36f * Mathf.Deg2Rad;
+                        Vector2 spawnAt = pos + new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * 1.45f;
+                        var orb = QuickParticle.Rent(spawnAt, Quaternion.identity, new Vector3(0.22f, 0.22f, 1f), ProceduralAssetFactory.CircleSprite, i % 2 == 0 ? c1 : Color.white, 26);
+                        orb.velocity = (pos - spawnAt).normalized * 3.8f;
+                        orb.lifetime = 0.38f;
+                        orb.drag = 1.5f;
+                    }
+                    break;
+                case 10: // Sternen-Supernova
+                    EliminationRingAnim.Spawn(pos, c1, 0.65f, 4.8f, 0.46f);
+                    EliminationRingAnim.Spawn(pos, c2, 0.45f, 3.4f, 0.36f);
+                    EliminationRingAnim.Spawn(pos, Color.white, 0.3f, 2.2f, 0.24f);
+                    for (int i = 0; i < 14; i++)
+                    {
+                        float ang = (i * (360f / 14f)) * Mathf.Deg2Rad;
+                        Color sc = i % 3 == 0 ? Color.white : (i % 2 == 0 ? c1 : c2);
+                        var st = QuickParticle.Rent(pos, Quaternion.Euler(0f, 0f, ang * Mathf.Rad2Deg), new Vector3(0.45f, 0.16f, 1f), ProceduralAssetFactory.SparkSprite, sc, 27);
+                        st.velocity = new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * Random.Range(4.8f, 8.6f);
+                        st.lifetime = Random.Range(0.26f, 0.44f);
+                        st.drag = 5.5f;
+                    }
+                    break;
+            }
+        }
+
+        private static void SpawnRunTrailParticle(int trailIdx, Vector2 pos, Vector2 moveDir)
+        {
+            if (trailIdx <= 0 || trailIdx >= CosmeticShopSystem.RunTrailOptions.Length) return;
+            var opt = CosmeticShopSystem.RunTrailOptions[trailIdx];
+            Vector2 back = -moveDir.normalized;
+            Vector2 perp = new Vector2(-back.y, back.x);
+            Vector2 spawnPos = pos + back * 0.32f + perp * Random.Range(-0.18f, 0.18f);
+
+            Color c = opt.primaryColor;
+            Sprite sp = ProceduralAssetFactory.SoftGlowSprite;
+            Vector3 scale = new Vector3(0.32f, 0.32f, 1f);
+            float life = 0.28f;
+            float angVel = 0f;
+
+            switch (trailIdx)
+            {
+                case 2: // Eis-Kristalle
+                case 9: // Matrix-Code
+                    sp = ProceduralAssetFactory.SquareSprite;
+                    scale = new Vector3(0.14f, 0.14f, 1f);
+                    angVel = trailIdx == 2 ? 180f : 0f;
+                    c = Random.value < 0.5f ? opt.primaryColor : opt.secondaryColor;
+                    break;
+                case 5: // Goldstaub
+                    sp = ProceduralAssetFactory.CircleSprite;
+                    scale = new Vector3(0.14f, 0.14f, 1f);
+                    c = Random.value < 0.5f ? opt.primaryColor : opt.secondaryColor;
+                    break;
+                case 6: // Sakura-Blüten
+                    sp = ProceduralAssetFactory.CircleSprite;
+                    scale = new Vector3(0.16f, 0.11f, 1f);
+                    life = 0.38f;
+                    angVel = 140f;
+                    c = Random.value < 0.7f ? opt.primaryColor : opt.secondaryColor;
+                    break;
+                case 7: // Schatten-Nebel
+                    scale = new Vector3(0.46f, 0.46f, 1f);
+                    c = new Color(opt.primaryColor.r, opt.primaryColor.g, opt.primaryColor.b, 0.65f);
+                    life = 0.34f;
+                    break;
+                case 8: // Blitz-Funken
+                    sp = ProceduralAssetFactory.SparkSprite;
+                    scale = new Vector3(0.36f, 0.18f, 1f);
+                    c = Random.value < 0.6f ? opt.primaryColor : opt.secondaryColor;
+                    life = 0.18f;
+                    break;
+                case 10: // Regenbogen-Prisma
+                    c = Color.HSVToRGB(Mathf.Repeat(Time.time * 0.9f, 1f), 0.92f, 1f);
+                    scale = new Vector3(0.34f, 0.34f, 1f);
+                    life = 0.34f;
+                    break;
+            }
+
+            var fx = QuickParticle.Rent(spawnPos, Quaternion.Euler(0f, 0f, Random.Range(0f, 360f)), scale, sp, c, 6);
+            fx.velocity = back * Random.Range(0.4f, 1.4f) + perp * Random.Range(-0.5f, 0.5f);
+            fx.angularVelocity = angVel;
+            fx.lifetime = life;
+            fx.drag = 5f;
+        }
+
+        private static void SpawnDashBurstVfx(int dashIdx, Vector2 pos, Vector2 dashDir)
+        {
+            if (dashIdx <= 0 || dashIdx >= CosmeticShopSystem.DashTrailOptions.Length)
+            {
+                Projectile.SpawnImpactSparks(pos, -dashDir, new Color(0.85f, 0.92f, 1f), 7);
+                return;
+            }
+
+            var opt = CosmeticShopSystem.DashTrailOptions[dashIdx];
+            if (dashIdx == 3) // Blitz-Warp
+                Projectile.SpawnLightningArc(pos, pos + dashDir.normalized * 2.4f, opt.primaryColor);
+            else if (dashIdx == 9 || dashIdx == 10) // Void-Riss / Sternen-Warp
+                EliminationRingAnim.Spawn(pos, opt.primaryColor, 0.35f, 1.65f, 0.26f);
+
+            for (int i = 0; i < 8; i++)
+            {
+                float spread = Random.Range(-55f, 55f);
+                Vector2 vDir = (Quaternion.Euler(0f, 0f, spread) * -dashDir.normalized).normalized;
+                Sprite sp = (dashIdx == 4 || dashIdx == 7) ? ProceduralAssetFactory.SquareSprite : ProceduralAssetFactory.SparkSprite;
+                Color col = i % 2 == 0 ? opt.primaryColor : opt.secondaryColor;
+                var fx = QuickParticle.Rent(pos, Quaternion.Euler(0f, 0f, Mathf.Atan2(vDir.y, vDir.x) * Mathf.Rad2Deg),
+                    new Vector3(0.45f, 0.22f, 1f), sp, col, 18);
+                fx.velocity = vDir * Random.Range(3.8f, 8.2f);
+                fx.lifetime = Random.Range(0.16f, 0.28f);
+                fx.drag = 8f;
+            }
+        }
+
+        private static void SpawnDashTrailStepVfx(int dashIdx, Vector2 pos, Vector2 dashDir)
+        {
+            if (dashIdx <= 0 || dashIdx >= CosmeticShopSystem.DashTrailOptions.Length) return;
+            var opt = CosmeticShopSystem.DashTrailOptions[dashIdx];
+            bool isAfterimage = dashIdx == 1 || dashIdx == 6 || dashIdx == 7 || dashIdx == 9;
+            Sprite sp = isAfterimage ? ProceduralAssetFactory.CircleSprite : ProceduralAssetFactory.SoftGlowSprite;
+            Vector3 sc = isAfterimage ? new Vector3(0.76f, 0.76f, 1f) : new Vector3(0.54f, 0.54f, 1f);
+            Color col = new Color(opt.primaryColor.r, opt.primaryColor.g, opt.primaryColor.b, isAfterimage ? 0.52f : 0.75f);
+            var fx = QuickParticle.Rent(pos, Quaternion.identity, sc, sp, col, 7);
+            fx.velocity = -dashDir.normalized * 1.2f;
+            fx.lifetime = 0.22f;
+            fx.drag = 6f;
         }
 
         public void SetVisibleInFog(bool visible)
