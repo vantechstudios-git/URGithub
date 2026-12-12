@@ -17,6 +17,25 @@ namespace CircleRoyale
         private GameObject _lobbyPanel;
         private GameObject _guidePanel;
         private GameObject _lobbyBrowserPanel;
+        private GameObject _itemCustomPanel;
+        private Text _itemCustomSummaryText;
+        private Text _itemCustomWarnText;
+        private Transform _itemCustomWeaponsContent;
+        private ScrollRect _itemCustomScrollRect;
+        private readonly Image[] _rarityToggleBg = new Image[7];
+        private readonly Image[] _rarityToggleStatusBg = new Image[7];
+        private readonly Text[] _rarityToggleStatusTxt = new Text[7];
+        private readonly Image[] _itemCatTabImgs = new Image[8];
+        private int _itemCustomCatFilter;
+        private struct WeaponToggleRowUi
+        {
+            public string weaponId;
+            public Image bg;
+            public Image statusBg;
+            public Text statusTxt;
+            public Text nameTxt;
+        }
+        private readonly List<WeaponToggleRowUi> _weaponToggleRows = new List<WeaponToggleRowUi>();
         private Transform _lobbyBrowserRowsRoot;
         private Text _lobbyBrowserEmptyText;
         private InputField _browserCodeInput;
@@ -453,21 +472,25 @@ namespace CircleRoyale
                 GameManager.Instance.StartMatch(pname, _selectedDifficulty, _selectedTeamMode, _selectedFfaMode, _selectedTdmTeams);
             });
 
-            // Secondary Action Row: Shooting Range, Lobby Browser & Guide
-            CreateButton("RangeBtn", card.transform, new Vector2(-156, -256), new Vector2(146, 40), "Schießstand", 14, new Color(0.20f, 0.44f, 0.56f), Color.white, () =>
+            // Secondary Action Row: Shooting Range, Item Customization, Lobby Browser & Guide
+            CreateButton("RangeBtn", card.transform, new Vector2(-175.5f, -256), new Vector2(109, 40), "Schießstand", 13, new Color(0.20f, 0.44f, 0.56f), Color.white, () =>
             {
                 string pname = string.IsNullOrWhiteSpace(_nameInput.text) ? "Spieler_1" : _nameInput.text.Trim();
                 PlayerPrefs.SetString("CR_PlayerName", pname);
                 PlayerPrefs.Save();
                 GameManager.Instance.StartShootingRange();
             });
-            CreateButton("BrowserBtn", card.transform, new Vector2(0, -256), new Vector2(146, 40), "Lobby-Browser", 14, new Color(0.22f, 0.48f, 0.36f), Color.white, OpenLobbyBrowser);
-            CreateButton("GuideBtn", card.transform, new Vector2(156, -256), new Vector2(146, 40), "Anleitung", 14, new Color(0.20f, 0.23f, 0.29f), new Color(0.90f, 0.92f, 0.96f), () =>
+            CreateButton("ItemCustomBtn", card.transform, new Vector2(-58.5f, -256), new Vector2(109, 40), "Item-Setup", 13, new Color(0.46f, 0.34f, 0.68f), Color.white, OpenItemCustomizationPanel);
+            CreateButton("BrowserBtn", card.transform, new Vector2(58.5f, -256), new Vector2(109, 40), "Lobby-Browser", 12, new Color(0.22f, 0.48f, 0.36f), Color.white, OpenLobbyBrowser);
+            CreateButton("GuideBtn", card.transform, new Vector2(175.5f, -256), new Vector2(109, 40), "Anleitung", 13, new Color(0.20f, 0.23f, 0.29f), new Color(0.90f, 0.92f, 0.96f), () =>
             {
+                if (_lobbyBrowserPanel != null) _lobbyBrowserPanel.SetActive(false);
+                if (_itemCustomPanel != null) _itemCustomPanel.SetActive(false);
                 _guidePanel.SetActive(!_guidePanel.activeSelf);
             });
 
             BuildLobbyBrowserPanel();
+            BuildItemCustomizationPanel();
 
             // Rounded Guide Popover
             _guidePanel = CreateRoundedBox("GuidePanel", _lobbyPanel.transform, new Vector2(0, 0), new Vector2(736, 556), new Color(0.11f, 0.13f, 0.17f, 0.97f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.12f, addShadow: true);
@@ -742,9 +765,282 @@ namespace CircleRoyale
 
         private void OpenLobbyBrowser()
         {
+            if (_guidePanel != null) _guidePanel.SetActive(false);
+            if (_itemCustomPanel != null) _itemCustomPanel.SetActive(false);
             NetworkSessionManager.Instance?.StartLanListener();
             _lobbyBrowserPanel.SetActive(true);
             RefreshLobbyBrowserList();
+        }
+
+        private void BuildItemCustomizationPanel()
+        {
+            _itemCustomPanel = CreateRoundedBox("ItemCustomPanel", _lobbyPanel.transform, Vector2.zero, new Vector2(960f, 624f), new Color(0.08f, 0.09f, 0.12f, 0.98f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.18f, addShadow: true);
+            DecorateMineshaftBox(_itemCustomPanel.transform, new Vector2(960f, 624f), includeLanterns: false);
+
+            CreateText("ItemCustomTitle", _itemCustomPanel.transform, new Vector2(0f, 282f), new Vector2(880f, 34f), "ITEM-CUSTOMIZATION (GILT FÜR ALLE MODI)", 21, FontStyle.Bold, new Color(0.96f, 0.80f, 0.34f), TextAnchor.MiddleCenter);
+            _itemCustomSummaryText = CreateText("ItemCustomSummary", _itemCustomPanel.transform, new Vector2(0f, 255f), new Vector2(880f, 22f), "", 13, FontStyle.Bold, new Color(0.76f, 0.88f, 0.96f), TextAnchor.MiddleCenter);
+            _itemCustomWarnText = CreateText("ItemCustomWarn", _itemCustomPanel.transform, new Vector2(0f, -256f), new Vector2(880f, 20f), "", 12, FontStyle.Bold, new Color(1f, 0.56f, 0.32f), TextAnchor.MiddleCenter);
+
+            // Global Rarity Section
+            CreateText("RaritySecLbl", _itemCustomPanel.transform, new Vector2(-190f, 224f), new Vector2(520f, 22f), "SELTENHEITEN GLOBAL AN/AUSSCHALTEN (GILT FÜR ALLE WAFFEN):", 12, FontStyle.Bold, new Color(0.84f, 0.88f, 0.94f), TextAnchor.MiddleLeft);
+            CreateButton("AllRaritiesOnBtn", _itemCustomPanel.transform, new Vector2(344f, 224f), new Vector2(188f, 24f), "Alle Seltenheiten AN", 11, new Color(0.20f, 0.48f, 0.38f), Color.white, () =>
+            {
+                ItemCustomizationSystem.EnableAllRarities();
+                if (_itemCustomWarnText != null) _itemCustomWarnText.text = "";
+                RefreshItemCustomizationVisuals();
+            });
+
+            string[] rarityTags = { "Grau", "Blau", "Grün", "Gelb", "Rot", "Lila", "Gold" };
+            for (int i = 0; i < 7; i++)
+            {
+                int rarIdx = i;
+                ItemRarity rar = (ItemRarity)rarIdx;
+                Color rCol = RarityUtility.GetColor(rar);
+                float bx = (i - 3f) * 128f;
+                var rBtn = CreateButton($"RarityToggle_{i}", _itemCustomPanel.transform, new Vector2(bx, 182f), new Vector2(120f, 48f), "", 11, new Color(0.14f, 0.16f, 0.21f), Color.white, () =>
+                {
+                    bool ok = ItemCustomizationSystem.ToggleRarity((ItemRarity)rarIdx);
+                    if (_itemCustomWarnText != null)
+                        _itemCustomWarnText.text = ok ? "" : "Mindestens 1 Seltenheit muss aktiv bleiben!";
+                    RefreshItemCustomizationVisuals();
+                });
+                _rarityToggleBg[i] = rBtn.GetComponent<Image>();
+
+                var dot = CreateBox($"Swatch_{i}", rBtn.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-44f, 10f), new Vector2(12f, 12f), rCol).GetComponent<Image>();
+                dot.sprite = ProceduralAssetFactory.CircleSprite;
+                dot.raycastTarget = false;
+
+                CreateText($"Name_{i}", rBtn.transform, new Vector2(8f, 10f), new Vector2(94f, 18f), RarityUtility.GetGermanName(rar), 11, FontStyle.Bold, rCol, TextAnchor.MiddleLeft);
+                CreateText($"Sub_{i}", rBtn.transform, new Vector2(-18f, -10f), new Vector2(72f, 16f), $"{rarityTags[i]} ({RarityUtility.GetDamageMultiplier(rar):0.00}x)", 9, FontStyle.Normal, new Color(0.74f, 0.78f, 0.84f), TextAnchor.MiddleLeft);
+
+                var stGo = CreateRoundedBox($"Stat_{i}", rBtn.transform, new Vector2(36f, -10f), new Vector2(36f, 16f), new Color(0.18f, 0.54f, 0.36f), ProceduralAssetFactory.UiRoundedPillSprite);
+                _rarityToggleStatusBg[i] = stGo.GetComponent<Image>();
+                _rarityToggleStatusBg[i].raycastTarget = false;
+                _rarityToggleStatusTxt[i] = CreateText($"StatTxt_{i}", stGo.transform, Vector2.zero, new Vector2(36f, 16f), "AN", 10, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+            }
+
+            // Weapon Section Header & Bulk Buttons
+            CreateText("WeaponSecLbl", _itemCustomPanel.transform, new Vector2(-220f, 132f), new Vector2(460f, 22f), "WAFFEN EINZELN AN/AUSSCHALTEN (GESPEICHERT AUF PC):", 12, FontStyle.Bold, new Color(0.84f, 0.88f, 0.94f), TextAnchor.MiddleLeft);
+            CreateButton("AllWeaponsOnBtn", _itemCustomPanel.transform, new Vector2(124f, 132f), new Vector2(128f, 25f), "Alle Waffen AN", 11, new Color(0.20f, 0.52f, 0.36f), Color.white, () =>
+            {
+                ItemCustomizationSystem.SetAllWeaponsEnabled(WeaponDatabase.Instance.weapons, true);
+                if (_itemCustomWarnText != null) _itemCustomWarnText.text = "";
+                RefreshItemCustomizationVisuals();
+            });
+            CreateButton("AllWeaponsOffBtn", _itemCustomPanel.transform, new Vector2(260f, 132f), new Vector2(128f, 25f), "Alle Waffen AUS", 11, new Color(0.56f, 0.22f, 0.24f), Color.white, () =>
+            {
+                ItemCustomizationSystem.SetAllWeaponsEnabled(WeaponDatabase.Instance.weapons, false);
+                if (_itemCustomWarnText != null) _itemCustomWarnText.text = "Alle Waffen deaktiviert — es spawnen nur Heil-Items & Munition!";
+                RefreshItemCustomizationVisuals();
+            });
+            CreateButton("ResetItemCustomBtn", _itemCustomPanel.transform, new Vector2(384f, 132f), new Vector2(106f, 25f), "Reset", 11, new Color(0.24f, 0.36f, 0.56f), Color.white, () =>
+            {
+                ItemCustomizationSystem.ResetAll(WeaponDatabase.Instance.weapons);
+                if (_itemCustomWarnText != null) _itemCustomWarnText.text = "";
+                RefreshItemCustomizationVisuals();
+            });
+
+            // Category Filter Tabs
+            string[] catTabs = { "Alle", "Pistolen", "SMG / AR", "MG / Mini", "Präzision", "Schrot", "Spezial", "Granaten/Nah" };
+            for (int c = 0; c < catTabs.Length; c++)
+            {
+                int catIdx = c;
+                float cx = (c - 3.5f) * 111.5f;
+                var cBtn = CreateButton($"ItemCat_{c}", _itemCustomPanel.transform, new Vector2(cx, 98f), new Vector2(105f, 26f), catTabs[c], 11, new Color(0.18f, 0.21f, 0.27f), Color.white, () =>
+                {
+                    _itemCustomCatFilter = catIdx;
+                    RebuildItemCustomWeaponGrid();
+                    RefreshItemCustomizationVisuals();
+                });
+                _itemCatTabImgs[c] = cBtn.GetComponent<Image>();
+            }
+
+            // Scrollable Weapon Viewport
+            GameObject scrollBg = CreateRoundedBox("WeaponScrollView", _itemCustomPanel.transform, new Vector2(-8f, -84f), new Vector2(880f, 326f), new Color(0.05f, 0.06f, 0.09f, 0.94f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.10f);
+            scrollBg.AddComponent<RectMask2D>();
+            _itemCustomScrollRect = scrollBg.AddComponent<ScrollRect>();
+            _itemCustomScrollRect.horizontal = false;
+            _itemCustomScrollRect.vertical = true;
+            _itemCustomScrollRect.movementType = ScrollRect.MovementType.Clamped;
+            _itemCustomScrollRect.scrollSensitivity = 36f;
+
+            GameObject contentGo = new GameObject("WeaponsContent");
+            contentGo.transform.SetParent(scrollBg.transform, false);
+            var contentRt = contentGo.AddComponent<RectTransform>();
+            contentRt.anchorMin = new Vector2(0.5f, 1f);
+            contentRt.anchorMax = new Vector2(0.5f, 1f);
+            contentRt.pivot = new Vector2(0.5f, 1f);
+            contentRt.anchoredPosition = Vector2.zero;
+            contentRt.sizeDelta = new Vector2(864f, 400f);
+            _itemCustomWeaponsContent = contentGo.transform;
+            _itemCustomScrollRect.content = contentRt;
+            _itemCustomScrollRect.viewport = scrollBg.GetComponent<RectTransform>();
+
+            // Vertical Scrollbar alongside viewport
+            GameObject sbGo = CreateRoundedBox("WeaponScrollbar", _itemCustomPanel.transform, new Vector2(442f, -84f), new Vector2(12f, 326f), new Color(0.12f, 0.14f, 0.18f, 0.95f), ProceduralAssetFactory.UiRoundedPillSprite);
+            GameObject sbHandle = CreateRoundedBox("Handle", sbGo.transform, Vector2.zero, Vector2.zero, new Color(0.42f, 0.56f, 0.78f, 0.95f), ProceduralAssetFactory.UiRoundedPillSprite);
+            var sbHandleRt = sbHandle.GetComponent<RectTransform>();
+            sbHandleRt.anchorMin = Vector2.zero;
+            sbHandleRt.anchorMax = Vector2.one;
+            sbHandleRt.offsetMin = Vector2.zero;
+            sbHandleRt.offsetMax = Vector2.zero;
+            var scrollbar = sbGo.AddComponent<Scrollbar>();
+            scrollbar.direction = Scrollbar.Direction.BottomToTop;
+            scrollbar.targetGraphic = sbHandle.GetComponent<Image>();
+            scrollbar.handleRect = sbHandleRt;
+            _itemCustomScrollRect.verticalScrollbar = scrollbar;
+            _itemCustomScrollRect.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.Permanent;
+
+            CreateButton("CloseItemCustomBtn", _itemCustomPanel.transform, new Vector2(0f, -284f), new Vector2(240f, 38f), "Speichern & Schließen", 15, new Color(0.24f, 0.44f, 0.68f), Color.white, () => _itemCustomPanel.SetActive(false));
+            _itemCustomPanel.SetActive(false);
+        }
+
+        private void OpenItemCustomizationPanel()
+        {
+            if (_guidePanel != null) _guidePanel.SetActive(false);
+            if (_lobbyBrowserPanel != null) _lobbyBrowserPanel.SetActive(false);
+            if (_itemCustomWarnText != null) _itemCustomWarnText.text = "";
+            RebuildItemCustomWeaponGrid();
+            RefreshItemCustomizationVisuals();
+            if (_itemCustomPanel != null)
+            {
+                _itemCustomPanel.transform.SetAsLastSibling();
+                _itemCustomPanel.SetActive(true);
+            }
+        }
+
+        private bool MatchesItemCategoryFilter(WeaponCategory cat, int filter)
+        {
+            return filter switch
+            {
+                1 => cat == WeaponCategory.Pistol || cat == WeaponCategory.HeavyPistol || cat == WeaponCategory.AutoPistol,
+                2 => cat == WeaponCategory.SMG || cat == WeaponCategory.AssaultRifle || cat == WeaponCategory.SingleShotRifle,
+                3 => cat == WeaponCategory.LMG || cat == WeaponCategory.Minigun,
+                4 => cat == WeaponCategory.DMR || cat == WeaponCategory.SniperRifle,
+                5 => cat == WeaponCategory.Shotgun,
+                6 => cat == WeaponCategory.GrenadeLauncher || cat == WeaponCategory.RocketLauncher || cat == WeaponCategory.Flamethrower,
+                7 => cat == WeaponCategory.Grenade || cat == WeaponCategory.Placeable || cat == WeaponCategory.Melee,
+                _ => true
+            };
+        }
+
+        private void RebuildItemCustomWeaponGrid()
+        {
+            if (_itemCustomWeaponsContent == null) return;
+            for (int i = _itemCustomWeaponsContent.childCount - 1; i >= 0; i--)
+                Destroy(_itemCustomWeaponsContent.GetChild(i).gameObject);
+            _weaponToggleRows.Clear();
+
+            var all = WeaponDatabase.Instance.weapons;
+            var filtered = new List<WeaponDefinition>();
+            for (int i = 0; i < all.Count; i++)
+            {
+                var w = all[i];
+                if (w != null && MatchesItemCategoryFilter(w.category, _itemCustomCatFilter))
+                    filtered.Add(w);
+            }
+
+            const int cols = 3;
+            const float cardW = 276f;
+            const float cardH = 44f;
+            const float pitchX = 286f;
+            const float pitchY = 50f;
+            int rows = Mathf.CeilToInt(filtered.Count / (float)cols);
+            float contentH = Mathf.Max(320f, rows * pitchY + 16f);
+            var contentRt = _itemCustomWeaponsContent as RectTransform;
+            if (contentRt != null)
+                contentRt.sizeDelta = new Vector2(864f, contentH);
+
+            for (int idx = 0; idx < filtered.Count; idx++)
+            {
+                var def = filtered[idx];
+                string wId = def.id;
+                int col = idx % cols;
+                int row = idx / cols;
+                float px = (col - 1f) * pitchX;
+                float py = -30f - row * pitchY;
+
+                var btn = CreateButton($"WepRow_{wId}", _itemCustomWeaponsContent, new Vector2(px, py), new Vector2(cardW, cardH), "", 11, new Color(0.13f, 0.16f, 0.22f), Color.white, () =>
+                {
+                    ItemCustomizationSystem.ToggleWeapon(wId);
+                    if (_itemCustomWarnText != null) _itemCustomWarnText.text = "";
+                    RefreshItemCustomizationVisuals();
+                });
+                var rt = btn.GetComponent<RectTransform>();
+                rt.anchorMin = new Vector2(0.5f, 1f);
+                rt.anchorMax = new Vector2(0.5f, 1f);
+                rt.anchoredPosition = new Vector2(px, py);
+
+                var iconImg = CreateBox("Icon", btn.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-112f, 0f), new Vector2(36f, 24f), Color.white).GetComponent<Image>();
+                iconImg.sprite = ProceduralAssetFactory.GetDetailedWeaponSprite(def.category, def);
+                iconImg.preserveAspect = true;
+                iconImg.raycastTarget = false;
+
+                Text nameTxt = CreateText("Name", btn.transform, new Vector2(-9f, 8f), new Vector2(160f, 19f), def.displayName, 11, FontStyle.Bold, Color.white, TextAnchor.MiddleLeft);
+                nameTxt.resizeTextForBestFit = true;
+                nameTxt.resizeTextMinSize = 8;
+                nameTxt.resizeTextMaxSize = 11;
+                CreateText("Cat", btn.transform, new Vector2(-9f, -10f), new Vector2(160f, 15f), ItemCustomizationSystem.GetCategoryGermanName(def.category), 9, FontStyle.Normal, new Color(0.62f, 0.70f, 0.80f), TextAnchor.MiddleLeft);
+
+                var stGo = CreateRoundedBox("Status", btn.transform, new Vector2(102f, 0f), new Vector2(48f, 24f), new Color(0.18f, 0.54f, 0.36f), ProceduralAssetFactory.UiRoundedPillSprite);
+                var stImg = stGo.GetComponent<Image>();
+                stImg.raycastTarget = false;
+                Text stTxt = CreateText("StatusTxt", stGo.transform, Vector2.zero, new Vector2(48f, 24f), "AN", 10, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+
+                _weaponToggleRows.Add(new WeaponToggleRowUi
+                {
+                    weaponId = wId,
+                    bg = btn.GetComponent<Image>(),
+                    statusBg = stImg,
+                    statusTxt = stTxt,
+                    nameTxt = nameTxt
+                });
+            }
+
+            if (_itemCustomScrollRect != null)
+                _itemCustomScrollRect.verticalNormalizedPosition = 1f;
+        }
+
+        private void RefreshItemCustomizationVisuals()
+        {
+            var all = WeaponDatabase.Instance.weapons;
+            int enabledW = ItemCustomizationSystem.CountEnabledWeapons(all, localOnly: true);
+            int enabledR = ItemCustomizationSystem.CountEnabledRarities(localOnly: true);
+            if (_itemCustomSummaryText != null)
+            {
+                _itemCustomSummaryText.text = $"Aktive Waffen: {enabledW} / {all.Count}   •   Aktive Seltenheiten: {enabledR} / 7   •   Gespeichert im Benutzer-Profil";
+            }
+
+            for (int c = 0; c < _itemCatTabImgs.Length; c++)
+            {
+                if (_itemCatTabImgs[c] != null)
+                    _itemCatTabImgs[c].color = _itemCustomCatFilter == c ? new Color(0.26f, 0.54f, 0.84f) : new Color(0.18f, 0.21f, 0.27f);
+            }
+
+            for (int i = 0; i < 7; i++)
+            {
+                bool en = ItemCustomizationSystem.IsRarityEnabledLocal((ItemRarity)i);
+                if (_rarityToggleBg[i] != null)
+                    _rarityToggleBg[i].color = en ? new Color(0.16f, 0.20f, 0.27f) : new Color(0.10f, 0.11f, 0.14f);
+                if (_rarityToggleStatusBg[i] != null)
+                    _rarityToggleStatusBg[i].color = en ? new Color(0.18f, 0.56f, 0.36f) : new Color(0.42f, 0.18f, 0.20f);
+                if (_rarityToggleStatusTxt[i] != null)
+                    _rarityToggleStatusTxt[i].text = en ? "AN" : "AUS";
+            }
+
+            for (int i = 0; i < _weaponToggleRows.Count; i++)
+            {
+                var row = _weaponToggleRows[i];
+                bool en = ItemCustomizationSystem.IsWeaponEnabledLocal(row.weaponId);
+                if (row.bg != null)
+                    row.bg.color = en ? new Color(0.14f, 0.18f, 0.24f) : new Color(0.09f, 0.10f, 0.13f);
+                if (row.statusBg != null)
+                    row.statusBg.color = en ? new Color(0.18f, 0.56f, 0.36f) : new Color(0.46f, 0.18f, 0.20f);
+                if (row.statusTxt != null)
+                    row.statusTxt.text = en ? "AN" : "AUS";
+                if (row.nameTxt != null)
+                    row.nameTxt.color = en ? Color.white : new Color(0.55f, 0.58f, 0.64f);
+            }
         }
 
         private void RefreshLobbyBrowserList()
@@ -1295,6 +1591,7 @@ namespace CircleRoyale
             _lobbyPanel.SetActive(true);
             _guidePanel.SetActive(false);
             if (_lobbyBrowserPanel != null) _lobbyBrowserPanel.SetActive(false);
+            if (_itemCustomPanel != null) _itemCustomPanel.SetActive(false);
             if (_shootingRangeBar != null) _shootingRangeBar.SetActive(false);
             if (_spectatorBannerObj != null) _spectatorBannerObj.SetActive(false);
             if (_augmentPickerPanel != null) _augmentPickerPanel.SetActive(false);
@@ -1581,13 +1878,24 @@ namespace CircleRoyale
         {
             var all = WeaponDatabase.Instance.weapons;
             if (all == null || all.Count == 0) return;
-            _rangeWeaponIdx = (_rangeWeaponIdx + dir + all.Count) % all.Count;
+            for (int step = 0; step < all.Count; step++)
+            {
+                _rangeWeaponIdx = (_rangeWeaponIdx + dir + all.Count) % all.Count;
+                var candidate = all[_rangeWeaponIdx];
+                if (candidate != null && ItemCustomizationSystem.IsWeaponEnabled(candidate.id))
+                    break;
+            }
             ApplyRangeWeaponSelection();
         }
 
         private void CycleRangeRarity()
         {
-            _rangeRarityIdx = (_rangeRarityIdx + 1) % 7;
+            for (int step = 0; step < 7; step++)
+            {
+                _rangeRarityIdx = (_rangeRarityIdx + 1) % 7;
+                if (ItemCustomizationSystem.IsRarityEnabled((ItemRarity)_rangeRarityIdx))
+                    break;
+            }
             ApplyRangeWeaponSelection();
         }
 
@@ -1595,7 +1903,38 @@ namespace CircleRoyale
         {
             var all = WeaponDatabase.Instance.weapons;
             if (all == null || all.Count == 0 || _boundPlayer == null) return;
+
+            int enabledCount = ItemCustomizationSystem.CountEnabledWeapons(all);
+            if (enabledCount == 0)
+            {
+                _boundPlayer.Inventory.slots[0].Clear();
+                _boundPlayer.Inventory.SelectSlot(0);
+                _boundPlayer.Inventory.NotifyChanged();
+                _boundPlayer.RefreshEquippedVisual();
+                if (_rangeWeaponLabel != null)
+                {
+                    _rangeWeaponLabel.text = "Alle Waffen deaktiviert";
+                    _rangeWeaponLabel.color = new Color(0.92f, 0.44f, 0.36f);
+                }
+                return;
+            }
+
             var def = all[_rangeWeaponIdx % all.Count];
+            if (def == null || !ItemCustomizationSystem.IsWeaponEnabled(def.id))
+            {
+                for (int i = 0; i < all.Count; i++)
+                {
+                    if (all[i] != null && ItemCustomizationSystem.IsWeaponEnabled(all[i].id))
+                    {
+                        _rangeWeaponIdx = i;
+                        def = all[i];
+                        break;
+                    }
+                }
+            }
+            if (!ItemCustomizationSystem.IsRarityEnabled((ItemRarity)_rangeRarityIdx))
+                _rangeRarityIdx = (int)ItemCustomizationSystem.GetHighestEnabledRarity();
+
             var rar = (ItemRarity)_rangeRarityIdx;
             var slot0 = _boundPlayer.Inventory.slots[0];
             slot0.itemType = SlotItemType.Weapon;

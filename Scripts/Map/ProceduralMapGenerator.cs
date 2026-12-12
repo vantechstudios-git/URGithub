@@ -922,7 +922,7 @@ namespace CircleRoyale
                 var w = WeaponDatabase.Instance.GetRandomWeapon(allowHighTier: true, allowMelee: false);
                 if (w != null)
                 {
-                    ItemRarity rar = Random.value < 0.45f ? ItemRarity.Legendary : ItemRarity.Epic;
+                    ItemRarity rar = WeaponDatabase.RollHighTierRarity();
                     int amt = w.maxStackCount > 1 ? w.maxStackCount : w.magazineSize;
                     PickupItem.SpawnWeapon(center + new Vector2(i == 0 ? -1.8f : 1.8f, 0f), w, rar, amt);
                 }
@@ -939,8 +939,8 @@ namespace CircleRoyale
             if (w != null && w.id != "melee_knife")
             {
                 ItemRarity rar = highTier
-                    ? (Random.value < 0.55f ? ItemRarity.Purple : ItemRarity.Epic)
-                    : (Random.value < 0.50f ? ItemRarity.Green : ItemRarity.Blue);
+                    ? WeaponDatabase.RollPreferredRarity(ItemRarity.Mythic, 0.55f, ItemRarity.Epic, true)
+                    : WeaponDatabase.RollPreferredRarity(ItemRarity.Rare, 0.50f, ItemRarity.Uncommon, false);
                 int amt = w.maxStackCount > 1 ? Random.Range(1, w.maxStackCount + 1) : w.magazineSize;
                 PickupItem.SpawnWeapon(pos + new Vector2(-0.8f, 0f), w, rar, amt);
             }
@@ -3400,7 +3400,7 @@ namespace CircleRoyale
                 for (int i = 0; i < allWeapons.Count; i++)
                 {
                     var w = allWeapons[i];
-                    if (w == null || w.id == "melee_knife") continue;
+                    if (w == null || w.id == "melee_knife" || !ItemCustomizationSystem.IsWeaponEnabled(w.id)) continue;
                     Vector2 pos = FindClearPoint(1.0f);
                     ItemRarity rar = WeaponDatabase.RollRarity(Random.value < 0.45f);
                     int amt = w.maxStackCount > 1 ? Random.Range(1, w.maxStackCount + 1) : w.magazineSize;
@@ -3612,6 +3612,11 @@ namespace CircleRoyale
         private void SpawnRandomLooseLoot(Vector2 pos, bool indoor)
         {
             var weapon = WeaponDatabase.Instance.GetRandomWeapon(allowHighTier: disableChests || indoor || Random.value < 0.45f, allowMelee: true);
+            if (weapon == null)
+            {
+                SpawnRandomLooseHeal(pos);
+                return;
+            }
             var rarity = WeaponDatabase.RollRarity((disableChests || indoor) && Random.value < 0.42f);
             PickupItem.SpawnWeapon(pos, weapon, rarity, weapon.maxStackCount > 1 ? Random.Range(1, weapon.maxStackCount + 1) : weapon.magazineSize);
         }

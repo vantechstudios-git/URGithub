@@ -79,21 +79,24 @@ namespace CircleRoyale
                 Random.InitState(chestSeed);
             }
 
-            // 1. Guaranteed Weapon (no melee weapons from chests; Supply Drop gives Epic/Legendary!)
+            // 1. Guaranteed Weapon (no melee weapons from chests; Supply Drop gives highest enabled high-tier rarity!)
             var weapon = WeaponDatabase.Instance.GetRandomWeapon(allowHighTier: true, allowMelee: false);
-            var rarity = IsSupplyDrop
-                ? (Random.value < 0.45f ? ItemRarity.Legendary : ItemRarity.Epic)
-                : WeaponDatabase.RollRarity(isChest: true);
-            int magOrStack = weapon.maxStackCount > 1 ? Random.Range(1, weapon.maxStackCount + 1) : weapon.magazineSize;
-            PickupItem.SpawnWeapon(origin + ScatterOffset(0), weapon, rarity, magOrStack);
-
-            // 2. Guaranteed Matching Ammo + extra bonus ammo pack alongside the weapon
-            if (weapon.ammoType != AmmoType.None && weapon.ammoType != AmmoType.Consumable)
+            if (weapon != null)
             {
-                int ammoAmt = weapon.ammoType == AmmoType.Explosive ? 3 : weapon.magazineSize * 2;
-                int bonusAmmoAmt = weapon.ammoType == AmmoType.Explosive ? 2 : Mathf.Max(6, weapon.magazineSize);
-                PickupItem.SpawnAmmo(origin + ScatterOffset(1), weapon.ammoType, ammoAmt);
-                PickupItem.SpawnAmmo(origin + ScatterOffset(4), weapon.ammoType, bonusAmmoAmt);
+                var rarity = IsSupplyDrop
+                    ? WeaponDatabase.RollHighTierRarity()
+                    : WeaponDatabase.RollRarity(isChest: true);
+                int magOrStack = weapon.maxStackCount > 1 ? Random.Range(1, weapon.maxStackCount + 1) : weapon.magazineSize;
+                PickupItem.SpawnWeapon(origin + ScatterOffset(0), weapon, rarity, magOrStack);
+
+                // 2. Guaranteed Matching Ammo + extra bonus ammo pack alongside the weapon
+                if (weapon.ammoType != AmmoType.None && weapon.ammoType != AmmoType.Consumable)
+                {
+                    int ammoAmt = weapon.ammoType == AmmoType.Explosive ? 3 : weapon.magazineSize * 2;
+                    int bonusAmmoAmt = weapon.ammoType == AmmoType.Explosive ? 2 : Mathf.Max(6, weapon.magazineSize);
+                    PickupItem.SpawnAmmo(origin + ScatterOffset(1), weapon.ammoType, ammoAmt);
+                    PickupItem.SpawnAmmo(origin + ScatterOffset(4), weapon.ammoType, bonusAmmoAmt);
+                }
             }
 
             // 3. Guaranteed Heal/Shield
@@ -112,11 +115,18 @@ namespace CircleRoyale
             if (Random.value < 0.40f)
             {
                 var bonusPool = new[] { "nade_frag", "nade_smoke", "nade_shock", "nade_molotov", "nade_cluster", "place_riotshield", "place_barricade", "place_tesla" };
-                string bonusId = bonusPool[Random.Range(0, bonusPool.Length)];
-                var bonusDef = WeaponDatabase.Instance.GetWeapon(bonusId);
-                if (bonusDef != null)
+                var enabledBonus = new System.Collections.Generic.List<string>(bonusPool.Length);
+                for (int i = 0; i < bonusPool.Length; i++)
                 {
-                    PickupItem.SpawnWeapon(origin + ScatterOffset(3), bonusDef, WeaponDatabase.RollRarity(isChest: true), Random.Range(1, bonusDef.maxStackCount + 1));
+                    if (ItemCustomizationSystem.IsWeaponEnabled(bonusPool[i]))
+                        enabledBonus.Add(bonusPool[i]);
+                }
+                if (enabledBonus.Count > 0)
+                {
+                    string bonusId = enabledBonus[Random.Range(0, enabledBonus.Count)];
+                    var bonusDef = WeaponDatabase.Instance.GetWeapon(bonusId);
+                    if (bonusDef != null)
+                        PickupItem.SpawnWeapon(origin + ScatterOffset(3), bonusDef, WeaponDatabase.RollRarity(isChest: true), Random.Range(1, bonusDef.maxStackCount + 1));
                 }
             }
             if (useSyncedSeed) Random.state = prevRandState;

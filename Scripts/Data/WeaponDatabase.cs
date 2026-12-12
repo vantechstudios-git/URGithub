@@ -94,26 +94,39 @@ namespace CircleRoyale
         public WeaponDefinition GetRandomWeapon(bool allowHighTier = true, bool allowMelee = true)
         {
             if (weapons.Count == 0) PopulateDefaults();
-            float total = 0f;
-            foreach (var w in weapons)
+            WeaponDefinition Pick(bool checkHighTier, bool checkMelee)
             {
-                if (!allowMelee && w.category == WeaponCategory.Melee) continue;
-                if (!allowHighTier && (w.category == WeaponCategory.Minigun || w.category == WeaponCategory.RocketLauncher || w.category == WeaponCategory.SniperRifle || w.category == WeaponCategory.Flamethrower))
-                    continue;
-                total += Mathf.Max(0.05f, w.dropWeight);
+                float total = 0f;
+                foreach (var w in weapons)
+                {
+                    if (w == null || !ItemCustomizationSystem.IsWeaponEnabled(w.id)) continue;
+                    if (!checkMelee && w.category == WeaponCategory.Melee) continue;
+                    if (!checkHighTier && (w.category == WeaponCategory.Minigun || w.category == WeaponCategory.RocketLauncher || w.category == WeaponCategory.SniperRifle || w.category == WeaponCategory.Flamethrower))
+                        continue;
+                    total += Mathf.Max(0.05f, w.dropWeight);
+                }
+                if (total <= 0f) return null;
+
+                float roll = Random.Range(0f, total);
+                float acc = 0f;
+                WeaponDefinition lastMatch = null;
+                foreach (var w in weapons)
+                {
+                    if (w == null || !ItemCustomizationSystem.IsWeaponEnabled(w.id)) continue;
+                    if (!checkMelee && w.category == WeaponCategory.Melee) continue;
+                    if (!checkHighTier && (w.category == WeaponCategory.Minigun || w.category == WeaponCategory.RocketLauncher || w.category == WeaponCategory.SniperRifle || w.category == WeaponCategory.Flamethrower))
+                        continue;
+                    lastMatch = w;
+                    acc += Mathf.Max(0.05f, w.dropWeight);
+                    if (roll <= acc) return w;
+                }
+                return lastMatch;
             }
 
-            float roll = Random.Range(0f, total);
-            float acc = 0f;
-            foreach (var w in weapons)
-            {
-                if (!allowMelee && w.category == WeaponCategory.Melee) continue;
-                if (!allowHighTier && (w.category == WeaponCategory.Minigun || w.category == WeaponCategory.RocketLauncher || w.category == WeaponCategory.SniperRifle || w.category == WeaponCategory.Flamethrower))
-                    continue;
-                acc += Mathf.Max(0.05f, w.dropWeight);
-                if (roll <= acc) return w;
-            }
-            return weapons[0];
+            var picked = Pick(allowHighTier, allowMelee);
+            if (picked == null && !allowHighTier) picked = Pick(true, allowMelee);
+            if (picked == null && !allowMelee) picked = Pick(true, true);
+            return picked;
         }
 
         public WeaponDefinition GetRandomFfaStarterWeapon()
@@ -122,24 +135,26 @@ namespace CircleRoyale
             float total = 0f;
             foreach (var w in weapons)
             {
-                if (w == null) continue;
+                if (w == null || !ItemCustomizationSystem.IsWeaponEnabled(w.id)) continue;
                 if (w.category == WeaponCategory.Melee || w.category == WeaponCategory.Grenade || w.category == WeaponCategory.Placeable)
                     continue;
                 total += Mathf.Max(0.05f, w.dropWeight);
             }
-            if (total <= 0f) return weapons.Count > 0 ? weapons[0] : null;
+            if (total <= 0f) return GetRandomWeapon(allowHighTier: true, allowMelee: true);
 
             float roll = Random.Range(0f, total);
             float acc = 0f;
+            WeaponDefinition lastMatch = null;
             foreach (var w in weapons)
             {
-                if (w == null) continue;
+                if (w == null || !ItemCustomizationSystem.IsWeaponEnabled(w.id)) continue;
                 if (w.category == WeaponCategory.Melee || w.category == WeaponCategory.Grenade || w.category == WeaponCategory.Placeable)
                     continue;
+                lastMatch = w;
                 acc += Mathf.Max(0.05f, w.dropWeight);
                 if (roll <= acc) return w;
             }
-            return weapons[0];
+            return lastMatch;
         }
 
         public HealItemDefinition GetRandomHeal()
@@ -157,29 +172,63 @@ namespace CircleRoyale
             return healItems[0];
         }
 
+        private static readonly ItemRarity[] RarityOrderDesc =
+        {
+            ItemRarity.Legendary,
+            ItemRarity.Epic,
+            ItemRarity.Mythic,
+            ItemRarity.Special,
+            ItemRarity.Rare,
+            ItemRarity.Uncommon,
+            ItemRarity.Common
+        };
+
+        private static readonly float[] ChestRarityWeights = { 0.05f, 0.08f, 0.12f, 0.18f, 0.22f, 0.23f, 0.12f };
+        private static readonly float[] FloorRarityWeights = { 0.005f, 0.015f, 0.035f, 0.075f, 0.150f, 0.270f, 0.450f };
+
         public static ItemRarity RollRarity(bool isChest)
         {
-            float r = Random.value;
-            if (isChest)
+            float[] weights = isChest ? ChestRarityWeights : FloorRarityWeights;
+            float total = 0f;
+            for (int i = 0; i < RarityOrderDesc.Length; i++)
             {
-                if (r < 0.05f) return ItemRarity.Legendary; // Gold
-                if (r < 0.13f) return ItemRarity.Epic;      // Lila
-                if (r < 0.25f) return ItemRarity.Mythic;    // Rot
-                if (r < 0.43f) return ItemRarity.Special;   // Gelb
-                if (r < 0.65f) return ItemRarity.Rare;      // Grün
-                if (r < 0.88f) return ItemRarity.Uncommon;  // Blau
-                return ItemRarity.Common;                   // Grau
+                if (ItemCustomizationSystem.IsRarityEnabled(RarityOrderDesc[i]))
+                    total += weights[i];
             }
-            else
+            if (total <= 0f)
+                return ItemCustomizationSystem.GetLowestEnabledRarity();
+
+            float r = Random.Range(0f, total);
+            float acc = 0f;
+            ItemRarity lastEnabled = ItemCustomizationSystem.GetLowestEnabledRarity();
+            for (int i = 0; i < RarityOrderDesc.Length; i++)
             {
-                if (r < 0.005f) return ItemRarity.Legendary; // Platin-Weiß (0.5%)
-                if (r < 0.020f) return ItemRarity.Epic;      // Lila (1.5%)
-                if (r < 0.055f) return ItemRarity.Mythic;    // Rot (3.5%)
-                if (r < 0.130f) return ItemRarity.Special;   // Gelb (7.5%)
-                if (r < 0.280f) return ItemRarity.Rare;      // Grün (15%)
-                if (r < 0.550f) return ItemRarity.Uncommon;  // Blau (27%)
-                return ItemRarity.Common;                    // Grau (45%)
+                if (!ItemCustomizationSystem.IsRarityEnabled(RarityOrderDesc[i])) continue;
+                lastEnabled = RarityOrderDesc[i];
+                acc += weights[i];
+                if (r <= acc) return RarityOrderDesc[i];
             }
+            return lastEnabled;
+        }
+
+        public static ItemRarity RollHighTierRarity()
+        {
+            bool leg = ItemCustomizationSystem.IsRarityEnabled(ItemRarity.Legendary);
+            bool epi = ItemCustomizationSystem.IsRarityEnabled(ItemRarity.Epic);
+            if (leg && epi) return Random.value < 0.45f ? ItemRarity.Legendary : ItemRarity.Epic;
+            if (leg) return ItemRarity.Legendary;
+            if (epi) return ItemRarity.Epic;
+            return ItemCustomizationSystem.GetHighestEnabledRarity();
+        }
+
+        public static ItemRarity RollPreferredRarity(ItemRarity primary, float primaryChance, ItemRarity secondary, bool fallbackChest)
+        {
+            bool enA = ItemCustomizationSystem.IsRarityEnabled(primary);
+            bool enB = ItemCustomizationSystem.IsRarityEnabled(secondary);
+            if (enA && enB) return Random.value < primaryChance ? primary : secondary;
+            if (enA) return primary;
+            if (enB) return secondary;
+            return RollRarity(fallbackChest);
         }
 
         [ContextMenu("Populate Balanced Default Weapons & Heals")]

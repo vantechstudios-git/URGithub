@@ -261,13 +261,17 @@ namespace CircleRoyale
             if (!IsServer || !IsConnected) return;
             int count = clientIds != null ? clientIds.Length : 0;
             var net = NetworkSessionManager.Instance;
-            using var writer = new FastBufferWriter(40 + count * 84, Allocator.Temp);
+            ItemCustomizationSystem.GetLocalMasks(WeaponDatabase.Instance.weapons, out ulong disabledWLo, out ulong disabledWHi, out byte disabledRMask);
+            using var writer = new FastBufferWriter(64 + count * 84, Allocator.Temp);
             writer.WriteValueSafe(mapSeed);
             writer.WriteValueSafe(difficultyInt);
             writer.WriteValueSafe(teamModeInt);
             writer.WriteValueSafe(isFfa ? (byte)1 : (byte)0);
             writer.WriteValueSafe((byte)Mathf.Clamp(tdmTeams, 0, 4));
             writer.WriteValueSafe(humanTeamIndex);
+            writer.WriteValueSafe(disabledWLo);
+            writer.WriteValueSafe(disabledWHi);
+            writer.WriteValueSafe(disabledRMask);
             writer.WriteValueSafe(count);
             for (int i = 0; i < count; i++)
             {
@@ -293,6 +297,9 @@ namespace CircleRoyale
             reader.ReadValueSafe(out byte isFfaByte);
             reader.ReadValueSafe(out byte tdmTeamsByte);
             reader.ReadValueSafe(out int humanTeamIndex);
+            reader.ReadValueSafe(out ulong disabledWLo);
+            reader.ReadValueSafe(out ulong disabledWHi);
+            reader.ReadValueSafe(out byte disabledRMask);
             reader.ReadValueSafe(out int count);
             ulong[] clientIds = new ulong[count];
             var profiles = new NetworkSessionManager.ClientProfile[count];
@@ -311,6 +318,7 @@ namespace CircleRoyale
                     rankedTier = rTier
                 };
             }
+            ItemCustomizationSystem.ApplyMatchOverrideFromMasks(WeaponDatabase.Instance.weapons, disabledWLo, disabledWHi, disabledRMask);
             NetworkSessionManager.Instance?.ApplySyncedProfiles(clientIds, profiles);
             GameManager.Instance?.StartClientMatchFromSync(mapSeed, (BotDifficulty)diffInt, (TeamMode)modeInt, humanTeamIndex, clientIds, isFfaByte != 0, tdmTeamsByte);
         }

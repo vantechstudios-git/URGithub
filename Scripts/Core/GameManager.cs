@@ -185,6 +185,7 @@ namespace CircleRoyale
             MapGenerator.disableChests = false;
             MapGenerator.denseFfaLayout = false;
             MapGenerator.ClearMap();
+            ItemCustomizationSystem.ClearMatchOverride();
             State = GameState.Lobby;
             UI.ShowLobby();
             StartLobbyDemo();
@@ -277,6 +278,7 @@ namespace CircleRoyale
         public void StartMatch(string playerName, BotDifficulty difficulty = BotDifficulty.Normal, TeamMode teamMode = TeamMode.Solo, bool isFfa = false, int tdmTeams = 0)
         {
             if (NetSession != null && NetSession.Role == NetSessionRole.Client) return;
+            ItemCustomizationSystem.ClearMatchOverride();
             IsLobbyDemo = false;
             IsShootingRange = false;
             int clampedTdm = (tdmTeams == 2 || tdmTeams == 4) ? tdmTeams : 0;
@@ -902,6 +904,7 @@ namespace CircleRoyale
 
             IsLobbyDemo = false;
             IsShootingRange = true;
+            ItemCustomizationSystem.ClearMatchOverride();
             MapGenerator.tdmTeamCount = 0;
             _localEndScreenShown = false;
             AudioListener.volume = PlayerPrefs.GetFloat("CR_Volume", 1f);
@@ -927,10 +930,12 @@ namespace CircleRoyale
             AllCombatants.Add(player);
             LocalPlayer = player;
 
-            var startWeapon = WeaponDatabase.Instance.GetWeapon("ar_m4");
+            var startWeapon = ItemCustomizationSystem.IsWeaponEnabled("ar_m4a1")
+                ? WeaponDatabase.Instance.GetWeapon("ar_m4a1")
+                : WeaponDatabase.Instance.GetRandomWeapon(allowHighTier: true, allowMelee: true);
             if (startWeapon != null)
             {
-                player.Inventory.TryAddWeapon(startWeapon, ItemRarity.Legendary, startWeapon.magazineSize, false, pGo.transform.position);
+                player.Inventory.TryAddWeapon(startWeapon, ItemCustomizationSystem.GetHighestEnabledRarity(), startWeapon.magazineSize, false, pGo.transform.position);
                 player.Inventory.AddAmmo(startWeapon.ammoType, 999);
             }
             foreach (AmmoType at in System.Enum.GetValues(typeof(AmmoType)))

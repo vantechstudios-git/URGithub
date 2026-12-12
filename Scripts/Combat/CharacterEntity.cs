@@ -332,7 +332,7 @@ namespace CircleRoyale
                 Inventory.SetAmmoReserve(starter.ammoType, minReserve);
             }
 
-            Inventory.TryAddWeapon(starter, ItemRarity.Common, starter.magazineSize, false, transform.position);
+            Inventory.TryAddWeapon(starter, ItemCustomizationSystem.GetLowestEnabledRarity(), starter.magazineSize, false, transform.position);
             Inventory.SelectSlot(0);
             RefreshEquippedVisual();
         }
