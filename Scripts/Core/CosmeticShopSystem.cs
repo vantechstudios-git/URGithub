@@ -97,6 +97,13 @@ namespace CircleRoyale
         public int refundCoins;
     }
 
+    public struct CratePoolEntry
+    {
+        public CosmeticCategory category;
+        public int itemIndex;
+        public ShopCosmeticOption option;
+    }
+
     public static class CosmeticShopSystem
     {
         private static CosmeticSaveData _data;
@@ -485,14 +492,30 @@ namespace CircleRoyale
         public static bool TryBuyOrSelectColor(int idx) => TryBuyOrSelect(CosmeticCategory.Color, idx);
         public static bool TryBuyOrSelectAccessory(int idx) => TryBuyOrSelect(CosmeticCategory.Accessory, idx);
 
-        public static bool TryOpenCrate(int crateIdx, out CrateRollResult result)
+        public static Color GetRarityColor(int price)
         {
-            result = default;
-            if (crateIdx < 0 || crateIdx >= Crates.Length) return false;
-            var crate = Crates[crateIdx];
-            if (Data.coins < crate.price) return false;
+            if (price >= 7000) return new Color(1.00f, 0.80f, 0.18f); // Meisterstück Gold
+            if (price >= 3000) return new Color(0.95f, 0.24f, 0.26f); // Covert Rot
+            if (price >= 1000) return new Color(0.92f, 0.32f, 0.84f); // Classified Pink
+            if (price >= 300)  return new Color(0.58f, 0.36f, 0.96f); // Restricted Lila
+            return new Color(0.24f, 0.62f, 0.96f);                    // Mil-Spec Blau
+        }
 
-            var candidates = new List<(CosmeticCategory cat, int idx, ShopCosmeticOption opt)>();
+        public static string GetRarityName(int price)
+        {
+            if (price >= 7000) return "GOLD";
+            if (price >= 3000) return "COVERT";
+            if (price >= 1000) return "MYTHISCH";
+            if (price >= 300)  return "EPISCH";
+            return "SELTEN";
+        }
+
+        public static List<CratePoolEntry> GetCrateCandidatePool(int crateIdx)
+        {
+            var candidates = new List<CratePoolEntry>();
+            if (crateIdx < 0 || crateIdx >= Crates.Length) return candidates;
+            var crate = Crates[crateIdx];
+
             CosmeticCategory[] cats =
             {
                 CosmeticCategory.Color,
@@ -512,10 +535,20 @@ namespace CircleRoyale
                 {
                     var opt = GetOption(cat, i);
                     if (opt.price >= crate.minItemPrice && opt.price <= crate.maxItemPrice)
-                        candidates.Add((cat, i, opt));
+                        candidates.Add(new CratePoolEntry { category = cat, itemIndex = i, option = opt });
                 }
             }
+            return candidates;
+        }
 
+        public static bool TryOpenCrate(int crateIdx, out CrateRollResult result, bool playSound = true)
+        {
+            result = default;
+            if (crateIdx < 0 || crateIdx >= Crates.Length) return false;
+            var crate = Crates[crateIdx];
+            if (Data.coins < crate.price) return false;
+
+            var candidates = GetCrateCandidatePool(crateIdx);
             if (candidates.Count == 0) return false;
 
             Data.coins -= crate.price;
@@ -524,7 +557,7 @@ namespace CircleRoyale
             var unowned = new List<int>();
             for (int i = 0; i < candidates.Count; i++)
             {
-                if (!IsUnlocked(candidates[i].cat, candidates[i].idx))
+                if (!IsUnlocked(candidates[i].category, candidates[i].itemIndex))
                     unowned.Add(i);
             }
 
@@ -532,18 +565,18 @@ namespace CircleRoyale
                 ? candidates[unowned[UnityEngine.Random.Range(0, unowned.Count)]]
                 : candidates[UnityEngine.Random.Range(0, candidates.Count)];
 
-            bool dup = IsUnlocked(pick.cat, pick.idx);
+            bool dup = IsUnlocked(pick.category, pick.itemIndex);
             int refund = 0;
             if (dup)
             {
-                refund = Mathf.Max(75, Mathf.RoundToInt(pick.opt.price * 0.45f));
+                refund = Mathf.Max(75, Mathf.RoundToInt(pick.option.price * 0.45f));
                 Data.coins += refund;
-                SoundLibrary.Play2D("ammo_pickup", 0.58f, 0.06f);
+                if (playSound) SoundLibrary.Play2D("ammo_pickup", 0.58f, 0.06f);
             }
             else
             {
-                GetUnlockedList(pick.cat).Add(pick.idx);
-                SoundLibrary.Play2D("chest_open", 0.72f, 0.04f);
+                GetUnlockedList(pick.category).Add(pick.itemIndex);
+                if (playSound) SoundLibrary.Play2D("chest_open", 0.72f, 0.04f);
             }
 
             Save();
@@ -551,11 +584,11 @@ namespace CircleRoyale
             result = new CrateRollResult
             {
                 success = true,
-                category = pick.cat,
-                itemIndex = pick.idx,
-                itemName = pick.opt.name,
-                itemPrice = pick.opt.price,
-                itemColor = pick.opt.primaryColor,
+                category = pick.category,
+                itemIndex = pick.itemIndex,
+                itemName = pick.option.name,
+                itemPrice = pick.option.price,
+                itemColor = pick.option.primaryColor,
                 isDuplicate = dup,
                 refundCoins = refund
             };

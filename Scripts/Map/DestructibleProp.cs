@@ -10,7 +10,12 @@ namespace CircleRoyale
             Wood,
             Metal,
             Glass,
-            Barrel
+            Barrel,
+            Stone,
+            Tree,
+            Mushroom,
+            Crystal,
+            Lamp
         }
 
         public float maxHealth = 120f;
@@ -25,6 +30,13 @@ namespace CircleRoyale
         private Color _baseColor;
         private Color _damagedColor;
         private PropMaterial _material;
+        private GameObject _linkedCleanupObj;
+        private Transform _visualShakeTarget;
+        private SpriteRenderer _shakeSr;
+        private Color _shakeBaseColor;
+        private Vector3 _shakeBaseLocalPos;
+        private bool _hasAccentColor;
+        private Color _accentVfxColor;
         private int _crackStage;
         private float _flashTimer;
         private float _shakeTimer;
@@ -33,7 +45,16 @@ namespace CircleRoyale
         private bool _exploded;
         private bool _destroyedHandled;
 
-        public void Init(float hp, SpriteRenderer sr, bool blocksLos = true, bool isGlass = false, bool breachable = false, bool explosiveBarrel = false)
+        public void Init(
+            float hp,
+            SpriteRenderer sr,
+            bool blocksLos = true,
+            bool isGlass = false,
+            bool breachable = false,
+            bool explosiveBarrel = false,
+            GameObject linkedCleanupObj = null,
+            Transform visualShakeTarget = null,
+            Color? accentVfxColor = null)
         {
             maxHealth = Mathf.Max(1f, hp);
             currentHealth = maxHealth;
@@ -47,6 +68,19 @@ namespace CircleRoyale
             isGlassWindow = isGlass;
             isBreachableStructure = breachable;
             isExplosiveBarrel = explosiveBarrel;
+            _linkedCleanupObj = linkedCleanupObj;
+            _visualShakeTarget = visualShakeTarget;
+            if (_visualShakeTarget != null)
+            {
+                _shakeBaseLocalPos = _visualShakeTarget.localPosition;
+                _shakeSr = _visualShakeTarget.GetComponent<SpriteRenderer>();
+                if (_shakeSr != null) _shakeBaseColor = _shakeSr.color;
+            }
+            if (accentVfxColor.HasValue)
+            {
+                _hasAccentColor = true;
+                _accentVfxColor = accentVfxColor.Value;
+            }
             _material = ResolveMaterial();
         }
 
@@ -54,9 +88,17 @@ namespace CircleRoyale
         {
             if (isGlassWindow) return PropMaterial.Glass;
             if (isExplosiveBarrel) return PropMaterial.Barrel;
+            string n = gameObject.name;
+            if (n.IndexOf("Rock", System.StringComparison.OrdinalIgnoreCase) >= 0) return PropMaterial.Stone;
+            if (n.IndexOf("Tree", System.StringComparison.OrdinalIgnoreCase) >= 0) return PropMaterial.Tree;
+            if (n.IndexOf("Mushroom", System.StringComparison.OrdinalIgnoreCase) >= 0) return PropMaterial.Mushroom;
+            if (n.IndexOf("Crystal", System.StringComparison.OrdinalIgnoreCase) >= 0) return PropMaterial.Crystal;
+            if (n.IndexOf("Lamp", System.StringComparison.OrdinalIgnoreCase) >= 0) return PropMaterial.Lamp;
+
             if (_sr != null)
             {
                 Sprite sp = _sr.sprite;
+                if (sp == ProceduralAssetFactory.RockSprite) return PropMaterial.Stone;
                 if (sp == ProceduralAssetFactory.BunkerWallTileSprite ||
                     sp == ProceduralAssetFactory.BunkerWallTileVertSprite ||
                     sp == ProceduralAssetFactory.BunkerDoorPanelSprite ||
@@ -68,8 +110,8 @@ namespace CircleRoyale
                     sp == ProceduralAssetFactory.FurnitureCrateTileSprite)
                     return PropMaterial.Wood;
             }
-            if (gameObject.name.IndexOf("Furniture", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
-                gameObject.name.IndexOf("Crate", System.StringComparison.OrdinalIgnoreCase) >= 0)
+            if (n.IndexOf("Furniture", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                n.IndexOf("Crate", System.StringComparison.OrdinalIgnoreCase) >= 0)
                 return PropMaterial.Wood;
 
             return PropMaterial.Masonry;
@@ -80,7 +122,7 @@ namespace CircleRoyale
             if (_crackSr != null || _sr == null) return;
 
             GameObject crackObj = new GameObject("DamageCrackOverlay");
-            crackObj.transform.SetParent(transform, false);
+            crackObj.transform.SetParent(_sr.transform, false);
             crackObj.transform.localPosition = Vector3.zero;
             crackObj.transform.localRotation = Quaternion.identity;
             crackObj.transform.localScale = Vector3.one;
@@ -97,16 +139,21 @@ namespace CircleRoyale
             }
             else
             {
-                Vector2 bsz = _sr.sprite != null ? (Vector2)_sr.sprite.bounds.size : Vector2.one;
-                float fit = _material == PropMaterial.Barrel ? 0.70f : 0.96f;
-                _crackSr.drawMode = SpriteDrawMode.Tiled;
-                _crackSr.tileMode = SpriteTileMode.Continuous;
-                _crackSr.size = new Vector2(Mathf.Max(0.25f, bsz.x * fit), Mathf.Max(0.25f, bsz.y * fit));
+                _crackSr.drawMode = SpriteDrawMode.Simple;
             }
 
-            _crackSr.color = _material == PropMaterial.Glass
+            _crackSr.color = (_material == PropMaterial.Glass || _material == PropMaterial.Crystal)
                 ? new Color(0.92f, 0.99f, 1f, 0.96f)
                 : (_material == PropMaterial.Barrel ? new Color(1f, 0.92f, 0.85f, 0.92f) : Color.white);
+        }
+
+        private void ApplyCrackSpriteForStage(int stage)
+        {
+            if (_crackSr == null || _sr == null) return;
+            bool isTiledRect = _sr.drawMode == SpriteDrawMode.Tiled || _sr.drawMode == SpriteDrawMode.Sliced;
+            _crackSr.sprite = isTiledRect
+                ? ProceduralAssetFactory.GetDamageCrackSprite(stage)
+                : ProceduralAssetFactory.GetMaskedDamageCrackSprite(stage, _sr.sprite);
         }
 
         private void Update()
@@ -139,17 +186,22 @@ namespace CircleRoyale
                 }
             }
 
-            if (_crackSr != null)
+            if (_shakeTimer > 0f)
             {
-                if (_shakeTimer > 0f)
-                {
-                    _shakeTimer -= Time.deltaTime;
-                    _crackSr.transform.localPosition = (Vector3)(Random.insideUnitCircle * (0.045f * Mathf.Clamp01(_shakeTimer / 0.10f)));
-                }
-                else if (_crackSr.transform.localPosition.sqrMagnitude > 0.00001f)
-                {
+                _shakeTimer -= Time.deltaTime;
+                float sNorm = Mathf.Clamp01(_shakeTimer / 0.12f);
+                Vector3 jit = (Vector3)(Random.insideUnitCircle * (0.045f * sNorm));
+                if (_crackSr != null)
+                    _crackSr.transform.localPosition = jit;
+                if (_visualShakeTarget != null)
+                    _visualShakeTarget.localPosition = _shakeBaseLocalPos + jit * 2.1f;
+            }
+            else
+            {
+                if (_crackSr != null && _crackSr.transform.localPosition.sqrMagnitude > 0.00001f)
                     _crackSr.transform.localPosition = Vector3.zero;
-                }
+                if (_visualShakeTarget != null && (_visualShakeTarget.localPosition - _shakeBaseLocalPos).sqrMagnitude > 0.00001f)
+                    _visualShakeTarget.localPosition = _shakeBaseLocalPos;
             }
         }
 
@@ -168,6 +220,14 @@ namespace CircleRoyale
                 _flashTimer = 0.075f;
                 _sr.color = Color.Lerp(_damagedColor, Color.white, 0.65f);
 
+                if (_shakeSr != null && _material == PropMaterial.Tree)
+                {
+                    Color driedFoliage = Color.Lerp(_shakeBaseColor, new Color(0.45f, 0.34f, 0.16f, _shakeBaseColor.a), 0.58f);
+                    Color targetC = Color.Lerp(driedFoliage, _shakeBaseColor, 0.25f + 0.75f * ratio);
+                    targetC.a = Mathf.Lerp(0.56f, _shakeBaseColor.a, ratio);
+                    _shakeSr.color = targetC;
+                }
+
                 int newStage = ratio <= 0.26f ? 3 : (ratio <= 0.54f ? 2 : (ratio <= 0.80f ? 1 : 0));
                 bool stageIncreased = newStage > _crackStage;
                 if (newStage > 0)
@@ -176,10 +236,12 @@ namespace CircleRoyale
                     if (_crackSr != null && stageIncreased)
                     {
                         _crackStage = newStage;
-                        _crackSr.sprite = ProceduralAssetFactory.GetDamageCrackSprite(_crackStage);
-                        _shakeTimer = 0.11f;
+                        ApplyCrackSpriteForStage(_crackStage);
+                        _shakeTimer = 0.12f;
                     }
                 }
+                if (_visualShakeTarget != null)
+                    _shakeTimer = Mathf.Max(_shakeTimer, 0.10f);
 
                 if (currentHealth > 0f && IsNearViewer(36f) && (stageIncreased || Time.time >= _nextHitParticleTime))
                 {
@@ -206,15 +268,17 @@ namespace CircleRoyale
                 {
                     SpawnDestructionParticles();
                 }
+                if (_linkedCleanupObj != null)
+                    Destroy(_linkedCleanupObj);
                 Destroy(gameObject);
             }
         }
 
         private Color ComputeDamagedColor(float ratio)
         {
-            if (_material == PropMaterial.Glass)
+            if (_material == PropMaterial.Glass || _material == PropMaterial.Crystal)
             {
-                Color crackedIce = new Color(0.86f, 0.96f, 1f, 0.94f);
+                Color crackedIce = Color.Lerp(_baseColor, new Color(0.88f, 0.97f, 1f, _baseColor.a), 0.72f);
                 return Color.Lerp(crackedIce, _baseColor, 0.20f + 0.80f * ratio);
             }
             if (_material == PropMaterial.Barrel)
@@ -250,6 +314,8 @@ namespace CircleRoyale
         {
             if (_sr == null) return new Vector2(0.45f, 0.45f);
             Vector2 ext = _sr.bounds.extents;
+            if (_material == PropMaterial.Tree && _shakeSr != null)
+                ext = Vector2.Max(ext, new Vector2(0.75f, 0.75f));
             return new Vector2(Mathf.Clamp(ext.x, 0.18f, 3.2f), Mathf.Clamp(ext.y, 0.18f, 3.2f));
         }
 
@@ -260,6 +326,21 @@ namespace CircleRoyale
                 PropMaterial.Glass => index % 2 == 0
                     ? new Color(0.76f, 0.96f, 1.0f, 0.92f)
                     : new Color(0.95f, 0.99f, 1.0f, 0.95f),
+                PropMaterial.Crystal => index % 2 == 0
+                    ? _baseColor
+                    : Color.Lerp(_baseColor, Color.white, 0.55f),
+                PropMaterial.Tree => (index % 3 == 0 || !_hasAccentColor)
+                    ? Color.Lerp(_baseColor, new Color(0.56f, 0.36f, 0.18f), 0.45f)
+                    : Color.Lerp(_accentVfxColor, new Color(0.24f, 0.62f, 0.24f), 0.35f),
+                PropMaterial.Mushroom => index % 2 == 0
+                    ? _baseColor
+                    : Color.Lerp(_baseColor, new Color(0.95f, 0.92f, 0.86f), 0.45f),
+                PropMaterial.Lamp => index % 2 == 0
+                    ? (_hasAccentColor ? _accentVfxColor : new Color(1f, 0.86f, 0.42f))
+                    : new Color(0.28f, 0.30f, 0.36f),
+                PropMaterial.Stone => index % 3 == 0
+                    ? Color.Lerp(_baseColor, Color.white, 0.22f)
+                    : Color.Lerp(_baseColor, new Color(0.22f, 0.22f, 0.25f), 0.45f),
                 PropMaterial.Wood => index % 2 == 0
                     ? Color.Lerp(_baseColor, new Color(0.56f, 0.36f, 0.18f), 0.55f)
                     : Color.Lerp(_baseColor, new Color(0.82f, 0.64f, 0.40f), 0.45f),
@@ -280,6 +361,13 @@ namespace CircleRoyale
             return _material switch
             {
                 PropMaterial.Glass => new Color(0.84f, 0.96f, 1.0f, 0.45f),
+                PropMaterial.Crystal => new Color(_baseColor.r, _baseColor.g, _baseColor.b, 0.52f),
+                PropMaterial.Tree => _hasAccentColor
+                    ? new Color(_accentVfxColor.r * 0.65f, Mathf.Max(0.45f, _accentVfxColor.g * 0.85f), _accentVfxColor.b * 0.65f, 0.52f)
+                    : new Color(0.32f, 0.58f, 0.26f, 0.52f),
+                PropMaterial.Mushroom => new Color(_baseColor.r, _baseColor.g, _baseColor.b, 0.56f),
+                PropMaterial.Lamp => new Color(1f, 0.90f, 0.45f, 0.50f),
+                PropMaterial.Stone => Color.Lerp(_baseColor, new Color(0.56f, 0.56f, 0.58f), 0.50f) * new Color(1f, 1f, 1f, 0.56f),
                 PropMaterial.Wood => new Color(0.78f, 0.66f, 0.48f, 0.50f),
                 PropMaterial.Metal => new Color(0.45f, 0.48f, 0.54f, 0.52f),
                 PropMaterial.Barrel => new Color(0.24f, 0.20f, 0.18f, 0.62f),
@@ -291,15 +379,15 @@ namespace CircleRoyale
         {
             Vector2 center = transform.position;
             Vector2 ext = GetPropHalfExtents();
-            int order = _sr != null ? _sr.sortingOrder + 8 : 16;
+            int order = _sr != null ? Mathf.Max(_sr.sortingOrder + 8, _material == PropMaterial.Tree ? 32 : 16) : 16;
 
             for (int i = 0; i < count; i++)
             {
                 Vector2 spawnPos = center + new Vector2(Random.Range(-ext.x * 0.75f, ext.x * 0.75f), Random.Range(-ext.y * 0.75f, ext.y * 0.75f));
                 Vector2 dir = Random.insideUnitCircle.normalized;
                 if (dir.sqrMagnitude < 0.01f) dir = Vector2.up;
-                float scale = Random.Range(0.11f, 0.19f);
-                Vector3 sc = _material == PropMaterial.Wood
+                float scale = Random.Range(0.11f, 0.20f);
+                Vector3 sc = (_material == PropMaterial.Wood || _material == PropMaterial.Tree)
                     ? new Vector3(scale * 1.45f, scale * 0.65f, 1f)
                     : new Vector3(scale, scale, 1f);
 
@@ -330,9 +418,9 @@ namespace CircleRoyale
             Vector2 center = transform.position;
             Vector2 ext = GetPropHalfExtents();
             float span = Mathf.Max(ext.x, ext.y) * 2f;
-            int order = _sr != null ? _sr.sortingOrder + 10 : 18;
+            int order = _sr != null ? Mathf.Max(_sr.sortingOrder + 10, _material == PropMaterial.Tree ? 33 : 18) : 18;
 
-            if (_material == PropMaterial.Glass)
+            if (_material == PropMaterial.Glass || _material == PropMaterial.Crystal || _material == PropMaterial.Lamp)
                 SoundLibrary.PlaySpatial("glass_break", center, 28f, 0.56f, 0.08f);
             else if (_material != PropMaterial.Barrel)
                 SoundLibrary.PlaySpatial("wall_break", center, 30f, 0.58f, 0.08f);
@@ -362,11 +450,11 @@ namespace CircleRoyale
                 if (outward.sqrMagnitude < 0.02f) outward = Random.insideUnitCircle;
                 Vector2 dir = (outward.normalized * 0.55f + Random.insideUnitCircle * 0.75f).normalized;
 
-                float baseSz = Random.Range(0.16f, 0.30f);
+                float baseSz = Random.Range(0.16f, 0.32f);
                 Vector3 sc = _material switch
                 {
-                    PropMaterial.Wood => new Vector3(baseSz * 1.65f, baseSz * 0.62f, 1f),
-                    PropMaterial.Glass => new Vector3(baseSz * 1.15f, baseSz * 0.72f, 1f),
+                    PropMaterial.Wood or PropMaterial.Tree => new Vector3(baseSz * 1.65f, baseSz * 0.62f, 1f),
+                    PropMaterial.Glass or PropMaterial.Crystal => new Vector3(baseSz * 1.15f, baseSz * 0.72f, 1f),
                     _ => new Vector3(baseSz, baseSz * Random.Range(0.75f, 1.15f), 1f)
                 };
 
@@ -378,10 +466,10 @@ namespace CircleRoyale
                 chunk.lifetime = Random.Range(0.36f, 0.64f);
             }
 
-            if (_material == PropMaterial.Metal)
-                Projectile.SpawnImpactSparks(center, Vector2.up, new Color(1f, 0.76f, 0.28f), 9);
-            else if (_material == PropMaterial.Glass)
-                Projectile.SpawnImpactSparks(center, Vector2.up, new Color(0.80f, 0.97f, 1f), 7);
+            if (_material == PropMaterial.Metal || _material == PropMaterial.Lamp)
+                Projectile.SpawnImpactSparks(center, Vector2.up, new Color(1f, 0.82f, 0.30f), 9);
+            else if (_material == PropMaterial.Glass || _material == PropMaterial.Crystal)
+                Projectile.SpawnImpactSparks(center, Vector2.up, _material == PropMaterial.Crystal ? _baseColor : new Color(0.80f, 0.97f, 1f), 8);
             else
                 Projectile.SpawnImpactSparks(center, Vector2.up, GetChunkColor(0), 5);
         }

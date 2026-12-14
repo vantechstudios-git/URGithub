@@ -61,6 +61,8 @@
             public static Sprite DamageCrackTile3Sprite => GetOrCreateDamageCrackTile("DamageCrack_Stage3_128", 3);
             public static Sprite GetDamageCrackSprite(int stage) =>
                 stage <= 1 ? DamageCrackTile1Sprite : (stage == 2 ? DamageCrackTile2Sprite : DamageCrackTile3Sprite);
+            public static Sprite GetMaskedDamageCrackSprite(int stage, Sprite maskSprite) =>
+                GetOrCreateMaskedDamageCrack(Mathf.Clamp(stage, 1, 3), maskSprite);
             public static Sprite HitmarkerSprite => GetOrCreateHitmarker("Hitmarker_64");
             public static Sprite VignetteSprite => GetOrCreateVignette("DamageVignette_128");
             public static Sprite UiRoundedCardSprite => GetOrCreateRoundedRect("UI_RoundedCard_64", 64, 18f, 0.04f);
@@ -3669,6 +3671,66 @@
             {
                 if (_spriteCache.TryGetValue(key, out var cached) && cached != null) return cached;
                 const int size = 128;
+                Color[] px = GenerateCrackTilePixels(size, stage);
+                return CreateTiledSpriteFromPixels(key, size, size, px, 48f);
+            }
+
+            private static Sprite GetOrCreateMaskedDamageCrack(int stage, Sprite maskSprite)
+            {
+                if (maskSprite == null || maskSprite.texture == null)
+                    return GetDamageCrackSprite(stage);
+
+                bool isCircle = maskSprite == CircleSprite || maskSprite == TreeTrunkSprite;
+                bool isRock = maskSprite == RockSprite;
+                string shapeKey = isCircle ? "Circle" : (isRock ? "Rock" : maskSprite.name);
+                string key = $"DamageCrackMasked_{shapeKey}_S{stage}";
+                if (_spriteCache.TryGetValue(key, out var cached) && cached != null) return cached;
+
+                int size = isCircle ? 96 : 128;
+                float ppu = isCircle ? 96f : (isRock ? 128f / 2.6f : maskSprite.pixelsPerUnit * (128f / Mathf.Max(1f, maskSprite.rect.width)));
+
+                Color[] px = GenerateCrackTilePixels(size, stage);
+                Texture2D maskTex = maskSprite.texture;
+                Rect r = maskSprite.rect;
+                float texW = Mathf.Max(1f, maskTex.width);
+                float texH = Mathf.Max(1f, maskTex.height);
+
+                for (int y = 0; y < size; y++)
+                {
+                    float v = (r.y + ((y + 0.5f) / size) * r.height) / texH;
+                    for (int x = 0; x < size; x++)
+                    {
+                        int idx = y * size + x;
+                        if (px[idx].a <= 0.005f) continue;
+
+                        float u = (r.x + ((x + 0.5f) / size) * r.width) / texW;
+                        float maskA = maskTex.GetPixelBilinear(u, v).a;
+                        float edgeMask = Mathf.Clamp01((maskA - 0.14f) / 0.32f);
+                        if (edgeMask <= 0.01f)
+                        {
+                            px[idx] = Color.clear;
+                        }
+                        else
+                        {
+                            Color c = px[idx];
+                            c.a *= edgeMask;
+                            px[idx] = c;
+                        }
+                    }
+                }
+
+                Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+                tex.filterMode = FilterMode.Bilinear;
+                tex.wrapMode = TextureWrapMode.Clamp;
+                tex.SetPixels(px);
+                tex.Apply();
+                Sprite sp = Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), ppu);
+                _spriteCache[key] = sp;
+                return sp;
+            }
+
+            private static Color[] GenerateCrackTilePixels(int size, int stage)
+            {
                 Color[] px = new Color[size * size];
 
                 void PlotCrack(int x, int y, Color col)
@@ -3729,16 +3791,18 @@
                     }
                 }
 
-                // Deterministic fracture clusters tiled seamlessly over 128x128
+                // Deterministic fracture clusters tiled seamlessly; cluster 0 is anchored near center for small props
                 int clusterCount = stage == 1 ? 4 : (stage == 2 ? 7 : 11);
                 float baseWidth = stage == 1 ? 0.95f : (stage == 2 ? 1.25f : 1.55f);
                 float baseAlpha = stage == 1 ? 0.72f : (stage == 2 ? 0.86f : 0.96f);
 
                 for (int c = 0; c < clusterCount; c++)
                 {
-                    Vector2 hub = new Vector2(
-                        TileHash(c, 11 + stage * 3, 1301) * size,
-                        TileHash(c, 29 + stage * 5, 1307) * size);
+                    Vector2 hub = c == 0
+                        ? new Vector2(size * 0.50f, size * 0.52f)
+                        : new Vector2(
+                            TileHash(c, 11 + stage * 3, 1301) * size,
+                            TileHash(c, 29 + stage * 5, 1307) * size);
 
                     if (stage >= 2)
                         DrawChipPit(hub.x, hub.y, stage == 2 ? 2.1f : 3.2f, baseAlpha * 0.88f);
@@ -3785,7 +3849,7 @@
                     }
                 }
 
-                return CreateTiledSpriteFromPixels(key, size, size, px, 48f);
+                return px;
             }
         }
     }

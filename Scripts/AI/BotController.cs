@@ -1256,6 +1256,9 @@ namespace CircleRoyale
                 var prop = col.GetComponent<DestructibleProp>();
                 if (prop != null && !prop.isExplosiveBarrel)
                 {
+                    if (prop.maxHealth > 180f && prop.gameObject.name.IndexOf("Rock", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                        continue;
+
                     // If hitting a tough solid wall/furniture instead of a fragile glass window, check for nearby doors or windows first!
                     if (!prop.isGlassWindow && TryFindBuildingExit(origin, goalRef, out Vector2 exitPos, out DestructibleProp winProp))
                     {

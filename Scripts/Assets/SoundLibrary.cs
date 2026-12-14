@@ -277,6 +277,8 @@ namespace CircleRoyale
                 "reload_finish" => CreateRichChime(key, 0.13f, 520f, 880f, 0.38f),
                 "empty_click" => CreateMetalClank(key, 0.04f, 1250f, 900f, 0.28f),
                 "chest_open" => CreateArpeggio(key, 0.44f, new[] { 440f, 554.37f, 659.25f, 880f }, 0.36f, warmChord: true),
+                "crate_tick" => CreateHitTick(key, 0.024f, 1520f, 0.28f),
+                "crate_win" => CreateArpeggio(key, 0.62f, new[] { 523.25f, 659.25f, 783.99f, 1046.50f }, 0.46f, warmChord: true),
                 "pickup" => CreateRichChime(key, 0.12f, 640f, 960f, 0.32f),
                 "ammo_pickup" => CreateRichChime(key, 0.09f, 920f, 1220f, 0.26f),
                 "heal_finish" or "heal" => CreateArpeggio(key, 0.42f, new[] { 392f, 493.88f, 587.33f, 783.99f }, 0.34f, warmChord: true),

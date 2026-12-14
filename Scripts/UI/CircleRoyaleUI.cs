@@ -123,6 +123,45 @@ namespace CircleRoyale
         private Text _betSummaryText;
         private Coroutine _lobbyFlyInCoroutine;
 
+        // CS:GO Case Opening Roulette Modal
+        private GameObject _crateModalOverlay;
+        private RectTransform _crateModalCardRt;
+        private Text _crateModalTitleText;
+        private Text _crateModalSubText;
+        private RectTransform _crateReelStrip;
+        private RectTransform _crateNeedleRt;
+        private GameObject _crateCelebrateBox;
+        private RectTransform _crateCelebrateCardRt;
+        private Image _crateCelebrateGlowImg;
+        private Image _crateCelebrateShineImg;
+        private Image _crateWinIconOutline;
+        private Image _crateWinIconFill;
+        private Image _crateWinIconSprite;
+        private Text _crateWinStatusText;
+        private Text _crateWinTitleText;
+        private Text _crateWinDetailText;
+        private GameObject _crateSkipBtnObj;
+        private GameObject _crateEquipCloseBtnObj;
+        private Text _crateEquipCloseBtnText;
+        private GameObject _crateReopenBtnObj;
+        private Text _crateReopenBtnText;
+        private Image _crateReopenBtnImg;
+        private Transform _crateConfettiRoot;
+        private Coroutine _crateSpinCoroutine;
+        private bool _crateSkipRequested;
+        private int _crateLastOpenedIdx;
+        private CrateRollResult _crateLastResult;
+        private struct CrateConfettiItem
+        {
+            public RectTransform rt;
+            public Image img;
+            public Vector2 vel;
+            public float rotSpeed;
+            public float age;
+            public float life;
+        }
+        private readonly List<CrateConfettiItem> _crateConfetti = new List<CrateConfettiItem>();
+
         // HUD Controls
         private Image _hpFill;
         private Image _shieldFill;
@@ -709,28 +748,7 @@ namespace CircleRoyale
                 Color bgCol = Color.Lerp(new Color(0.14f, 0.16f, 0.22f), cr.accentColor, 0.26f);
                 CreateButton($"CrateBtn_{k}", _leftCratesTabContent.transform, new Vector2(0f, cy), new Vector2(270f, 36f), $"{cr.name}  ({cr.price} Coins)", 12, bgCol, Color.white, () =>
                 {
-                    if (CosmeticShopSystem.TryOpenCrate(crateIdx, out var res))
-                    {
-                        string catLbl = CosmeticShopSystem.GetCategoryDisplayName(res.category);
-                        if (res.isDuplicate)
-                        {
-                            _crateResultText.text = $"DUPLIKAT: {res.itemName} ({catLbl})\n+{res.refundCoins} Coins zurück!";
-                            _crateResultText.color = new Color(0.96f, 0.78f, 0.34f);
-                        }
-                        else
-                        {
-                            _crateResultText.text = $"NEU! {res.itemName} ({catLbl})\nWert: {res.itemPrice} Coins — freigeschaltet!";
-                            _crateResultText.color = new Color(0.38f, 0.96f, 0.62f);
-                            _shopBrowseCategory = (int)res.category;
-                            _shopBrowseIndices[_shopBrowseCategory] = res.itemIndex;
-                        }
-                    }
-                    else
-                    {
-                        _crateResultText.text = $"Zu wenig Coins für {cr.name} ({cr.price})!";
-                        _crateResultText.color = new Color(1f, 0.42f, 0.38f);
-                    }
-                    RefreshLeftShopPanel();
+                    LaunchCrateOpening(crateIdx);
                 });
             }
 
@@ -1039,6 +1057,527 @@ namespace CircleRoyale
                    idx == 18 || idx == 21 || idx == 23 || idx == 24 || idx == 26 || idx == 27 ||
                    idx == 29 || idx == 32 || idx == 34 || idx == 36 || idx == 38 || idx == 39 ||
                    idx == 41 || idx == 43 || idx == 44 || idx == 45 || idx == 47;
+        }
+
+        private void LaunchCrateOpening(int crateIdx)
+        {
+            if (_crateSpinCoroutine != null) return;
+            if (crateIdx < 0 || crateIdx >= CosmeticShopSystem.Crates.Length) return;
+            var cr = CosmeticShopSystem.Crates[crateIdx];
+
+            if (!CosmeticShopSystem.TryOpenCrate(crateIdx, out var res, playSound: false))
+            {
+                if (_crateResultText != null)
+                {
+                    _crateResultText.text = $"Zu wenig Coins für {cr.name} ({cr.price})!";
+                    _crateResultText.color = new Color(1f, 0.42f, 0.38f);
+                }
+                SoundLibrary.Play2D("empty_click", 0.55f, 0.04f);
+                RefreshLeftShopPanel();
+                return;
+            }
+
+            _crateLastOpenedIdx = crateIdx;
+            _crateLastResult = res;
+
+            string catLbl = CosmeticShopSystem.GetCategoryDisplayName(res.category);
+            if (_crateResultText != null)
+            {
+                if (res.isDuplicate)
+                {
+                    _crateResultText.text = $"DUPLIKAT: {res.itemName} ({catLbl})\n+{res.refundCoins} Coins zurück!";
+                    _crateResultText.color = new Color(0.96f, 0.78f, 0.34f);
+                }
+                else
+                {
+                    _crateResultText.text = $"NEU! {res.itemName} ({catLbl})\nWert: {res.itemPrice} Coins — freigeschaltet!";
+                    _crateResultText.color = new Color(0.38f, 0.96f, 0.62f);
+                    _shopBrowseCategory = (int)res.category;
+                    _shopBrowseIndices[_shopBrowseCategory] = res.itemIndex;
+                }
+            }
+
+            RefreshLeftShopPanel();
+            EnsureCrateModal();
+
+            _crateModalOverlay.SetActive(true);
+            _crateModalOverlay.transform.SetAsLastSibling();
+            _crateSpinCoroutine = StartCoroutine(AnimateCrateSpinCoroutine(crateIdx, res));
+        }
+
+        private void EnsureCrateModal()
+        {
+            if (_crateModalOverlay != null) return;
+
+            _crateModalOverlay = CreatePanel("CrateOpeningOverlay", _canvas.transform, Vector2.zero, Vector2.one, new Color(0.02f, 0.03f, 0.06f, 0.88f));
+            var cardObj = CreateRoundedBox("CrateModalCard", _crateModalOverlay.transform, Vector2.zero, new Vector2(780f, 464f), new Color(0.07f, 0.08f, 0.12f, 0.98f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.22f, addShadow: true);
+            _crateModalCardRt = cardObj.GetComponent<RectTransform>();
+            DecorateMineshaftBox(cardObj.transform, new Vector2(790f, 464f), includeLanterns: false);
+
+            _crateModalTitleText = CreateText("CrateModalHdr", cardObj.transform, new Vector2(0f, 198f), new Vector2(720f, 34f), "KISTE WIRD GEÖFFNET...", 22, FontStyle.Bold, new Color(0.98f, 0.82f, 0.30f), TextAnchor.MiddleCenter);
+            _crateModalSubText = CreateText("CrateModalSub", cardObj.transform, new Vector2(0f, 168f), new Vector2(720f, 22f), "Selten (Blau)  •  Episch (Lila)  •  Mythisch (Pink)  •  Covert (Rot)  •  Gold", 11, FontStyle.Bold, new Color(0.68f, 0.74f, 0.84f), TextAnchor.MiddleCenter);
+
+            // CS:GO Roulette Track Viewport (masked)
+            GameObject viewport = CreateRoundedBox("CrateReelViewport", cardObj.transform, new Vector2(0f, 76f), new Vector2(704f, 152f), new Color(0.04f, 0.05f, 0.08f, 0.98f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.14f);
+            viewport.AddComponent<Mask>().showMaskGraphic = true;
+
+            GameObject stripObj = new GameObject("CrateReelStrip");
+            stripObj.transform.SetParent(viewport.transform, false);
+            _crateReelStrip = stripObj.AddComponent<RectTransform>();
+            _crateReelStrip.anchorMin = new Vector2(0.5f, 0.5f);
+            _crateReelStrip.anchorMax = new Vector2(0.5f, 0.5f);
+            _crateReelStrip.anchoredPosition = Vector2.zero;
+            _crateReelStrip.sizeDelta = Vector2.zero;
+
+            // Center Gold/White Selector Needle
+            GameObject needleObj = CreateBox("CrateCenterNeedle", cardObj.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 76f), new Vector2(4f, 166f), new Color(1f, 0.86f, 0.24f, 0.98f));
+            _crateNeedleRt = needleObj.GetComponent<RectTransform>();
+            needleObj.GetComponent<Image>().raycastTarget = false;
+            var topCap = CreateBox("NeedleTopCap", needleObj.transform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, 4f), new Vector2(18f, 10f), new Color(1f, 0.92f, 0.42f)).GetComponent<Image>();
+            topCap.sprite = ProceduralAssetFactory.UiRoundedPillSprite;
+            topCap.raycastTarget = false;
+            var botCap = CreateBox("NeedleBotCap", needleObj.transform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, -4f), new Vector2(18f, 10f), new Color(1f, 0.92f, 0.42f)).GetComponent<Image>();
+            botCap.sprite = ProceduralAssetFactory.UiRoundedPillSprite;
+            botCap.raycastTarget = false;
+
+            // Celebration Showcase Container (hidden during spin)
+            _crateCelebrateBox = new GameObject("CrateCelebrateBox");
+            _crateCelebrateBox.transform.SetParent(cardObj.transform, false);
+            _crateCelebrateCardRt = _crateCelebrateBox.AddComponent<RectTransform>();
+            _crateCelebrateCardRt.anchoredPosition = new Vector2(0f, -84f);
+            _crateCelebrateCardRt.sizeDelta = new Vector2(560f, 134f);
+
+            var glowObj = CreateBox("CelebrateGlow", _crateCelebrateBox.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(360f, 240f), new Color(1f, 0.82f, 0.25f, 0.35f));
+            _crateCelebrateGlowImg = glowObj.GetComponent<Image>();
+            _crateCelebrateGlowImg.sprite = ProceduralAssetFactory.SoftGlowSprite;
+            _crateCelebrateGlowImg.raycastTarget = false;
+
+            var shineObj = CreateBox("CelebrateShine", _crateCelebrateBox.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(320f, 320f), new Color(1f, 1f, 1f, 0.20f));
+            _crateCelebrateShineImg = shineObj.GetComponent<Image>();
+            _crateCelebrateShineImg.sprite = ProceduralAssetFactory.UiShineSweepSprite;
+            _crateCelebrateShineImg.raycastTarget = false;
+
+            GameObject badgeBg = CreateRoundedBox("CelebrateBadge", _crateCelebrateBox.transform, Vector2.zero, new Vector2(552f, 126f), new Color(0.06f, 0.08f, 0.12f, 0.96f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.24f, addShadow: true);
+
+            GameObject iconSlot = CreateRoundedBox("WinIconSlot", badgeBg.transform, new Vector2(-202f, 0f), new Vector2(96f, 96f), new Color(0.04f, 0.05f, 0.08f, 1f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.14f);
+            _crateWinIconOutline = CreateBox("WinOut", iconSlot.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(64f, 64f), new Color(0.10f, 0.10f, 0.12f)).GetComponent<Image>();
+            _crateWinIconOutline.sprite = ProceduralAssetFactory.CircleSprite;
+            _crateWinIconFill = CreateBox("WinFill", iconSlot.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(54f, 54f), Color.white).GetComponent<Image>();
+            _crateWinIconFill.sprite = ProceduralAssetFactory.CircleSprite;
+            _crateWinIconSprite = CreateBox("WinSprite", iconSlot.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(72f, 72f), Color.white).GetComponent<Image>();
+
+            _crateWinStatusText = CreateText("WinStatus", badgeBg.transform, new Vector2(48f, 38f), new Vector2(390f, 24f), "NEU FREIGESCHALTET!", 13, FontStyle.Bold, new Color(0.38f, 0.96f, 0.62f), TextAnchor.MiddleLeft);
+            _crateWinTitleText = CreateText("WinTitle", badgeBg.transform, new Vector2(48f, 4f), new Vector2(390f, 36f), "Gold-Aura", 22, FontStyle.Bold, Color.white, TextAnchor.MiddleLeft);
+            _crateWinTitleText.resizeTextForBestFit = true;
+            _crateWinTitleText.resizeTextMinSize = 14;
+            _crateWinTitleText.resizeTextMaxSize = 22;
+            _crateWinDetailText = CreateText("WinDetail", badgeBg.transform, new Vector2(48f, -32f), new Vector2(390f, 24f), "Accessoire • Wert: 5.000 Coins", 13, FontStyle.Normal, new Color(0.78f, 0.84f, 0.92f), TextAnchor.MiddleLeft);
+
+            // Confetti layer
+            GameObject confRoot = new GameObject("CrateConfettiRoot");
+            confRoot.transform.SetParent(cardObj.transform, false);
+            var confRt = confRoot.AddComponent<RectTransform>();
+            confRt.anchoredPosition = Vector2.zero;
+            confRt.sizeDelta = new Vector2(780f, 464f);
+            _crateConfettiRoot = confRoot.transform;
+
+            // Action Buttons
+            var skipBtn = CreateButton("CrateSkipBtn", cardObj.transform, new Vector2(0f, -188f), new Vector2(240f, 40f), "Animation überspringen", 13, new Color(0.22f, 0.25f, 0.32f), Color.white, () =>
+            {
+                _crateSkipRequested = true;
+            });
+            _crateSkipBtnObj = skipBtn.gameObject;
+
+            var closeBtn = CreateButton("CrateEquipCloseBtn", cardObj.transform, new Vector2(-140f, -188f), new Vector2(256f, 42f), "Ausrüsten & Schließen", 13, new Color(0.20f, 0.62f, 0.42f), Color.white, () =>
+            {
+                if (!_crateLastResult.isDuplicate)
+                {
+                    CosmeticShopSystem.TryBuyOrSelect(_crateLastResult.category, _crateLastResult.itemIndex);
+                    string pname = _nameInput != null && !string.IsNullOrWhiteSpace(_nameInput.text) ? _nameInput.text.Trim() : PlayerPrefs.GetString("CR_PlayerName", "Spieler_1");
+                    NetworkSessionManager.Instance?.NotifyLocalProfileUpdated(pname);
+                }
+                HideCrateModal();
+                RefreshLeftShopPanel();
+            });
+            _crateEquipCloseBtnObj = closeBtn.gameObject;
+            _crateEquipCloseBtnText = closeBtn.GetComponentInChildren<Text>();
+
+            var reopenBtn = CreateButton("CrateReopenBtn", cardObj.transform, new Vector2(140f, -188f), new Vector2(256f, 42f), "Nochmal öffnen", 13, new Color(0.62f, 0.36f, 0.84f), Color.white, () =>
+            {
+                if (_crateSpinCoroutine != null) return;
+                int reopenIdx = _crateLastOpenedIdx;
+                if (reopenIdx >= 0 && reopenIdx < CosmeticShopSystem.Crates.Length &&
+                    CosmeticShopSystem.Data.coins >= CosmeticShopSystem.Crates[reopenIdx].price)
+                {
+                    LaunchCrateOpening(reopenIdx);
+                }
+            });
+            _crateReopenBtnObj = reopenBtn.gameObject;
+            _crateReopenBtnText = reopenBtn.GetComponentInChildren<Text>();
+            _crateReopenBtnImg = reopenBtn.GetComponent<Image>();
+
+            _crateModalOverlay.SetActive(false);
+        }
+
+        private void ClearCrateConfetti()
+        {
+            for (int i = 0; i < _crateConfetti.Count; i++)
+            {
+                if (_crateConfetti[i].rt != null)
+                    Destroy(_crateConfetti[i].rt.gameObject);
+            }
+            _crateConfetti.Clear();
+        }
+
+        private void SpawnCrateConfettiBurst(Color rarityCol)
+        {
+            ClearCrateConfetti();
+            if (_crateConfettiRoot == null) return;
+
+            for (int i = 0; i < 28; i++)
+            {
+                float ang = (i / 28f) * Mathf.PI * 2f + Random.Range(-0.18f, 0.18f);
+                float spd = Random.Range(140f, 340f);
+                Color col = (i % 3 == 0) ? rarityCol : (i % 3 == 1 ? new Color(1f, 0.88f, 0.32f) : Color.white);
+                GameObject p = CreateBox($"Confetti_{i}", _crateConfettiRoot, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                    new Vector2(0f, -72f), new Vector2(Random.Range(7f, 13f), Random.Range(5f, 9f)), col);
+                p.GetComponent<Image>().raycastTarget = false;
+                var rt = p.GetComponent<RectTransform>();
+                rt.localRotation = Quaternion.Euler(0f, 0f, Random.Range(0f, 360f));
+                _crateConfetti.Add(new CrateConfettiItem
+                {
+                    rt = rt,
+                    img = p.GetComponent<Image>(),
+                    vel = new Vector2(Mathf.Cos(ang) * spd, Mathf.Sin(ang) * spd * 0.78f + 90f),
+                    rotSpeed = Random.Range(-480f, 480f),
+                    age = 0f,
+                    life = Random.Range(1.05f, 1.70f)
+                });
+            }
+        }
+
+        private void StepCrateConfetti(float dt)
+        {
+            for (int i = _crateConfetti.Count - 1; i >= 0; i--)
+            {
+                var c = _crateConfetti[i];
+                if (c.rt == null) { _crateConfetti.RemoveAt(i); continue; }
+                c.age += dt;
+                if (c.age >= c.life)
+                {
+                    Destroy(c.rt.gameObject);
+                    _crateConfetti.RemoveAt(i);
+                    continue;
+                }
+                c.vel.y -= 380f * dt;
+                c.vel *= Mathf.Clamp01(1f - 1.4f * dt);
+                c.rt.anchoredPosition += c.vel * dt;
+                c.rt.Rotate(0f, 0f, c.rotSpeed * dt);
+                Color col = c.img.color;
+                col.a = Mathf.Clamp01(1f - c.age / c.life);
+                c.img.color = col;
+                _crateConfetti[i] = c;
+            }
+        }
+
+        private RectTransform BuildCrateReelSlot(int slotIdx, CosmeticCategory cat, int itemIdx, ShopCosmeticOption opt, float pitch)
+        {
+            Color rarityCol = CosmeticShopSystem.GetRarityColor(opt.price);
+            Color cardBg = Color.Lerp(new Color(0.10f, 0.11f, 0.16f, 0.98f), rarityCol, 0.16f);
+            GameObject card = CreateRoundedBox($"ReelSlot_{slotIdx}", _crateReelStrip, new Vector2(slotIdx * pitch, 0f), new Vector2(126f, 134f), cardBg, ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.10f);
+            var cardRt = card.GetComponent<RectTransform>();
+            card.GetComponent<Image>().raycastTarget = false;
+
+            // Rarity bottom accent bar + top hairline
+            var bar = CreateBox("RarityBar", card.transform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 4f), new Vector2(122f, 7f), rarityCol).GetComponent<Image>();
+            bar.raycastTarget = false;
+            var topLine = CreateBox("RarityTop", card.transform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -2f), new Vector2(118f, 3f), new Color(rarityCol.r, rarityCol.g, rarityCol.b, 0.72f)).GetComponent<Image>();
+            topLine.raycastTarget = false;
+
+            // Category header tag
+            string catShort = CosmeticShopSystem.GetCategoryDisplayName(cat).ToUpper();
+            CreateText("SlotCat", card.transform, new Vector2(0f, 52f), new Vector2(116f, 16f), catShort, 9, FontStyle.Bold, new Color(0.70f, 0.76f, 0.86f), TextAnchor.MiddleCenter);
+
+            // Preview visual
+            if (cat == CosmeticCategory.Color)
+            {
+                var outImg = CreateBox("ColOut", card.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 10f), new Vector2(48f, 48f), new Color(0.08f, 0.09f, 0.12f)).GetComponent<Image>();
+                outImg.sprite = ProceduralAssetFactory.CircleSprite;
+                outImg.raycastTarget = false;
+                var colImg = CreateBox("ColFill", card.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 10f), new Vector2(40f, 40f), opt.primaryColor).GetComponent<Image>();
+                colImg.sprite = ProceduralAssetFactory.CircleSprite;
+                colImg.raycastTarget = false;
+            }
+            else if (cat == CosmeticCategory.Accessory)
+            {
+                var accBg = CreateBox("AccBg", card.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 10f), new Vector2(46f, 46f), new Color(0.14f, 0.16f, 0.22f)).GetComponent<Image>();
+                accBg.sprite = ProceduralAssetFactory.CircleSprite;
+                accBg.raycastTarget = false;
+                var accImg = CreateBox("AccIco", card.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 10f), new Vector2(48f, 48f), Color.white).GetComponent<Image>();
+                accImg.sprite = ProceduralAssetFactory.GetAccessoryPreviewSprite(itemIdx);
+                accImg.raycastTarget = false;
+            }
+            else
+            {
+                var fxImg = CreateBox("FxIco", card.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 10f), new Vector2(54f, 54f), Color.white).GetComponent<Image>();
+                fxImg.sprite = ProceduralAssetFactory.GetCosmeticPreviewSprite(cat, itemIdx);
+                fxImg.raycastTarget = false;
+            }
+
+            var nameTxt = CreateText("SlotName", card.transform, new Vector2(0f, -31f), new Vector2(114f, 22f), opt.name, 11, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+            nameTxt.resizeTextForBestFit = true;
+            nameTxt.resizeTextMinSize = 8;
+            nameTxt.resizeTextMaxSize = 11;
+
+            CreateText("SlotVal", card.transform, new Vector2(0f, -49f), new Vector2(114f, 16f), $"{opt.price} C", 9, FontStyle.Bold, rarityCol, TextAnchor.MiddleCenter);
+            return cardRt;
+        }
+
+        private void ApplyWinShowcaseVisuals(CrateRollResult res)
+        {
+            Color rarityCol = CosmeticShopSystem.GetRarityColor(res.itemPrice);
+            string rarName = CosmeticShopSystem.GetRarityName(res.itemPrice);
+            string catName = CosmeticShopSystem.GetCategoryDisplayName(res.category);
+
+            bool isColor = res.category == CosmeticCategory.Color;
+            bool isAcc = res.category == CosmeticCategory.Accessory;
+
+            if (_crateWinIconOutline != null) _crateWinIconOutline.enabled = isColor || isAcc;
+            if (_crateWinIconFill != null)
+            {
+                _crateWinIconFill.enabled = isColor;
+                _crateWinIconFill.color = res.itemColor;
+            }
+            if (_crateWinIconSprite != null)
+            {
+                _crateWinIconSprite.enabled = !isColor;
+                if (isAcc)
+                    _crateWinIconSprite.sprite = ProceduralAssetFactory.GetAccessoryPreviewSprite(res.itemIndex);
+                else if (!isColor)
+                    _crateWinIconSprite.sprite = ProceduralAssetFactory.GetCosmeticPreviewSprite(res.category, res.itemIndex);
+                _crateWinIconSprite.color = Color.white;
+            }
+
+            if (_crateCelebrateGlowImg != null)
+                _crateCelebrateGlowImg.color = new Color(rarityCol.r, rarityCol.g, rarityCol.b, 0.42f);
+            if (_crateCelebrateShineImg != null)
+                _crateCelebrateShineImg.color = new Color(rarityCol.r, rarityCol.g, rarityCol.b, 0.24f);
+
+            if (_crateWinStatusText != null)
+            {
+                _crateWinStatusText.text = res.isDuplicate
+                    ? $"DUPLIKAT ({rarName}) — +{res.refundCoins} COINS ERSTATTET!"
+                    : $"NEU FREIGESCHALTET!  [{rarName}]";
+                _crateWinStatusText.color = res.isDuplicate ? new Color(1f, 0.82f, 0.28f) : new Color(0.38f, 0.96f, 0.62f);
+            }
+            if (_crateWinTitleText != null)
+            {
+                _crateWinTitleText.text = res.itemName;
+                _crateWinTitleText.color = rarityCol;
+            }
+            if (_crateWinDetailText != null)
+            {
+                _crateWinDetailText.text = $"{catName}  •  Shop-Wert: {res.itemPrice} Coins";
+            }
+        }
+
+        private System.Collections.IEnumerator AnimateCrateSpinCoroutine(int crateIdx, CrateRollResult res)
+        {
+            const int totalSlots = 44;
+            const int winSlot = 36;
+            const float pitch = 138f;
+
+            var crate = CosmeticShopSystem.Crates[crateIdx];
+            var pool = CosmeticShopSystem.GetCrateCandidatePool(crateIdx);
+            Color winRarityCol = CosmeticShopSystem.GetRarityColor(res.itemPrice);
+
+            _crateSkipRequested = false;
+            ClearCrateConfetti();
+            _crateCelebrateBox.SetActive(false);
+            _crateSkipBtnObj.SetActive(true);
+            _crateEquipCloseBtnObj.SetActive(false);
+            _crateReopenBtnObj.SetActive(false);
+
+            if (_crateModalTitleText != null)
+            {
+                _crateModalTitleText.text = $"{crate.name.ToUpper()} WIRD GEÖFFNET...";
+                _crateModalTitleText.color = crate.accentColor;
+            }
+            if (_crateModalSubText != null)
+                _crateModalSubText.text = "Das Glücksrad dreht sich — Daumen drücken!";
+
+            // Rebuild 44 cards on the strip with the true prize anchored at winSlot
+            for (int i = _crateReelStrip.childCount - 1; i >= 0; i--)
+                Destroy(_crateReelStrip.GetChild(i).gameObject);
+
+            RectTransform winCardRt = null;
+            var winOpt = CosmeticShopSystem.GetOption(res.category, res.itemIndex);
+            for (int i = 0; i < totalSlots; i++)
+            {
+                if (i == winSlot)
+                {
+                    winCardRt = BuildCrateReelSlot(i, res.category, res.itemIndex, winOpt, pitch);
+                }
+                else if (pool.Count > 0)
+                {
+                    var sample = pool[Random.Range(0, pool.Count)];
+                    BuildCrateReelSlot(i, sample.category, sample.itemIndex, sample.option, pitch);
+                }
+                else
+                {
+                    BuildCrateReelSlot(i, res.category, res.itemIndex, winOpt, pitch);
+                }
+            }
+
+            float startX = -2f * pitch;
+            float nearMissOffset = Random.Range(-46f, 46f);
+            float landX = -winSlot * pitch + nearMissOffset;
+            float exactCenterX = -winSlot * pitch;
+
+            _crateReelStrip.anchoredPosition = new Vector2(startX, 0f);
+            _crateModalCardRt.localScale = new Vector3(0.92f, 0.92f, 1f);
+            SoundLibrary.Play2D("chest_open", 0.56f, 0.04f);
+
+            int lastTickSlot = Mathf.RoundToInt(-startX / pitch);
+            float duration = 4.45f;
+            float elapsed = 0f;
+
+            while (elapsed < duration && !_crateSkipRequested)
+            {
+                float dt = Time.unscaledDeltaTime;
+                elapsed += dt;
+                float u = Mathf.Clamp01(elapsed / duration);
+
+                // Smooth modal pop-in during initial 0.2s
+                float popT = Mathf.Clamp01(elapsed / 0.18f);
+                _crateModalCardRt.localScale = Vector3.Lerp(new Vector3(0.92f, 0.92f, 1f), Vector3.one, popT);
+
+                // Quartic/Quintic CS:GO-style ease-out deceleration
+                float ease = 1f - Mathf.Pow(1f - u, 4.2f);
+                float curX = Mathf.Lerp(startX, landX, ease);
+                _crateReelStrip.anchoredPosition = new Vector2(curX, 0f);
+
+                int curSlot = Mathf.RoundToInt(-curX / pitch);
+                if (curSlot != lastTickSlot)
+                {
+                    lastTickSlot = curSlot;
+                    float tickVol = Mathf.Lerp(0.28f, 0.50f, u);
+                    float tickPitch = Mathf.Lerp(0.08f, 0.01f, u);
+                    SoundLibrary.Play2D("crate_tick", tickVol, tickPitch);
+                    if (_crateNeedleRt != null)
+                        _crateNeedleRt.localScale = new Vector3(1.45f, 1.08f, 1f);
+                }
+
+                if (_crateNeedleRt != null)
+                    _crateNeedleRt.localScale = Vector3.Lerp(_crateNeedleRt.localScale, Vector3.one, dt * 16f);
+
+                yield return null;
+            }
+
+            _crateModalCardRt.localScale = Vector3.one;
+            if (_crateNeedleRt != null) _crateNeedleRt.localScale = Vector3.one;
+
+            // Snap cleanly to dead-center on the winning slot
+            if (!_crateSkipRequested)
+            {
+                float snapElapsed = 0f;
+                const float snapDur = 0.22f;
+                float fromX = _crateReelStrip.anchoredPosition.x;
+                while (snapElapsed < snapDur && !_crateSkipRequested)
+                {
+                    snapElapsed += Time.unscaledDeltaTime;
+                    float st = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(snapElapsed / snapDur));
+                    _crateReelStrip.anchoredPosition = new Vector2(Mathf.Lerp(fromX, exactCenterX, st), 0f);
+                    yield return null;
+                }
+            }
+            _crateReelStrip.anchoredPosition = new Vector2(exactCenterX, 0f);
+
+            // Celebration Reveal!
+            _crateSkipBtnObj.SetActive(false);
+            _crateCelebrateBox.SetActive(true);
+            ApplyWinShowcaseVisuals(res);
+
+            if (res.isDuplicate)
+                SoundLibrary.Play2D("ammo_pickup", 0.72f, 0.03f);
+            else if (res.itemPrice >= 3000)
+                SoundLibrary.Play2D("rank_up", 0.78f, 0.02f);
+            else
+                SoundLibrary.Play2D("crate_win", 0.76f, 0.02f);
+
+            if (_crateModalTitleText != null)
+            {
+                _crateModalTitleText.text = res.isDuplicate
+                    ? "DUPLIKAT — COINS ERSTATTET!"
+                    : (res.itemPrice >= 3000 ? "SELTENER JACKPOT-DROP!" : "GLÜCKWUNSCH ZUM DROP!");
+                _crateModalTitleText.color = winRarityCol;
+            }
+            if (_crateModalSubText != null)
+                _crateModalSubText.text = $"{res.itemName}  ({CosmeticShopSystem.GetRarityName(res.itemPrice)})";
+
+            SpawnCrateConfettiBurst(winRarityCol);
+
+            // Configure post-reveal buttons
+            _crateEquipCloseBtnObj.SetActive(true);
+            if (_crateEquipCloseBtnText != null)
+                _crateEquipCloseBtnText.text = res.isDuplicate ? "Coins einsammeln" : "Ausrüsten & Schließen";
+
+            _crateReopenBtnObj.SetActive(true);
+            bool canReopen = CosmeticShopSystem.Data.coins >= crate.price;
+            if (_crateReopenBtnText != null)
+                _crateReopenBtnText.text = $"Nochmal öffnen ({crate.price} C)";
+            if (_crateReopenBtnImg != null)
+                _crateReopenBtnImg.color = canReopen ? new Color(0.62f, 0.36f, 0.84f) : new Color(0.24f, 0.26f, 0.30f);
+
+            // Animate winning card pulse, rotating halo & confetti while open
+            float celebTime = 0f;
+            while (_crateModalOverlay != null && _crateModalOverlay.activeSelf)
+            {
+                float dt = Time.unscaledDeltaTime;
+                celebTime += dt;
+
+                if (winCardRt != null)
+                {
+                    float cardPulse = celebTime < 0.25f
+                        ? Mathf.Lerp(1.0f, 1.15f, celebTime / 0.25f)
+                        : 1.09f + Mathf.Sin(celebTime * 4.5f) * 0.035f;
+                    winCardRt.localScale = new Vector3(cardPulse, cardPulse, 1f);
+                }
+
+                if (_crateCelebrateCardRt != null)
+                {
+                    float badgeScale = celebTime < 0.22f
+                        ? Mathf.Lerp(0.72f, 1.06f, celebTime / 0.22f)
+                        : (celebTime < 0.36f ? Mathf.Lerp(1.06f, 1.0f, (celebTime - 0.22f) / 0.14f) : 1.0f);
+                    _crateCelebrateCardRt.localScale = new Vector3(badgeScale, badgeScale, 1f);
+                }
+
+                if (_crateCelebrateShineImg != null)
+                    _crateCelebrateShineImg.rectTransform.Rotate(0f, 0f, -38f * dt);
+
+                if (_crateCelebrateGlowImg != null)
+                {
+                    float gPulse = 0.28f + 0.16f * (0.5f + 0.5f * Mathf.Sin(celebTime * 5f));
+                    _crateCelebrateGlowImg.color = new Color(winRarityCol.r, winRarityCol.g, winRarityCol.b, gPulse);
+                }
+
+                StepCrateConfetti(dt);
+                yield return null;
+            }
+
+            _crateSpinCoroutine = null;
+        }
+
+        private void HideCrateModal()
+        {
+            if (_crateSpinCoroutine != null)
+            {
+                StopCoroutine(_crateSpinCoroutine);
+                _crateSpinCoroutine = null;
+            }
+            ClearCrateConfetti();
+            if (_crateModalOverlay != null)
+                _crateModalOverlay.SetActive(false);
         }
 
         private void RefreshOnlinePanel()
@@ -2045,6 +2584,7 @@ namespace CircleRoyale
         public void ShowLobby()
         {
             Cursor.visible = true;
+            HideCrateModal();
             _lobbyPanel.SetActive(true);
             _guidePanel.SetActive(false);
             if (_lobbyBrowserPanel != null) _lobbyBrowserPanel.SetActive(false);
@@ -2279,6 +2819,7 @@ namespace CircleRoyale
             _lastDispZoneSec = -1;
             _lastDispZonePhase = -1;
             _lastInteractPrompt = null;
+            HideCrateModal();
             _lobbyPanel.SetActive(false);
             _hudPanel.SetActive(true);
             _inventoryPanel.SetActive(false);
@@ -2320,6 +2861,7 @@ namespace CircleRoyale
 
         public void ShowShootingRangeHud()
         {
+            HideCrateModal();
             _lobbyPanel.SetActive(false);
             _hudPanel.SetActive(true);
             _inventoryPanel.SetActive(false);

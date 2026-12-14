@@ -2091,7 +2091,10 @@ namespace CircleRoyale
             for (int i = 0; i < 4; i++)
             {
                 Vector2 cp = c + new Vector2(i < 2 ? -11f : 11f, i % 2 == 0 ? 10f : -10f);
-                CreateStaticBox($"CrystalCluster_{i}", cp, new Vector2(2.4f, 2.4f), i % 2 == 0 ? new Color(0.26f, 0.86f, 1f) : new Color(0.76f, 0.36f, 0.98f), 4, true);
+                Color crysCol = i % 2 == 0 ? new Color(0.26f, 0.86f, 1f) : new Color(0.76f, 0.36f, 0.98f);
+                var crys = CreateStaticBox($"CrystalCluster_{i}", cp, new Vector2(2.4f, 2.4f), crysCol, 4, true);
+                var cdp = crys.AddComponent<DestructibleProp>();
+                cdp.Init(180f, crys.GetComponent<SpriteRenderer>(), blocksLos: true, breachable: true, accentVfxColor: crysCol);
             }
             Rect mineBunker = new Rect(c.x - 5.5f, c.y + 4.5f, 11f, 9.5f);
             if (!OverlapsAnyHouse(mineBunker, 1.5f)) { HouseBounds.Add(mineBunker); BuildBunkerBuilding(mineBunker, HouseBounds.Count, true); }
@@ -2494,6 +2497,9 @@ namespace CircleRoyale
             gsr.sprite = ProceduralAssetFactory.SoftGlowSprite;
             gsr.color = new Color(1f, 0.72f, 0.28f, 0.28f);
             gsr.sortingOrder = -34;
+
+            var ldp = lamp.AddComponent<DestructibleProp>();
+            ldp.Init(55f, sr, blocksLos: false, accentVfxColor: new Color(1f, 0.86f, 0.42f));
         }
 
         private void SpawnCampfireVisual(Vector2 pos, float scale)
@@ -2529,6 +2535,8 @@ namespace CircleRoyale
             sr.color = col;
             sr.sortingOrder = 2;
             rock.AddComponent<CircleCollider2D>().radius = 0.9f;
+            var rdp = rock.AddComponent<DestructibleProp>();
+            rdp.Init(Mathf.Round(210f * scale), sr, blocksLos: false, breachable: true, accentVfxColor: col);
             return rock;
         }
 
@@ -2541,7 +2549,7 @@ namespace CircleRoyale
             m.layer = GameLayers.RockLayer;
             m.AddComponent<CircleCollider2D>().radius = scale * 0.30f;
 
-            GroundDecor("MushroomGlow", pos, new Vector2(scale * 2.6f, scale * 2.6f), ProceduralAssetFactory.SoftGlowSprite, new Color(cap.r, cap.g, cap.b, 0.30f), -35);
+            var mGlow = GroundDecor("MushroomGlow", pos, new Vector2(scale * 2.6f, scale * 2.6f), ProceduralAssetFactory.SoftGlowSprite, new Color(cap.r, cap.g, cap.b, 0.30f), -35);
             var capGo = GroundDecor("MushroomCap", pos, new Vector2(scale, scale), ProceduralAssetFactory.CircleSprite, cap, 4);
             capGo.transform.SetParent(m.transform, true);
             for (int i = 0; i < 3; i++)
@@ -2549,6 +2557,8 @@ namespace CircleRoyale
                 var spot = GroundDecor("MushroomSpot", pos + Random.insideUnitCircle * scale * 0.25f, new Vector2(scale * 0.2f, scale * 0.2f), ProceduralAssetFactory.CircleSprite, new Color(1f, 1f, 1f, 0.7f), 5);
                 spot.transform.SetParent(m.transform, true);
             }
+            var mdp = m.AddComponent<DestructibleProp>();
+            mdp.Init(Mathf.Round(65f * scale), capGo.GetComponent<SpriteRenderer>(), blocksLos: false, linkedCleanupObj: mGlow, accentVfxColor: cap);
         }
 
         private static Color BiomeCrystalColor(BiomeType b)
@@ -3281,6 +3291,8 @@ namespace CircleRoyale
 
                 var col = rock.AddComponent<CircleCollider2D>();
                 col.radius = 0.95f;
+                var rdp = rock.AddComponent<DestructibleProp>();
+                rdp.Init(Mathf.Round(250f * scale), sr, blocksLos: false, breachable: true, linkedCleanupObj: rockShadow, accentVfxColor: sr.color);
                 created++;
             }
         }
@@ -3374,6 +3386,9 @@ namespace CircleRoyale
             tsh.sprite = ProceduralAssetFactory.SoftGlowSprite;
             tsh.color = new Color(0f, 0f, 0f, 0.28f);
             tsh.sortingOrder = -1;
+
+            var tdp = tree.AddComponent<DestructibleProp>();
+            tdp.Init(Mathf.Round(105f * trunkScale), trunkSr, blocksLos: false, breachable: true, linkedCleanupObj: treeShadow, visualShakeTarget: canopy.transform, accentVfxColor: cSr.color);
 
             _treeCanopies.Add(new TreeCanopyEntry
             {
