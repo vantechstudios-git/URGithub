@@ -38,6 +38,11 @@ namespace CircleRoyale
         private float _selfDamageFactor;
         private GrenadeEffectType _effectType;
 
+        public static readonly List<Projectile> ActiveGrenadeThreats = new List<Projectile>(16);
+        public float ExplosionRadius => _explosionRadius;
+        public CharacterEntity Owner => _owner;
+        public GrenadeEffectType EffectType => _effectType;
+
         private Rigidbody2D _rb;
         private SpriteRenderer _sr;
         private Color _baseColor;
@@ -311,6 +316,13 @@ namespace CircleRoyale
             p._specialEffect = special;
             p._specialPower = specialPower;
             p._isVisualOnly = isVisualOnly;
+            if (!isVisualOnly && effect != GrenadeEffectType.SmokeCloud)
+                ActiveGrenadeThreats.Add(p);
+        }
+
+        private void OnDestroy()
+        {
+            ActiveGrenadeThreats.Remove(this);
         }
 
         private void Update()
@@ -851,12 +863,26 @@ namespace CircleRoyale
 
     public class FireHazardZone : MonoBehaviour
     {
+        public static readonly List<FireHazardZone> ActiveZones = new List<FireHazardZone>(16);
+        public float Radius => _radius;
+        public CharacterEntity Owner => _owner;
+
         private CharacterEntity _owner;
         private float _radius;
         private float _dps;
         private float _lifeLeft;
         private float _tickTimer;
         private SpriteRenderer _sr;
+
+        private void OnEnable()
+        {
+            if (!ActiveZones.Contains(this)) ActiveZones.Add(this);
+        }
+
+        private void OnDisable()
+        {
+            ActiveZones.Remove(this);
+        }
 
         public void Initialize(CharacterEntity owner, float radius, float dps, float duration)
         {

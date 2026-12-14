@@ -393,6 +393,7 @@ namespace CircleRoyale
         private int _bushOverlapCount;
         public bool IsInBush => _bushOverlapCount > 0;
         public float LastFireTime { get; private set; } = -99f;
+        public bool IsWeaponReadyToFire => Time.time >= _nextFireTime && Time.time >= _equipReadyTime && !IsReloading;
 
         private const float DashCooldown = 4.8f;
         private const float DashDuration = 0.17f;

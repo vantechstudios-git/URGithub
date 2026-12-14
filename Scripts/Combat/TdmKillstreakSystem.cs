@@ -109,8 +109,9 @@ namespace CircleRoyale
             const float maxDmg = 58f;
             Color beaconCol = new Color(1f, 0.48f, 0.16f, 0.85f);
 
+            int safeTeam = caller != null ? caller.TeamId : -1;
             // Outer zone perimeter ring visible across the full 10s bombardment
-            SpawnTelegraphRing(center, scatterRadius + 2.2f, warningLead + (strikeCount - 1) * shellInterval, new Color(1f, 0.48f, 0.16f, 0.45f), parent, emphasized: false);
+            SpawnTelegraphRing(center, scatterRadius + 2.2f, warningLead + (strikeCount - 1) * shellInterval, new Color(1f, 0.48f, 0.16f, 0.45f), parent, emphasized: false, safeTeamId: safeTeam);
             SoundLibrary.PlaySpatial("shoot_launcher", center, 52f, 0.62f, 0.05f);
 
             // Generate widely spaced impact points across the 14.5m zone using golden-angle spiral + separation check
@@ -153,7 +154,7 @@ namespace CircleRoyale
             for (int i = 0; i < points.Count; i++)
             {
                 float startDelay = i * shellInterval;
-                SpawnTelegraphRing(points[i], blastRadius, warningLead, beaconCol, parent, emphasized: false, startDelay: startDelay);
+                SpawnTelegraphRing(points[i], blastRadius, warningLead, beaconCol, parent, emphasized: false, startDelay: startDelay, safeTeamId: safeTeam);
             }
 
             yield return new WaitForSeconds(warningLead);
@@ -183,6 +184,7 @@ namespace CircleRoyale
 
             var scheduled = new List<(Vector2 pos, float landTime, float radius, float dmg, bool isCenter)>();
 
+            int orbSafeTeam = caller != null ? caller.TeamId : -1;
             int count = Mathf.Min(targets.Count, 3);
             for (int t = 0; t < count; t++)
             {
@@ -190,12 +192,12 @@ namespace CircleRoyale
                 float baseLand = warningLead + t * clusterStagger;
 
                 // Outer cluster telegraph & audio cue
-                SpawnTelegraphRing(center, 7.6f, warningLead + 0.55f, beaconCol, parent, emphasized: true, startDelay: t * 0.25f);
+                SpawnTelegraphRing(center, 7.6f, warningLead + 0.55f, beaconCol, parent, emphasized: true, startDelay: t * 0.25f, safeTeamId: orbSafeTeam);
                 SoundLibrary.PlaySpatial("shoot_laser", center, 54f, 0.76f, 0.05f);
 
                 // Primary center mega laser strike
                 scheduled.Add((center, baseLand, 5.6f, 115f, true));
-                SpawnTelegraphRing(center, 5.6f, warningLead, beaconCol, parent, emphasized: true, startDelay: baseLand - warningLead);
+                SpawnTelegraphRing(center, 5.6f, warningLead, beaconCol, parent, emphasized: true, startDelay: baseLand - warningLead, safeTeamId: orbSafeTeam);
 
                 // 3 wide satellite orbital strikes around the chosen target
                 float angOff = Random.Range(0f, Mathf.PI * 2f);
@@ -206,7 +208,7 @@ namespace CircleRoyale
                     Vector2 satPos = center + new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * dist;
                     float land = baseLand + (s + 1) * subShellInterval;
                     scheduled.Add((satPos, land, 3.9f, 74f, false));
-                    SpawnTelegraphRing(satPos, 3.9f, warningLead, beaconCol, parent, emphasized: false, startDelay: land - warningLead);
+                    SpawnTelegraphRing(satPos, 3.9f, warningLead, beaconCol, parent, emphasized: false, startDelay: land - warningLead, safeTeamId: orbSafeTeam);
                 }
             }
 
@@ -280,13 +282,13 @@ namespace CircleRoyale
             }
         }
 
-        private static void SpawnTelegraphRing(Vector2 pos, float radius, float duration, Color color, Transform parent, bool emphasized, float startDelay = 0f)
+        private static void SpawnTelegraphRing(Vector2 pos, float radius, float duration, Color color, Transform parent, bool emphasized, float startDelay = 0f, int safeTeamId = -1)
         {
             GameObject go = new GameObject("StrikeWarningRing");
             if (parent != null) go.transform.SetParent(parent, true);
             go.transform.position = pos;
             var anim = go.AddComponent<KillstreakWarningRing>();
-            anim.Init(radius, duration, color, emphasized, startDelay);
+            anim.Init(radius, duration, color, emphasized, startDelay, safeTeamId);
         }
 
         private static void SpawnStrikeExplosionVfx(Vector2 pos, float radius, Color color, bool isOrbital, Transform parent)
@@ -327,6 +329,11 @@ namespace CircleRoyale
 
     public class KillstreakWarningRing : MonoBehaviour
     {
+        public static readonly List<KillstreakWarningRing> ActiveRings = new List<KillstreakWarningRing>(32);
+        public float Radius => _targetDiameter * 0.5f;
+        public int SafeTeamId { get; private set; } = -1;
+        public bool IsImminent => _delayLeft <= 0.85f;
+
         private SpriteRenderer _outerSr;
         private SpriteRenderer _fillSr;
         private Transform _fillTf;
@@ -337,8 +344,19 @@ namespace CircleRoyale
         private Color _color;
         private bool _emphasized;
 
-        public void Init(float radius, float duration, Color color, bool emphasized, float startDelay = 0f)
+        private void OnEnable()
         {
+            if (!ActiveRings.Contains(this)) ActiveRings.Add(this);
+        }
+
+        private void OnDisable()
+        {
+            ActiveRings.Remove(this);
+        }
+
+        public void Init(float radius, float duration, Color color, bool emphasized, float startDelay = 0f, int safeTeamId = -1)
+        {
+            SafeTeamId = safeTeamId;
             _duration = Mathf.Max(0.15f, duration);
             _delayLeft = Mathf.Max(0f, startDelay);
             _targetDiameter = radius * 2f;

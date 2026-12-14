@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace CircleRoyale
@@ -527,7 +528,18 @@ namespace CircleRoyale
 
     public class StealthBush : MonoBehaviour
     {
+        public static readonly List<StealthBush> ActiveBushes = new List<StealthBush>(64);
         private SpriteRenderer _sr;
+
+        private void OnEnable()
+        {
+            if (!ActiveBushes.Contains(this)) ActiveBushes.Add(this);
+        }
+
+        private void OnDisable()
+        {
+            ActiveBushes.Remove(this);
+        }
 
         public void Init(SpriteRenderer sr)
         {

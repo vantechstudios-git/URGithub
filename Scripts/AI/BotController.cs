@@ -81,6 +81,31 @@ namespace CircleRoyale
         private Vector2 _domNavStepTarget;
         private float _domNavNextEvalTime;
 
+        // Tactical Peeking, Barrels, Grenade Utility & Hazard Avoidance
+        private Vector2 _combatPeekCoverPos;
+        private Vector2 _combatPeekOutPos;
+        private float _combatPeekScanUntil;
+        private bool _hasCombatPeekPair;
+        private DestructibleProp _combatBarrelTarget;
+        private float _combatBarrelCheckUntil;
+        private float _nextUtilityAttemptTime;
+        private float _utilityThrowUntil;
+        private int _utilityStartStack;
+        private Vector2 _utilityAimPos;
+        private float _nextLookScanChangeTime;
+        private float _lookScanAngleOffset;
+        private Vector2 _bushCheckPos;
+        private float _bushCheckUntilTime;
+        private Vector2 _ambushBushPos;
+        private float _ambushBushUntilTime;
+        private float _nextBotPingTime;
+        private int _lastTrackedKills;
+        private float _confidenceHotUntil;
+        private bool _hasRememberedHouseTarget;
+        private Vector2 _rememberedHouseEnemyPos;
+        private Rect _rememberedHouseRect;
+        private float _rememberedHouseUntil;
+
         private static int _cachedTdmGraphVersion = -1;
         private static Vector2[] _cachedTdmNodes = System.Array.Empty<Vector2>();
         private static List<int>[] _cachedTdmAdj = System.Array.Empty<List<int>>();
@@ -274,6 +299,17 @@ namespace CircleRoyale
             _domZoneHoldUntil = 0f;
             _domInsidePatrolUntil = 0f;
             _domNavNextEvalTime = 0f;
+            _hasCombatPeekPair = false;
+            _combatPeekScanUntil = 0f;
+            _combatBarrelTarget = null;
+            _combatBarrelCheckUntil = 0f;
+            _utilityThrowUntil = 0f;
+            _bushCheckUntilTime = 0f;
+            _ambushBushUntilTime = 0f;
+            _confidenceHotUntil = 0f;
+            _lastTrackedKills = _entity != null ? _entity.Kills : 0;
+            _hasRememberedHouseTarget = false;
+            _rememberedHouseUntil = 0f;
         }
 
         private void Update()
@@ -324,6 +360,12 @@ namespace CircleRoyale
                 _observedEnemyVel = Vector2.zero;
             }
 
+            if (_entity.Kills > _lastTrackedKills)
+            {
+                _lastTrackedKills = _entity.Kills;
+                _confidenceHotUntil = Time.time + 22f;
+            }
+
             if (gm.IsTdmMode && _entity.HasReadyKillstreak && Time.time >= _nextKillstreakAttemptTime)
             {
                 _nextKillstreakAttemptTime = Time.time + Random.Range(0.8f, 1.8f);
@@ -355,6 +397,32 @@ namespace CircleRoyale
                     break;
                 case TdmKillstreakType.MortarAirstrike:
                 case TdmKillstreakType.OrbitalStrike:
+                    if (IsDominationActive(out var domKsGm))
+                    {
+                        float bestZScore = float.MinValue;
+                        Vector2 bestZPos = Vector2.zero;
+                        bool foundHotZone = false;
+                        for (int z = 0; z < 3; z++)
+                        {
+                            var dz = domKsGm.DominationZones[z];
+                            bool enemyOwned = dz.ownerTeam >= 0 && dz.ownerTeam != _entity.TeamId;
+                            if (!enemyOwned && !dz.contested) continue;
+                            float zScore = (dz.contested ? 25f : 0f) + (enemyOwned ? 18f : 0f) + (dz.capturingTeam >= 0 && dz.capturingTeam != _entity.TeamId ? 16f : 0f);
+                            if (zScore > bestZScore)
+                            {
+                                bestZScore = zScore;
+                                bestZPos = dz.position;
+                                foundHotZone = true;
+                            }
+                        }
+                        if (foundHotZone && (_visibleEnemy == null || Random.value < 0.60f))
+                        {
+                            targetPos = bestZPos + Random.insideUnitCircle * 2.4f;
+                            shouldTrigger = true;
+                            break;
+                        }
+                    }
+
                     if (_visibleEnemy != null && _visibleEnemy.IsAlive)
                     {
                         targetPos = _visibleEnemy.transform.position;
@@ -424,14 +492,28 @@ namespace CircleRoyale
             // Turn toward the attacker if not already fighting someone in front
             if (_visibleEnemy == null)
             {
-                Vector2 dirToAttacker = ((Vector2)attacker.transform.position - (Vector2)transform.position).normalized;
+                Vector2 rawDelta = (Vector2)attacker.transform.position - (Vector2)transform.position;
+                Vector2 dirToAttacker = rawDelta.normalized;
                 if (dirToAttacker.sqrMagnitude > 0.01f)
                 {
+                    bool fromStealthBush = attacker.IsHiddenInBush(transform.position);
+                    if (fromStealthBush)
+                    {
+                        dirToAttacker = Quaternion.Euler(0f, 0f, Random.Range(-11f, 11f)) * dirToAttacker;
+                        if (rawDelta.magnitude <= 19f && _difficulty != BotDifficulty.Entspannt)
+                        {
+                            _bushCheckPos = (Vector2)attacker.transform.position + Random.insideUnitCircle * 0.9f;
+                            _bushCheckUntilTime = Time.time + 1.35f;
+                        }
+                    }
                     _smoothAimDir = dirToAttacker;
                     _entity.AimDirection = dirToAttacker;
                     _reactionReadyTime = Time.time + Random.Range(_reactionMin, _reactionMax);
                 }
             }
+
+            if (!attacker.IsHiddenInBush(transform.position))
+                TryRecordHouseSighting(attacker.transform.position);
         }
 
         private void PerceiveWorld()
@@ -442,9 +524,10 @@ namespace CircleRoyale
             var activeWeapon = GetActiveWeaponDef();
             bool hasOptic = activeWeapon != null && (activeWeapon.category == WeaponCategory.SniperRifle || activeWeapon.category == WeaponCategory.DMR);
             float maxCheckRange = hasOptic ? ScopedForwardRange : NormalForwardRange;
-            float bestDist = maxCheckRange;
+            float bestEffDist = maxCheckRange + 20f;
 
-            var all = GameManager.Instance.AllCombatants;
+            var gmPerc = GameManager.Instance;
+            var all = gmPerc.AllCombatants;
             Vector2 myPos = transform.position;
             Vector2 lookDir = _entity.AimDirection.sqrMagnitude > 0.01f ? _entity.AimDirection.normalized : Vector2.right;
 
@@ -455,8 +538,12 @@ namespace CircleRoyale
 
                 Vector2 delta = (Vector2)other.transform.position - myPos;
                 float dist = delta.magnitude;
-                if (dist > bestDist) continue;
+                if (dist > maxCheckRange) continue;
                 if (other.IsHiddenInBush(myPos)) continue;
+
+                // Prioritize active standing shooters over Knocked enemies!
+                float effDist = dist + (other.IsDowned ? 13.5f : 0f);
+                if (effDist > bestEffDist) continue;
 
                 // Directional Field-of-View check (no 360-degree omniscience at long range!)
                 if (dist > PeripheralRange)
@@ -470,25 +557,61 @@ namespace CircleRoyale
                 // Strictly obey Line-of-Sight (Walls, Obstacles, Smoke Clouds, Deployable Shields)
                 if (HasLineOfSight(myPos, other.transform.position))
                 {
-                    bestDist = dist;
+                    bestEffDist = effDist;
                     _visibleEnemy = other;
                 }
             }
 
             if (_visibleEnemy != null)
             {
+                _bushCheckUntilTime = 0f;
                 _lastKnownEnemyPos = _visibleEnemy.transform.position;
                 _lastSeenEnemyTime = Time.time;
                 if (Time.time > _nextTeamAlertTime)
                 {
                     _nextTeamAlertTime = Time.time + 1.2f;
-                    GameManager.Instance?.NotifyTeamAlert(_entity, _lastKnownEnemyPos);
+                    gmPerc?.NotifyTeamAlert(_entity, _lastKnownEnemyPos);
                 }
                 if (previousTarget != _visibleEnemy)
                 {
                     // Human reaction delay before first shot (scaled by difficulty, never instant aimbot)
                     _reactionReadyTime = Time.time + Random.Range(_reactionMin, _reactionMax);
+
+                    // Squad bots ping newly spotted threats for their human teammate in BR team modes
+                    if (!gmPerc.IsTdmMode && gmPerc.LocalPlayer != null && gmPerc.LocalPlayer != _entity &&
+                        _entity.IsSameTeam(gmPerc.LocalPlayer) && !_visibleEnemy.IsDowned && Time.time >= _nextBotPingTime)
+                    {
+                        bool pingAlreadyNear = false;
+                        for (int p = 0; p < gmPerc.ActiveSquadPings.Count; p++)
+                        {
+                            var sp = gmPerc.ActiveSquadPings[p];
+                            if (sp.expiresAt > Time.time && sp.teamId == _entity.TeamId &&
+                                Vector2.Distance(sp.position, _visibleEnemy.transform.position) < 9.5f)
+                            {
+                                pingAlreadyNear = true;
+                                break;
+                            }
+                        }
+                        if (!pingAlreadyNear)
+                        {
+                            _nextBotPingTime = Time.time + 14f;
+                            gmPerc.PlaceSquadPing(_visibleEnemy.transform.position, _entity);
+                        }
+                    }
                 }
+
+                TryRecordHouseSighting(_visibleEnemy.transform.position);
+            }
+            else if (_hasRememberedHouseTarget)
+            {
+                bool expired = Time.time >= _rememberedHouseUntil;
+                bool unsafeInBr = !gmPerc.IsTdmMode && gmPerc.StormZone != null && !gmPerc.StormZone.IsInsideSafeZone(_rememberedHouseEnemyPos);
+                Rect checkHouseExp = new Rect(_rememberedHouseRect.x - 0.35f, _rememberedHouseRect.y - 0.35f, _rememberedHouseRect.width + 0.7f, _rememberedHouseRect.height + 0.7f);
+                bool clearedRoom = checkHouseExp.Contains(myPos)
+                    && Vector2.Distance(myPos, _rememberedHouseEnemyPos) <= 2.6f
+                    && HasLineOfSight(myPos, _rememberedHouseEnemyPos);
+                if (expired || unsafeInBr || clearedRoom)
+                    _hasRememberedHouseTarget = false;
             }
         }
 
@@ -579,17 +702,22 @@ namespace CircleRoyale
             bool urgentRotate = zone != null && !zone.IsInsideNextZone(transform.position) && (zone.IsShrinking || zone.PhaseTimer < 14f);
 
             var prof = GetProfile(Personality);
+            GetDynamicConfidence(prof, out float dynFleeHp, out _);
             bool hasUsableWeapon = HasWeaponInInventory();
             bool hasUsableHeal = HasHealInInventory();
             bool outOfCombat = _visibleEnemy == null && (Time.time - _lastSeenEnemyTime > 2.2f);
             float ehp = _entity.Health + _entity.Shield;
-            bool lowHpNeedsCrystalOrHeal = _entity.Health < prof.fleeHpThreshold
+            bool lowHpNeedsCrystalOrHeal = _entity.Health < dynFleeHp
                 || (_entity.Health < 55f && ehp < 110f)
                 || (_entity.Shield < 25f && _entity.Health < prof.healHpThreshold);
             bool needsHeal = hasUsableHeal && (
                 lowHpNeedsCrystalOrHeal ||
                 (outOfCombat && (_entity.Health < 98f || _entity.Shield < 95f))
             );
+
+            // Reload partially spent weapons during quiet moments just like a human player
+            if (outOfCombat && Time.time >= _utilityThrowUntil && !inStorm)
+                TryProactiveReload();
 
             if (inStorm)
             {
@@ -607,9 +735,10 @@ namespace CircleRoyale
 
             var gmInst = GameManager.Instance;
             bool inDom = IsDominationActive(out var domGm);
-            int standDomZ = inDom ? GetStandingDomZoneIndex(domGm, transform.position, out bool standDomNeedsCap) : -1;
+            bool standDomNeedsCap = false;
+            int standDomZ = inDom ? GetStandingDomZoneIndex(domGm, transform.position, out standDomNeedsCap) : -1;
 
-            bool lowEhpRetreat = _entity.Health < prof.fleeHpThreshold || (_entity.Health < 45f && ehp < 75f) || (ehp < 65f && _difficulty != BotDifficulty.Entspannt);
+            bool lowEhpRetreat = _entity.Health < dynFleeHp || (_entity.Health < 45f && ehp < 75f) || (ehp < 65f && _difficulty != BotDifficulty.Entspannt);
             bool finishNearDomCap = inDom && standDomZ >= 0 && standDomNeedsCap && _visibleEnemy == null && domGm.DominationZones[standDomZ].progress > 0.72f && ehp >= 68f;
             if (needsHeal && !finishNearDomCap && (_visibleEnemy == null || lowEhpRetreat))
             {
@@ -637,7 +766,8 @@ namespace CircleRoyale
                 if (hasUsableWeapon)
                 {
                     _state = BotState.Combat;
-                    SelectBestWeaponForDistance(enemyDist);
+                    if (Time.time >= _utilityThrowUntil)
+                        SelectBestWeaponForDistance(enemyDist);
                     return;
                 }
                 // Only use fists in an extreme close-range emergency!
@@ -645,7 +775,8 @@ namespace CircleRoyale
                 if (enemyDist < 2.3f && emptySlot >= 0)
                 {
                     _state = BotState.Combat;
-                    _entity.Inventory.SelectSlot(emptySlot);
+                    if (Time.time >= _utilityThrowUntil)
+                        _entity.Inventory.SelectSlot(emptySlot);
                     return;
                 }
                 // Otherwise don't charge with a knife: loot a real gun or evade!
@@ -661,6 +792,28 @@ namespace CircleRoyale
                 _domZoneHoldUntil = Time.time + 3.5f;
                 _state = BotState.RotateToZone;
                 _moveTarget = GetInsideDomZonePatrolPoint(domGm, standDomZ);
+
+                // Toss Smoke onto exposed contested capture points or Molotov toward recent threat
+                if (_difficulty != BotDifficulty.Entspannt && Time.time >= _nextUtilityAttemptTime && Time.time >= _utilityThrowUntil)
+                {
+                    var standZoneData = domGm.DominationZones[standDomZ];
+                    if (standZoneData.contested && Random.value < _tacticalChance * 0.7f)
+                    {
+                        if (!TryStartUtilityThrow(GrenadeEffectType.SmokeCloud, standZoneData.position, 9f))
+                        {
+                            if (Time.time - _lastSeenEnemyTime < 5f)
+                                TryStartUtilityThrow(GrenadeEffectType.MolotovFire, _lastKnownEnemyPos, 8f);
+                        }
+                    }
+                }
+                return;
+            }
+
+            // Active bush-check suppressive fire when recently struck from stealth
+            if (Time.time < _bushCheckUntilTime && hasUsableWeapon && _entity.Health > dynFleeHp)
+            {
+                _state = BotState.Combat;
+                _moveTarget = _bushCheckPos;
                 return;
             }
 
@@ -668,7 +821,7 @@ namespace CircleRoyale
             float memTime = Mathf.Max(0.6f, (_difficulty == BotDifficulty.Pro ? 6.5f : (_difficulty == BotDifficulty.Schwitzer ? 4.8f : (_difficulty == BotDifficulty.Normal ? 2.8f : 1.0f))) + prof.memoryBonus);
             if (inDom) memTime = Mathf.Min(memTime, 2.1f);
             float memDistSq = ((Vector2)transform.position - _lastKnownEnemyPos).sqrMagnitude;
-            if (Time.time - _lastSeenEnemyTime < memTime && hasUsableWeapon && _entity.Health > prof.fleeHpThreshold && (!inDom || memDistSq <= 11.5f * 11.5f))
+            if (Time.time - _lastSeenEnemyTime < memTime && hasUsableWeapon && _entity.Health > dynFleeHp && (!inDom || memDistSq <= 11.5f * 11.5f))
             {
                 _state = BotState.Combat;
                 _moveTarget = _lastKnownEnemyPos;
@@ -681,13 +834,129 @@ namespace CircleRoyale
             float thirdPartyChance = Mathf.Clamp01(baseThirdParty * prof.thirdPartyMult);
             float maxSoundDistSq = inDom ? (11.0f * 11.0f) : (inTdm ? (15.5f * 15.5f) : float.MaxValue);
             bool allowSoundInDom = !inDom || (_domTargetZone >= 0 && Vector2.Distance(_heardGunfirePos, domGm.DominationZones[_domTargetZone].position) <= 13.5f);
-            if (hasUsableWeapon && allowSoundInDom && Time.time - _heardGunfireTime < 4.5f && _entity.Health >= prof.fleeHpThreshold
+            if (hasUsableWeapon && allowSoundInDom && Time.time - _heardGunfireTime < 4.5f && _entity.Health >= dynFleeHp
                 && ((Vector2)transform.position - _heardGunfirePos).sqrMagnitude <= maxSoundDistSq
                 && Random.value < thirdPartyChance)
             {
                 _state = BotState.InvestigateSound;
                 _moveTarget = _heardGunfirePos;
                 return;
+            }
+
+            // Smart revive: drop smoke or pause suicidal open-field revives when killer is right on top of teammate
+            if (_visibleEnemy == null)
+            {
+                var downedMate = FindNearestTeammate(wantDowned: true, maxDist: 35f);
+                if (downedMate != null)
+                {
+                    Vector2 matePos = downedMate.transform.position;
+                    bool immediateDanger = _difficulty != BotDifficulty.Entspannt
+                        && Time.time - _lastSeenEnemyTime < 3.6f
+                        && Vector2.Distance(_lastKnownEnemyPos, matePos) < 9.0f;
+
+                    if (immediateDanger && Time.time >= _nextUtilityAttemptTime && Time.time >= _utilityThrowUntil)
+                    {
+                        Vector2 smokeTarget = Vector2.Lerp(matePos, _lastKnownEnemyPos, 0.35f);
+                        TryStartUtilityThrow(GrenadeEffectType.SmokeCloud, smokeTarget, 10f);
+                    }
+
+                    if (immediateDanger && Time.time - _lastSeenEnemyTime < 2.2f && ehp < 120f && hasUsableWeapon)
+                    {
+                        _state = BotState.Combat;
+                        _moveTarget = _lastKnownEnemyPos;
+                        return;
+                    }
+
+                    float revDist = Vector2.Distance(transform.position, matePos);
+                    if (revDist <= 2.0f)
+                    {
+                        _entity.Move(Vector2.zero, false);
+                        downedMate.AddReviveProgress(Time.deltaTime / 3.5f);
+                        return;
+                    }
+                    _state = BotState.RotateToZone;
+                    _moveTarget = matePos;
+                    return;
+                }
+            }
+
+            // Dedicated Domination objective push / capture / defense (sprint via RotateToZone!)
+            if (inDom && hasUsableWeapon)
+            {
+                // If no friendly zone is actively under attack and a remembered enemy inside a nearby house awaits, go clear them out!
+                bool domEmergency = false;
+                for (int dzCheckIdx = 0; dzCheckIdx < 3; dzCheckIdx++)
+                {
+                    var dzState = domGm.DominationZones[dzCheckIdx];
+                    if (dzState.ownerTeam == _entity.TeamId && (dzState.contested || (dzState.capturingTeam >= 0 && dzState.capturingTeam != _entity.TeamId)))
+                    {
+                        domEmergency = true;
+                        break;
+                    }
+                }
+                if (!domEmergency && _hasRememberedHouseTarget && Time.time < _rememberedHouseUntil
+                    && _entity.Health > dynFleeHp && Personality != BotPersonality.Coward
+                    && Vector2.Distance(transform.position, _rememberedHouseEnemyPos) <= 22f)
+                {
+                    _state = BotState.Combat;
+                    _moveTarget = _rememberedHouseEnemyPos;
+                    return;
+                }
+
+                AssignDominationObjective(domGm, transform.position);
+                _state = BotState.RotateToZone;
+
+                // Approaching an enemy-held or contested Domination zone -> soften with Molotov / Shockwave / Frag
+                if (_difficulty != BotDifficulty.Entspannt && _domTargetZone >= 0 && _domTargetZone < 3
+                    && Time.time >= _nextUtilityAttemptTime && Time.time >= _utilityThrowUntil)
+                {
+                    var domTargetData = domGm.DominationZones[_domTargetZone];
+                    float distToDomZone = Vector2.Distance(transform.position, domTargetData.position);
+                    bool needsFlush = domTargetData.ownerTeam != _entity.TeamId || domTargetData.contested || (domTargetData.capturingTeam >= 0 && domTargetData.capturingTeam != _entity.TeamId);
+                    if (needsFlush && distToDomZone >= 6.5f && distToDomZone <= 14.5f && Random.value < _tacticalChance * 0.55f
+                        && HasLineOfSight(transform.position, domTargetData.position))
+                    {
+                        if (!TryStartUtilityThrow(GrenadeEffectType.MolotovFire, domTargetData.position, 8f))
+                            if (!TryStartUtilityThrow(GrenadeEffectType.ShockwavePush, domTargetData.position, 8f))
+                                TryStartUtilityThrow(GrenadeEffectType.FragExplosion, domTargetData.position, 8f);
+                    }
+                }
+                return;
+            }
+
+            // Return to breach an enemy seen earlier inside a house after finishing higher-priority tasks (storm, heal, revive)
+            if (_hasRememberedHouseTarget && Time.time < _rememberedHouseUntil && hasUsableWeapon
+                && _entity.Health > dynFleeHp && (Personality != BotPersonality.Coward || _difficulty == BotDifficulty.Pro))
+            {
+                bool safeToEnter = zone == null || zone.IsInsideSafeZone(_rememberedHouseEnemyPos);
+                if (safeToEnter && Vector2.Distance(transform.position, _rememberedHouseEnemyPos) <= 38f)
+                {
+                    _state = BotState.Combat;
+                    _moveTarget = _rememberedHouseEnemyPos;
+                    return;
+                }
+            }
+
+            // Bush stealth ambush (Camper, Stalker, Coward or late BR endgame) inside safe zone
+            bool endgameStealth = !inTdm && zone != null && zone.CurrentRadius < 34f;
+            bool wantsBushAmbush = !inDom && !inTdm && hasUsableWeapon && (zone == null || zone.IsInsideNextZone(transform.position))
+                && (prof.prefersCamp || Personality == BotPersonality.Stalker || Personality == BotPersonality.Coward || (endgameStealth && _difficulty != BotDifficulty.Entspannt));
+            if (wantsBushAmbush)
+            {
+                if (Time.time < _ambushBushUntilTime && (zone == null || zone.IsInsideNextZone(_ambushBushPos)))
+                {
+                    _state = BotState.Loot;
+                    _moveTarget = _ambushBushPos;
+                    return;
+                }
+                if (TryFindAmbushBush(transform.position, zone, out Vector2 bushPos))
+                {
+                    _ambushBushPos = bushPos;
+                    _ambushBushUntilTime = Time.time + Random.Range(10f, 18f);
+                    _state = BotState.Loot;
+                    _moveTarget = _ambushBushPos;
+                    return;
+                }
             }
 
             // Camper holds a spot inside safe zone once armed (in Domination, Campers guard actual A/B/C zones instead!)
@@ -704,33 +973,6 @@ namespace CircleRoyale
                     _moveTarget = _campAnchor;
                     return;
                 }
-            }
-
-            // Revive downed teammate if safe (no visible enemy)
-            if (_visibleEnemy == null)
-            {
-                var downedMate = FindNearestTeammate(wantDowned: true, maxDist: 35f);
-                if (downedMate != null)
-                {
-                    float d = Vector2.Distance(transform.position, downedMate.transform.position);
-                    if (d <= 2.0f)
-                    {
-                        _entity.Move(Vector2.zero, false);
-                        downedMate.AddReviveProgress(Time.deltaTime / 3.5f);
-                        return;
-                    }
-                    _state = BotState.RotateToZone;
-                    _moveTarget = downedMate.transform.position;
-                    return;
-                }
-            }
-
-            // Dedicated Domination objective push / capture / defense (sprint via RotateToZone!)
-            if (inDom && hasUsableWeapon)
-            {
-                AssignDominationObjective(domGm, transform.position);
-                _state = BotState.RotateToZone;
-                return;
             }
 
             // Support nearby teammates in combat before roaming/looting (tighter in TDM so flanks stay spread)
@@ -808,6 +1050,29 @@ namespace CircleRoyale
                 }
             }
 
+            if (Time.time >= _nextLookScanChangeTime)
+            {
+                _nextLookScanChangeTime = Time.time + Random.Range(0.95f, 2.05f);
+                _lookScanAngleOffset = _difficulty == BotDifficulty.Entspannt
+                    ? Random.Range(-18f, 18f)
+                    : Random.Range(-40f, 40f);
+            }
+
+            bool handlingUtilityThrow = Time.time < _utilityThrowUntil;
+            if (handlingUtilityThrow)
+            {
+                var uSlot = _entity.Inventory.ActiveSlot;
+                var uDef = GetActiveWeaponDef();
+                if (uSlot.itemType != SlotItemType.Weapon || uDef == null || uDef.category != WeaponCategory.Grenade
+                    || uSlot.stackCount <= 0 || uSlot.stackCount < _utilityStartStack)
+                {
+                    _utilityThrowUntil = 0f;
+                    handlingUtilityThrow = false;
+                    float swapDist = _visibleEnemy != null ? Vector2.Distance(myPos, _visibleEnemy.transform.position) : 10f;
+                    SelectBestWeaponForDistance(swapDist);
+                }
+            }
+
             switch (_state)
             {
                 case BotState.Loot:
@@ -820,7 +1085,7 @@ namespace CircleRoyale
                         TryInteractNearbyLoot();
                     }
                     Vector2 navGoal = _moveTarget;
-                    UpdateBuildingExitAssist(myPos, ref navGoal);
+                    UpdateBuildingNavAssist(myPos, ref navGoal);
                     Vector2 toTarget = navGoal - myPos;
                     if (toTarget.magnitude > 0.7f)
                     {
@@ -830,7 +1095,16 @@ namespace CircleRoyale
                     }
                     else if (_state == BotState.Loot)
                     {
-                        PickLootOrExploreTarget();
+                        if (Time.time < _ambushBushUntilTime && Vector2.Distance(myPos, _ambushBushPos) < 1.25f)
+                        {
+                            // Hold still inside stealth bush and scan outward
+                            Vector2 bushLook = Quaternion.Euler(0f, 0f, _lookScanAngleOffset * 1.4f) * (_entity.AimDirection.sqrMagnitude > 0.01f ? _entity.AimDirection.normalized : Vector2.right);
+                            SmoothAimToward(bushLook, 2.6f);
+                        }
+                        else
+                        {
+                            PickLootOrExploreTarget();
+                        }
                     }
                     else if (_state == BotState.RotateToZone && IsDominationActive(out var domExecZone))
                     {
@@ -839,20 +1113,32 @@ namespace CircleRoyale
                             _moveTarget = GetInsideDomZonePatrolPoint(domExecZone, standZ);
                     }
 
-                    if (desiredMove.sqrMagnitude > 0.01f)
+                    if (handlingUtilityThrow)
                     {
-                        SmoothAimToward(desiredMove, 8f);
+                        SmoothAimToward(_utilityAimPos - myPos, 20f);
+                        _entity.HandleTrigger(true, true);
                     }
-                    else if (_state == BotState.RotateToZone && IsDominationActive(out _))
+                    else
                     {
-                        Vector2 lookTarget = (Time.time - _lastSeenEnemyTime < 5.5f)
-                            ? _lastKnownEnemyPos
-                            : (_entity.TeamId == 0 ? new Vector2(28f, Mathf.Sin(Time.time * 1.1f + _aimNoiseSeed) * 16f) : new Vector2(-28f, Mathf.Sin(Time.time * 1.1f + _aimNoiseSeed) * 16f));
-                        Vector2 watchDir = lookTarget - myPos;
-                        if (watchDir.sqrMagnitude > 0.04f)
-                            SmoothAimToward(watchDir, 4.5f);
+                        if (desiredMove.sqrMagnitude > 0.01f)
+                        {
+                            // Human "Schulterblick" / corner check glance while navigating
+                            Vector2 lookVec = _state == BotState.InvestigateSound
+                                ? desiredMove
+                                : (Vector2)(Quaternion.Euler(0f, 0f, _lookScanAngleOffset) * desiredMove);
+                            SmoothAimToward(lookVec, 7.2f);
+                        }
+                        else if (_state == BotState.RotateToZone && IsDominationActive(out _))
+                        {
+                            Vector2 lookTarget = (Time.time - _lastSeenEnemyTime < 5.5f)
+                                ? _lastKnownEnemyPos
+                                : (_entity.TeamId == 0 ? new Vector2(28f, Mathf.Sin(Time.time * 1.1f + _aimNoiseSeed) * 16f) : new Vector2(-28f, Mathf.Sin(Time.time * 1.1f + _aimNoiseSeed) * 16f));
+                            Vector2 watchDir = lookTarget - myPos;
+                            if (watchDir.sqrMagnitude > 0.04f)
+                                SmoothAimToward(watchDir, 4.5f);
+                        }
+                        _entity.HandleTrigger(false, false);
                     }
-                    _entity.HandleTrigger(false, false);
                     break;
 
                 case BotState.SeekCoverAndHeal:
@@ -875,7 +1161,14 @@ namespace CircleRoyale
                     bool inThreatLos = _cachedInThreatLos;
                     bool coverTimedOut = _visibleEnemy == null && _coverSeekStartTime > 0f && (Time.time - _coverSeekStartTime > 1.85f);
 
-                    if (inThreatLos && !coverTimedOut)
+                    if (handlingUtilityThrow)
+                    {
+                        SmoothAimToward(_utilityAimPos - myPos, 20f);
+                        _entity.HandleTrigger(true, true);
+                        desiredMove = SteerAroundObstacles((myPos - (threatPos.sqrMagnitude > 0.01f ? threatPos : _utilityAimPos)).normalized);
+                        sprint = true;
+                    }
+                    else if (inThreatLos && !coverTimedOut)
                     {
                         // Never keep healing while actively exposed to a visible/immediate enemy!
                         if (_entity.IsHealing && (_visibleEnemy != null || Time.time - _lastSeenEnemyTime < 1.6f))
@@ -889,6 +1182,16 @@ namespace CircleRoyale
                             return;
                         }
 
+                        // Or pop a Smoke Cloud to cut enemy LOS before healing in safety!
+                        if (_difficulty != BotDifficulty.Entspannt && Time.time >= _nextUtilityAttemptTime
+                            && Random.value < _tacticalChance * 0.85f
+                            && TryStartUtilityThrow(GrenadeEffectType.SmokeCloud, Vector2.Lerp(myPos, threatPos, 0.35f), 9.5f))
+                        {
+                            SmoothAimToward(_utilityAimPos - myPos, 20f);
+                            _entity.HandleTrigger(true, true);
+                            return;
+                        }
+
                         if (_difficulty != BotDifficulty.Entspannt)
                         {
                             if (Time.time > _coverSearchCooldown)
@@ -898,7 +1201,7 @@ namespace CircleRoyale
                                     _cachedCoverPos = myPos + (myPos - threatPos).normalized * 8f;
                             }
                             Vector2 coverGoal = _cachedCoverPos;
-                            UpdateBuildingExitAssist(myPos, ref coverGoal);
+                            UpdateBuildingNavAssist(myPos, ref coverGoal);
                             Vector2 toCover = coverGoal - myPos;
                             if (toCover.sqrMagnitude > 0.35f)
                             {
@@ -938,10 +1241,31 @@ namespace CircleRoyale
                         Vector2 enemyPos = _visibleEnemy.transform.position;
                         float dist = Vector2.Distance(myPos, enemyPos);
 
-                        // Schwitzer (55%) & Pro (100%) lead projectiles based on observed enemy velocity
-                        Vector2 aimPoint = enemyPos;
-                        if ((_difficulty == BotDifficulty.Pro || _difficulty == BotDifficulty.Schwitzer) && w != null && w.projectileSpeed > 5f && dist > 2.5f)
+                        if (handlingUtilityThrow)
                         {
+                            SmoothAimToward(_utilityAimPos - myPos, 22f);
+                            _entity.HandleTrigger(true, true);
+                            Vector2 throwDir = (_utilityAimPos - myPos).sqrMagnitude > 0.01f ? (_utilityAimPos - myPos).normalized : Vector2.right;
+                            desiredMove = SteerAroundObstacles((new Vector2(-throwDir.y, throwDir.x) * _strafeSign - throwDir * 0.35f).normalized) * 0.8f;
+                            break;
+                        }
+
+                        // Explosive barrel opportunism: blow up barrels next to exposed enemies!
+                        Vector2 aimPoint = enemyPos;
+                        if (_difficulty != BotDifficulty.Entspannt && Time.time >= _combatBarrelCheckUntil)
+                        {
+                            _combatBarrelCheckUntil = Time.time + 0.30f;
+                            _combatBarrelTarget = TryFindNearbyExplosiveBarrel(myPos, enemyPos);
+                        }
+                        if (_combatBarrelTarget != null && _combatBarrelTarget.currentHealth > 0f && _combatBarrelTarget.currentHealth <= 115f
+                            && Vector2.Distance(_combatBarrelTarget.transform.position, enemyPos) <= 3.35f
+                            && HasLineOfSight(myPos, _combatBarrelTarget.transform.position))
+                        {
+                            aimPoint = _combatBarrelTarget.transform.position;
+                        }
+                        else if ((_difficulty == BotDifficulty.Pro || _difficulty == BotDifficulty.Schwitzer) && w != null && w.projectileSpeed > 5f && dist > 2.5f)
+                        {
+                            // Schwitzer (55%) & Pro (100%) lead projectiles based on observed enemy velocity
                             float leadMult = _difficulty == BotDifficulty.Pro ? 1.0f : 0.55f;
                             float leadTime = Mathf.Clamp(dist / w.projectileSpeed, 0f, 0.55f) * leadMult;
                             aimPoint += _observedEnemyVel * leadTime;
@@ -964,8 +1288,9 @@ namespace CircleRoyale
                             SelectBestWeaponForDistance(dist);
                         }
 
-                        // Movement: keep preferred weapon range + personality bias + strafe (Pro seeks cover when reloading!)
+                        // Movement: keep preferred weapon range + dynamic confidence push + strafe
                         var profC = GetProfile(Personality);
+                        GetDynamicConfidence(profC, out float dynCombatFlee, out float dynRushWeight);
                         float prefMin = 4f, prefMax = 14f;
                         if (w != null) { prefMin = w.botPreferredMinRange; prefMax = w.botPreferredMaxRange; }
                         prefMin = Mathf.Max(1.8f, prefMin + profC.rangeBias);
@@ -977,6 +1302,25 @@ namespace CircleRoyale
                             SmoothAimToward(dirToEnemy, 16f);
                             _entity.HandleTrigger(true, true);
                             return;
+                        }
+
+                        // Tactical Shockwave / Molotov during live mid-range firefights (knock off cover/storm or flush with fire)
+                        if (_difficulty != BotDifficulty.Entspannt && dist >= 5.5f && dist <= 13.5f
+                            && Time.time >= _nextUtilityAttemptTime && Random.value < _tacticalChance * 0.42f)
+                        {
+                            var stormC = GameManager.Instance != null ? GameManager.Instance.StormZone : null;
+                            bool nearStormEdge = stormC != null && Vector2.Distance(enemyPos, stormC.CurrentCenter) > stormC.CurrentRadius - 7f;
+                            bool threwCombatUtility = nearStormEdge && TryStartUtilityThrow(GrenadeEffectType.ShockwavePush, enemyPos, 7.5f);
+                            if (!threwCombatUtility && IsDominationActive(out _))
+                                threwCombatUtility = TryStartUtilityThrow(GrenadeEffectType.ShockwavePush, enemyPos, 7.5f);
+                            if (!threwCombatUtility && w != null && w.category != WeaponCategory.Shotgun)
+                                threwCombatUtility = TryStartUtilityThrow(GrenadeEffectType.MolotovFire, enemyPos, 8.0f);
+                            if (threwCombatUtility)
+                            {
+                                SmoothAimToward(_utilityAimPos - myPos, 20f);
+                                _entity.HandleTrigger(true, true);
+                                break;
+                            }
                         }
 
                         // Rusher, Coward & Pro use Dash tactically in combat
@@ -1000,10 +1344,21 @@ namespace CircleRoyale
                         Vector2 strafe = new Vector2(-dirToEnemy.y, dirToEnemy.x) * _strafeSign;
                         Vector2 radial = _entity.IsReloading && _difficulty != BotDifficulty.Entspannt
                             ? -dirToEnemy * 0.85f
-                            : (dist < prefMin ? -dirToEnemy : (dist > prefMax ? dirToEnemy * profC.rushPushWeight : Vector2.zero));
+                            : (dist < prefMin ? -dirToEnemy : (dist > prefMax ? dirToEnemy * dynRushWeight : Vector2.zero));
+
+                        // Jiggle-peeking beside nearby cover for Pro / Schwitzer / Normal at mid-long range!
+                        bool allowCoverPeek = (_difficulty == BotDifficulty.Pro || _difficulty == BotDifficulty.Schwitzer
+                            || (_difficulty == BotDifficulty.Normal && dist > 8.5f))
+                            && dist > 5.2f && Personality != BotPersonality.Rusher;
+
+                        if (allowCoverPeek && Time.time >= _combatPeekScanUntil)
+                        {
+                            _combatPeekScanUntil = Time.time + 0.55f;
+                            _hasCombatPeekPair = TryFindCombatPeekSpots(myPos, enemyPos, out _combatPeekCoverPos, out _combatPeekOutPos);
+                        }
 
                         bool shouldSeekCombatCover = (_difficulty == BotDifficulty.Pro || _difficulty == BotDifficulty.Schwitzer)
-                            && (_entity.IsReloading || (_difficulty == BotDifficulty.Pro && _entity.Health < 45f));
+                            && (_entity.IsReloading || (_difficulty == BotDifficulty.Pro && _entity.Health < Mathf.Max(42f, dynCombatFlee)));
 
                         if (shouldSeekCombatCover)
                         {
@@ -1019,6 +1374,18 @@ namespace CircleRoyale
                                 : SteerAroundObstacles((radial * 0.7f + strafe * 0.90f).normalized);
                             sprint = true;
                         }
+                        else if (_hasCombatPeekPair && allowCoverPeek && (!IsDominationActive(out _) || dist > 8f))
+                        {
+                            // Peek out when weapon is ready to shoot; tuck behind cover during refire cooldown!
+                            bool readyToPeek = _entity.IsWeaponReadyToFire || _burstFiring;
+                            Vector2 peekGoal = readyToPeek ? _combatPeekOutPos : _combatPeekCoverPos;
+                            Vector2 toPeek = peekGoal - myPos;
+                            Vector2 flankBias = GetTeammateLineOverlapBias(myPos, dirToEnemy);
+                            if (toPeek.sqrMagnitude > 0.20f)
+                                desiredMove = SteerAroundObstacles((toPeek.normalized + flankBias * 0.45f).normalized);
+                            else
+                                desiredMove = SteerAroundObstacles((strafe * 0.45f + flankBias * 0.55f).normalized) * 0.65f;
+                        }
                         else
                         {
                             float strafeWeight = _difficulty switch
@@ -1029,7 +1396,8 @@ namespace CircleRoyale
                                 _ => 0.94f
                             };
                             float combatSpeedScale = _difficulty == BotDifficulty.Entspannt ? 0.72f : (_difficulty == BotDifficulty.Normal ? 0.90f : 1.0f);
-                            Vector2 rawCombat = (radial * 0.7f + strafe * strafeWeight);
+                            Vector2 flankBias = _difficulty != BotDifficulty.Entspannt ? GetTeammateLineOverlapBias(myPos, dirToEnemy) : Vector2.zero;
+                            Vector2 rawCombat = (radial * 0.7f + strafe * strafeWeight + flankBias * 0.75f);
 
                             // Domination combat leash: stay inside/push into active objective zone instead of drifting outside while fighting
                             if (IsDominationActive(out var domCombatGm) && _entity.Health > 36f)
@@ -1072,25 +1440,52 @@ namespace CircleRoyale
                             _entity.HandleTrigger(false, false);
                         }
                     }
+                    else if (Time.time < _bushCheckUntilTime)
+                    {
+                        // Suppressive "Bush-Check" burst into suspicious bush after taking stealth damage
+                        Vector2 toBush = _bushCheckPos - myPos;
+                        if (toBush.sqrMagnitude > 0.25f)
+                        {
+                            Vector2 bushDir = toBush.normalized;
+                            float bushJitter = Mathf.Sin(Time.time * 9.5f + _aimNoiseSeed) * 6.5f;
+                            SmoothAimToward(Quaternion.Euler(0f, 0f, bushJitter) * bushDir, _aimTrackSpeed);
+                            desiredMove = SteerAroundObstacles((new Vector2(-bushDir.y, bushDir.x) * _strafeSign * 0.7f - bushDir * 0.3f).normalized);
+                            if (Time.time >= _reactionReadyTime && Vector2.Angle(_entity.AimDirection, bushDir) < 20f)
+                                _entity.HandleTrigger(true, true);
+                            else
+                                _entity.HandleTrigger(false, false);
+                        }
+                    }
                     else
                     {
-                        Vector2 toLast = _moveTarget - myPos;
+                        Vector2 combatChaseGoal = _moveTarget;
+                        UpdateBuildingNavAssist(myPos, ref combatChaseGoal);
+                        Vector2 toLast = combatChaseGoal - myPos;
                         float distLast = toLast.magnitude;
-                        // Schwitzer/Normal bots tactically toss a frag grenade at last known cover!
-                        if (distLast > 5f && distLast < 14f && Time.time > _nextGrenadeAttemptTime && Random.value < _tacticalChance && TrySelectFragGrenade())
+                        float rawEnemyDist = Vector2.Distance(myPos, _moveTarget);
+                        if (handlingUtilityThrow)
                         {
-                            _nextGrenadeAttemptTime = Time.time + 6.5f;
-                            SmoothAimToward(toLast.normalized, 18f);
+                            SmoothAimToward(_utilityAimPos - myPos, 20f);
+                            _entity.HandleTrigger(true, true);
+                        }
+                        else if (rawEnemyDist > 4.8f && rawEnemyDist < 13.5f && Time.time > _nextUtilityAttemptTime && Time.time > _nextGrenadeAttemptTime
+                            && Random.value < _tacticalChance && HasLineOfSight(myPos, _moveTarget)
+                            && (TryStartUtilityThrow(GrenadeEffectType.FragExplosion, _moveTarget, 6.5f)
+                                || TryStartUtilityThrow(GrenadeEffectType.MolotovFire, _moveTarget, 7.5f)))
+                        {
+                            SmoothAimToward(_utilityAimPos - myPos, 20f);
                             _entity.HandleTrigger(true, true);
                         }
                         else
                         {
-                            if (distLast > 1.2f)
+                            if (distLast > 1.15f)
                             {
                                 Vector2 chaseDir = toLast.normalized;
-                                if (_difficulty == BotDifficulty.Schwitzer || _difficulty == BotDifficulty.Pro)
+                                if ((_difficulty == BotDifficulty.Schwitzer || _difficulty == BotDifficulty.Pro) && Time.time >= _buildingExitUntilTime && !_hasRememberedHouseTarget)
                                     chaseDir = Quaternion.Euler(0, 0, (_difficulty == BotDifficulty.Pro ? 28f : 22f) * _strafeSign) * chaseDir;
                                 desiredMove = SteerAroundObstacles(chaseDir);
+                                if (_hasRememberedHouseTarget && distLast > 2.8f)
+                                    sprint = true;
                                 SmoothAimToward(toLast.normalized, _difficulty == BotDifficulty.Pro ? 16f : 12f);
                             }
                             _entity.HandleTrigger(false, false);
@@ -1100,7 +1495,7 @@ namespace CircleRoyale
             }
 
             // If actively breaking through a blocking window/wall, aim at it, stay aligned, and punch/shoot until destroyed!
-            if (Time.time < _breakPropUntilTime && _visibleEnemy == null && !_entity.IsHealing)
+            if (Time.time < _breakPropUntilTime && _visibleEnemy == null && !_entity.IsHealing && !handlingUtilityThrow)
             {
                 if (_breakPropTarget == null || _breakPropTarget.currentHealth <= 0f)
                 {
@@ -1153,12 +1548,86 @@ namespace CircleRoyale
                 }
             }
 
+            // Active Hazard Avoidance: dodge grenades, Molotov fire, and incoming killstreak warning rings!
+            if (_difficulty != BotDifficulty.Entspannt && EvaluateActiveHazardDodge(myPos, out Vector2 dodgeVec, out bool imminentDanger))
+            {
+                if (_entity.IsHealing) _entity.CancelActiveAction();
+                desiredMove = SteerAroundObstacles(dodgeVec);
+                sprint = true;
+                if (imminentDanger && Time.time >= _nextDashTime && _entity.Health > 10f)
+                {
+                    _nextDashTime = Time.time + 3.0f;
+                    _entity.TriggerDash(dodgeVec);
+                }
+            }
+
             float moveSmoothRate = desiredMove.sqrMagnitude > 0.01f ? 8.5f : 12.0f;
             _smoothedMoveDir = Vector2.Lerp(_smoothedMoveDir, desiredMove, Time.deltaTime * moveSmoothRate);
             _entity.Move(_smoothedMoveDir, sprint);
         }
 
-        private void UpdateBuildingExitAssist(Vector2 myPos, ref Vector2 navGoal)
+        private bool TryGetEnterableHouseAt(Vector2 pos, float expandMargin, out int houseIdx, out Rect houseRect)
+        {
+            houseIdx = -1;
+            houseRect = default;
+            var gm = GameManager.Instance;
+            if (gm == null || gm.MapGenerator == null) return false;
+
+            var houses = gm.MapGenerator.HouseBounds;
+            var caves = gm.MapGenerator.CaveWallRects;
+            for (int i = 0; i < houses.Count; i++)
+            {
+                Rect r = houses[i];
+                bool isCaveWall = false;
+                if (caves != null)
+                {
+                    for (int c = 0; c < caves.Count; c++)
+                    {
+                        Rect cr = caves[c];
+                        if (Mathf.Abs(r.x - cr.x) < 0.08f && Mathf.Abs(r.y - cr.y) < 0.08f && Mathf.Abs(r.width - cr.width) < 0.08f)
+                        {
+                            isCaveWall = true;
+                            break;
+                        }
+                    }
+                }
+                if (isCaveWall) continue;
+
+                Rect expanded = new Rect(r.x - expandMargin, r.y - expandMargin, r.width + expandMargin * 2f, r.height + expandMargin * 2f);
+                if (expanded.Contains(pos))
+                {
+                    houseIdx = i;
+                    houseRect = r;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private void TryRecordHouseSighting(Vector2 enemyPos)
+        {
+            if (_difficulty == BotDifficulty.Entspannt) return;
+            if (!TryGetEnterableHouseAt(enemyPos, 0.25f, out _, out Rect enemyHouse)) return;
+
+            if (_difficulty == BotDifficulty.Normal)
+            {
+                bool sameHouse = _hasRememberedHouseTarget && Mathf.Abs(_rememberedHouseRect.x - enemyHouse.x) < 0.2f && Mathf.Abs(_rememberedHouseRect.y - enemyHouse.y) < 0.2f;
+                if (!sameHouse && Random.value > 0.60f) return;
+            }
+
+            float holdDuration = _difficulty switch
+            {
+                BotDifficulty.Pro => 28f,
+                BotDifficulty.Schwitzer => 22f,
+                _ => 13f
+            };
+            _hasRememberedHouseTarget = true;
+            _rememberedHouseEnemyPos = enemyPos;
+            _rememberedHouseRect = enemyHouse;
+            _rememberedHouseUntil = Time.time + holdDuration;
+        }
+
+        private void UpdateBuildingNavAssist(Vector2 myPos, ref Vector2 navGoal)
         {
             if (Time.time < _buildingExitUntilTime)
             {
@@ -1174,36 +1643,28 @@ namespace CircleRoyale
             if (Time.time < _nextExitScanTime) return;
             _nextExitScanTime = Time.time + 0.25f;
 
-            var gm = GameManager.Instance;
-            if (gm == null || gm.MapGenerator == null) return;
-            var houses = gm.MapGenerator.HouseBounds;
+            bool inHouse = TryGetEnterableHouseAt(myPos, 0.55f, out _, out Rect myHouse);
+            bool goalInHouse = TryGetEnterableHouseAt(navGoal, 0.40f, out int goalHouseIdx, out Rect goalHouse);
+            bool sameHouse = inHouse && goalInHouse
+                && Mathf.Abs(myHouse.x - goalHouse.x) < 0.1f && Mathf.Abs(myHouse.y - goalHouse.y) < 0.1f;
 
-            bool insideHouseTryingToExit = false;
-            for (int i = 0; i < houses.Count; i++)
-            {
-                Rect r = houses[i];
-                Rect expanded = new Rect(r.x - 0.55f, r.y - 0.55f, r.width + 1.1f, r.height + 1.1f);
-                if (expanded.Contains(myPos) && !expanded.Contains(navGoal))
-                {
-                    insideHouseTryingToExit = true;
-                    break;
-                }
-            }
+            if ((!inHouse && !goalInHouse) || sameHouse) return;
 
-            if (!insideHouseTryingToExit) return;
-
-            // Check if direct line toward goal is blocked by a solid wall
-            Vector2 dir = (navGoal - myPos);
+            Vector2 dir = navGoal - myPos;
             float dist = dir.magnitude;
             if (dist < 1.2f) return;
-            if (!IsBlocked(myPos, dir / dist, Mathf.Min(dist, 5.5f))) return;
 
-            if (TryFindBuildingExit(myPos, navGoal, out Vector2 exitPos, out DestructibleProp winTarget))
+            float wallCheckDist = (goalInHouse && !inHouse) ? Mathf.Min(dist, 9.0f) : Mathf.Min(dist, 5.5f);
+            if (!IsBlocked(myPos, dir / dist, wallCheckDist)) return;
+
+            bool enteringGoalHouse = goalHouseIdx >= 0 && !inHouse;
+            Rect portalFilterRect = enteringGoalHouse ? goalHouse : default;
+            if (TryFindBuildingExit(myPos, navGoal, out Vector2 portalPos, out DestructibleProp winTarget, enteringGoalHouse ? (Rect?)portalFilterRect : null))
             {
-                _buildingExitTarget = exitPos;
+                _buildingExitTarget = portalPos;
                 _buildingExitUntilTime = Time.time + 2.0f;
-                navGoal = exitPos;
-                AutoOpenOrBreakDoorWindowOnApproach(myPos, exitPos, winTarget);
+                navGoal = portalPos;
+                AutoOpenOrBreakDoorWindowOnApproach(myPos, portalPos, winTarget);
             }
         }
 
@@ -1243,14 +1704,21 @@ namespace CircleRoyale
             }
         }
 
-        private bool TryFindBuildingExit(Vector2 myPos, Vector2 goalPos, out Vector2 bestExitPos, out DestructibleProp bestWindowProp)
+        private bool TryFindBuildingExit(Vector2 myPos, Vector2 goalPos, out Vector2 bestExitPos, out DestructibleProp bestWindowProp, Rect? targetHouseBounds = null)
         {
             bestExitPos = Vector2.zero;
             bestWindowProp = null;
             float bestScore = float.MaxValue;
 
-            int count = Physics2D.OverlapCircle(myPos, 11.5f, _allFilter, _overlapBuffer);
+            int count = Physics2D.OverlapCircle(myPos, 13.5f, _allFilter, _overlapBuffer);
             Vector2 goalDir = (goalPos - myPos).sqrMagnitude > 0.1f ? (goalPos - myPos).normalized : Vector2.right;
+            Rect houseExpand = default;
+            bool filterByHouse = targetHouseBounds.HasValue;
+            if (filterByHouse)
+            {
+                Rect r = targetHouseBounds.Value;
+                houseExpand = new Rect(r.x - 1.45f, r.y - 1.45f, r.width + 2.9f, r.height + 2.9f);
+            }
 
             for (int i = 0; i < count; i++)
             {
@@ -1261,16 +1729,17 @@ namespace CircleRoyale
                 if (door != null)
                 {
                     Vector2 doorPos = door.transform.position;
+                    if (filterByHouse && !houseExpand.Contains(doorPos)) continue;
                     Vector2 toDoor = doorPos - myPos;
                     float distToDoor = toDoor.magnitude;
-                    if (distToDoor < 0.25f || distToDoor > 11.5f) continue;
+                    if (distToDoor < 0.25f || distToDoor > 13.5f) continue;
 
                     // Verify no unrelated solid wall blocks reaching this door
                     if (IsPathBlockedIgnoring(myPos, doorPos, door.gameObject)) continue;
 
                     // Compute a point slightly past the door toward goal so bot steps cleanly through the doorway
                     Vector2 stepDir = toDoor / distToDoor;
-                    Vector2 exitPoint = doorPos + stepDir * 1.15f;
+                    Vector2 exitPoint = doorPos + stepDir * 1.20f;
                     float distAfter = Vector2.Distance(exitPoint, goalPos);
                     float alignmentPenalty = (1f - Vector2.Dot(stepDir, goalDir)) * 1.6f;
                     float score = distToDoor + distAfter * 0.55f + alignmentPenalty; // Doors get 0 penalty!
@@ -1287,14 +1756,15 @@ namespace CircleRoyale
                 if (dp != null && dp.isGlassWindow && dp.currentHealth > 0f)
                 {
                     Vector2 winPos = dp.transform.position;
+                    if (filterByHouse && !houseExpand.Contains(winPos)) continue;
                     Vector2 toWin = winPos - myPos;
                     float distToWin = toWin.magnitude;
-                    if (distToWin < 0.25f || distToWin > 11.5f) continue;
+                    if (distToWin < 0.25f || distToWin > 13.5f) continue;
 
                     if (IsPathBlockedIgnoring(myPos, winPos, dp.gameObject)) continue;
 
                     Vector2 stepDir = toWin / distToWin;
-                    Vector2 exitPoint = winPos + stepDir * 1.15f;
+                    Vector2 exitPoint = winPos + stepDir * 1.20f;
                     float distAfter = Vector2.Distance(exitPoint, goalPos);
                     float alignmentPenalty = (1f - Vector2.Dot(stepDir, goalDir)) * 1.6f;
                     // Slight preference for already-open doors (0 penalty) vs breaking glass window (+2.2f)
@@ -1980,6 +2450,10 @@ namespace CircleRoyale
         private void TryInteractNearbyLoot()
         {
             int count = Physics2D.OverlapCircle(transform.position, 1.9f, _allFilter, _overlapBuffer);
+            var gmLootInt = GameManager.Instance;
+            bool squadPingReady = gmLootInt != null && !gmLootInt.IsTdmMode && gmLootInt.LocalPlayer != null
+                && gmLootInt.LocalPlayer != _entity && _entity.IsSameTeam(gmLootInt.LocalPlayer) && Time.time >= _nextBotPingTime;
+
             for (int i = 0; i < count; i++)
             {
                 var c = _overlapBuffer[i];
@@ -1987,15 +2461,25 @@ namespace CircleRoyale
                 var chest = c.GetComponent<LootChest>();
                 if (chest != null && !chest.IsOpened)
                 {
+                    if (squadPingReady && chest.IsSupplyDrop)
+                        TryPlaceSquadPingForTeam(gmLootInt, chest.transform.position, 14f);
                     chest.Open(_entity);
                     return;
                 }
 
                 var pickup = c.GetComponent<PickupItem>();
-                if (pickup != null && WantsPickup(pickup))
+                if (pickup != null)
                 {
-                    bool canSwap = !_entity.Inventory.HasFreeSlot() && pickup.kind == PickupKind.Weapon && IsBetterThanWorstWeapon(pickup);
-                    pickup.TryPickUp(_entity, canSwap);
+                    if (WantsPickup(pickup))
+                    {
+                        bool canSwap = !_entity.Inventory.HasFreeSlot() && pickup.kind == PickupKind.Weapon && IsBetterThanWorstWeapon(pickup);
+                        pickup.TryPickUp(_entity, canSwap);
+                    }
+                    else if (squadPingReady && pickup.kind == PickupKind.Weapon && pickup.rarity >= ItemRarity.Epic)
+                    {
+                        TryPlaceSquadPingForTeam(gmLootInt, pickup.transform.position, 16f);
+                        squadPingReady = false;
+                    }
                 }
             }
         }
@@ -2192,24 +2676,6 @@ namespace CircleRoyale
             return false;
         }
 
-        private bool TrySelectFragGrenade()
-        {
-            for (int i = 0; i < InventorySystem.SlotCount; i++)
-            {
-                var s = _entity.Inventory.slots[i];
-                if (s.itemType == SlotItemType.Weapon && s.stackCount > 0)
-                {
-                    var w = WeaponDatabase.Instance.GetWeapon(s.itemId);
-                    if (w != null && w.category == WeaponCategory.Grenade && w.grenadeEffect == GrenadeEffectType.FragExplosion)
-                    {
-                        _entity.Inventory.SelectSlot(i);
-                        return true;
-                    }
-                }
-            }
-            return false;
-        }
-
         private void SelectBestWeaponForDistance(float dist)
         {
             int bestIdx = _entity.Inventory.activeSlotIndex;
@@ -2261,6 +2727,295 @@ namespace CircleRoyale
                     break;
             }
             return baseScore;
+        }
+
+        private void GetDynamicConfidence(PersonalityProfile prof, out float effFleeHp, out float effRushWeight)
+        {
+            effFleeHp = prof.fleeHpThreshold;
+            effRushWeight = prof.rushPushWeight;
+
+            float ehp = _entity.Health + _entity.Shield;
+            bool hotStreak = Time.time < _confidenceHotUntil;
+
+            if (hotStreak && ehp > 85f)
+            {
+                effFleeHp = Mathf.Max(8f, effFleeHp - 10f);
+                effRushWeight += 0.28f;
+            }
+            else if (_entity.Shield <= 5f && !HasHealInInventory() && _entity.Health < 70f)
+            {
+                effFleeHp += 12f;
+                effRushWeight = Mathf.Max(0.25f, effRushWeight - 0.25f);
+            }
+        }
+
+        private void TryProactiveReload()
+        {
+            if (_entity.IsHealing || _entity.IsReloading) return;
+            var s = _entity.Inventory.ActiveSlot;
+            if (s.itemType != SlotItemType.Weapon) return;
+            var def = WeaponDatabase.Instance.GetWeapon(s.itemId);
+            if (def == null || def.magazineSize <= 0 || def.ammoType == AmmoType.None || def.ammoType == AmmoType.Consumable) return;
+            if (s.ammoInMag < Mathf.CeilToInt(def.magazineSize * 0.65f) && _entity.Inventory.GetAmmoReserve(def.ammoType) > 0)
+            {
+                _entity.TryStartReload();
+            }
+        }
+
+        private bool TrySelectGrenadeByEffect(GrenadeEffectType effect)
+        {
+            for (int i = 0; i < InventorySystem.SlotCount; i++)
+            {
+                var s = _entity.Inventory.slots[i];
+                if (s.itemType == SlotItemType.Weapon && s.stackCount > 0)
+                {
+                    var w = WeaponDatabase.Instance.GetWeapon(s.itemId);
+                    if (w != null && w.category == WeaponCategory.Grenade && w.grenadeEffect == effect)
+                    {
+                        _utilityStartStack = s.stackCount;
+                        _entity.Inventory.SelectSlot(i);
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private bool TryStartUtilityThrow(GrenadeEffectType effect, Vector2 aimWorldPos, float cooldown = 6.5f)
+        {
+            if (!TrySelectGrenadeByEffect(effect)) return false;
+            _utilityAimPos = aimWorldPos;
+            _utilityThrowUntil = Time.time + 0.56f;
+            _nextUtilityAttemptTime = Time.time + cooldown;
+            _nextGrenadeAttemptTime = Time.time + cooldown;
+            return true;
+        }
+
+        private DestructibleProp TryFindNearbyExplosiveBarrel(Vector2 myPos, Vector2 enemyPos)
+        {
+            int count = Physics2D.OverlapCircle(enemyPos, 3.35f, _solidFilter, _overlapBuffer);
+            DestructibleProp bestBarrel = null;
+            float bestDist = float.MaxValue;
+
+            for (int i = 0; i < count; i++)
+            {
+                var col = _overlapBuffer[i];
+                if (col == null) continue;
+                var prop = col.GetComponent<DestructibleProp>();
+                if (prop == null || !prop.isExplosiveBarrel || prop.currentHealth <= 0f || prop.currentHealth > 115f)
+                    continue;
+
+                Vector2 bPos = prop.transform.position;
+                if (Vector2.Distance(myPos, bPos) < 3.4f) continue; // Don't blow ourselves up!
+                float dEnemy = Vector2.Distance(enemyPos, bPos);
+                if (dEnemy < bestDist && HasLineOfSight(myPos, bPos))
+                {
+                    bestDist = dEnemy;
+                    bestBarrel = prop;
+                }
+            }
+            return bestBarrel;
+        }
+
+        private bool TryFindCombatPeekSpots(Vector2 myPos, Vector2 enemyPos, out Vector2 coverSpot, out Vector2 peekSpot)
+        {
+            coverSpot = Vector2.zero;
+            peekSpot = Vector2.zero;
+            int count = Physics2D.OverlapCircle(myPos, 5.5f, _solidFilter, _overlapBuffer);
+            float bestScore = float.MaxValue;
+            Vector2 toEnemy = (enemyPos - myPos);
+            if (toEnemy.sqrMagnitude < 1f) return false;
+            Vector2 sideAxis = new Vector2(-toEnemy.y, toEnemy.x).normalized;
+
+            for (int i = 0; i < count; i++)
+            {
+                var col = _overlapBuffer[i];
+                if (col == null || col.isTrigger || col.gameObject == gameObject) continue;
+                if (!col.CompareTag("Wall") && !col.CompareTag("Obstacle")) continue;
+
+                Vector2 cCenter = col.bounds.center;
+                Vector2 fromThreat = (cCenter - enemyPos).normalized;
+                float edge = Mathf.Max(col.bounds.extents.x, col.bounds.extents.y) + 0.95f;
+                Vector2 candCover = cCenter + fromThreat * edge;
+
+                if (HasLineOfSight(candCover, enemyPos)) continue;
+                float dCover = Vector2.Distance(myPos, candCover);
+                if (dCover > 5.0f || dCover >= bestScore) continue;
+
+                float sideStep = Mathf.Max(col.bounds.extents.x, col.bounds.extents.y) + 1.15f;
+                Vector2 candA = candCover + sideAxis * sideStep;
+                Vector2 candB = candCover - sideAxis * sideStep;
+
+                Vector2 validPeek = Vector2.zero;
+                bool hasPeek = false;
+                if (HasLineOfSight(candA, enemyPos) && !IsBlocked(candCover, (candA - candCover).normalized, sideStep * 0.9f))
+                {
+                    validPeek = candA;
+                    hasPeek = true;
+                }
+                else if (HasLineOfSight(candB, enemyPos) && !IsBlocked(candCover, (candB - candCover).normalized, sideStep * 0.9f))
+                {
+                    validPeek = candB;
+                    hasPeek = true;
+                }
+
+                if (hasPeek)
+                {
+                    bestScore = dCover;
+                    coverSpot = candCover;
+                    peekSpot = validPeek;
+                }
+            }
+            return bestScore < float.MaxValue;
+        }
+
+        private Vector2 GetTeammateLineOverlapBias(Vector2 myPos, Vector2 dirToEnemy)
+        {
+            var gmBias = GameManager.Instance;
+            if (gmBias == null) return Vector2.zero;
+            Vector2 rightPerp = new Vector2(-dirToEnemy.y, dirToEnemy.x);
+            Vector2 bias = Vector2.zero;
+            var all = gmBias.AllCombatants;
+            for (int i = 0; i < all.Count; i++)
+            {
+                var mate = all[i];
+                if (mate == null || mate == _entity || !mate.IsAlive || mate.IsDowned || !_entity.IsSameTeam(mate)) continue;
+                Vector2 toMate = (Vector2)mate.transform.position - myPos;
+                float d = toMate.magnitude;
+                if (d > 4.2f || d < 0.05f) continue;
+
+                // Push laterally away from doorway/corridor teammates so we naturally form a crossfire
+                float sideDot = Vector2.Dot(toMate, rightPerp);
+                float pushSign = sideDot >= 0f ? -1f : 1f;
+                bias += rightPerp * (pushSign * (1f - d / 4.2f));
+            }
+            return bias.sqrMagnitude > 1f ? bias.normalized : bias;
+        }
+
+        private bool EvaluateActiveHazardDodge(Vector2 myPos, out Vector2 dodgeDir, out bool isImminent)
+        {
+            dodgeDir = Vector2.zero;
+            isImminent = false;
+            Vector2 escapeAccum = Vector2.zero;
+            float maxUrgency = 0f;
+
+            // 1. Incoming live thrown grenades
+            var nades = Projectile.ActiveGrenadeThreats;
+            for (int i = 0; i < nades.Count; i++)
+            {
+                var p = nades[i];
+                if (p == null) continue;
+                float rad = Mathf.Max(2.8f, p.ExplosionRadius) + 1.4f;
+                Vector2 away = myPos - (Vector2)p.transform.position;
+                float d = away.magnitude;
+                if (d < rad)
+                {
+                    float urgency = 1f - d / rad;
+                    escapeAccum += (d > 0.05f ? away / d : new Vector2(_strafeSign, 0.5f).normalized) * (1.2f + urgency * 2.0f);
+                    if (urgency > maxUrgency) maxUrgency = urgency;
+                    if (p.EffectType != GrenadeEffectType.SmokeCloud) isImminent = true;
+                }
+            }
+
+            // 2. Active Molotov fire pools
+            var fires = FireHazardZone.ActiveZones;
+            for (int i = 0; i < fires.Count; i++)
+            {
+                var fz = fires[i];
+                if (fz == null) continue;
+                if (fz.Owner != null && fz.Owner != _entity && _entity.IsSameTeam(fz.Owner)) continue;
+                float rad = Mathf.Max(2.2f, fz.Radius) + 1.0f;
+                Vector2 away = myPos - (Vector2)fz.transform.position;
+                float d = away.magnitude;
+                if (d < rad)
+                {
+                    float urgency = 1f - d / rad;
+                    escapeAccum += (d > 0.05f ? away / d : Vector2.right) * (1.4f + urgency * 2.2f);
+                    if (urgency > maxUrgency) maxUrgency = urgency;
+                }
+            }
+
+            // 3. Incoming Mortar / Orbital strike warning rings
+            var rings = KillstreakWarningRing.ActiveRings;
+            for (int i = 0; i < rings.Count; i++)
+            {
+                var ring = rings[i];
+                if (ring == null) continue;
+                if (ring.SafeTeamId >= 0 && ring.SafeTeamId == _entity.TeamId) continue;
+                float rad = Mathf.Max(2.5f, ring.Radius) + 1.25f;
+                Vector2 away = myPos - (Vector2)ring.transform.position;
+                float d = away.magnitude;
+                if (d < rad)
+                {
+                    float urgency = (1f - d / rad) + (ring.IsImminent ? 0.5f : 0f);
+                    escapeAccum += (d > 0.05f ? away / d : new Vector2(_strafeSign, -0.5f).normalized) * (1.3f + urgency * 2.4f);
+                    if (urgency > maxUrgency) maxUrgency = urgency;
+                    if (ring.IsImminent) isImminent = true;
+                }
+            }
+
+            if (escapeAccum.sqrMagnitude > 0.01f)
+            {
+                dodgeDir = escapeAccum.normalized;
+                if (maxUrgency > 0.55f) isImminent = true;
+                return true;
+            }
+            return false;
+        }
+
+        private bool TryFindAmbushBush(Vector2 myPos, StormZoneController zone, out Vector2 bushPos)
+        {
+            bushPos = myPos;
+            var bushes = StealthBush.ActiveBushes;
+            float bestScore = float.MaxValue;
+
+            for (int i = 0; i < bushes.Count; i++)
+            {
+                var b = bushes[i];
+                if (b == null) continue;
+                Vector2 bp = b.transform.position;
+                if (zone != null && !zone.IsInsideNextZone(bp)) continue;
+                float d = Vector2.Distance(myPos, bp);
+                if (d > 14f) continue;
+
+                // Don't stack two teammates inside the same bush
+                bool crowded = false;
+                var all = GameManager.Instance != null ? GameManager.Instance.AllCombatants : null;
+                if (all != null)
+                {
+                    for (int m = 0; m < all.Count; m++)
+                    {
+                        var mate = all[m];
+                        if (mate == null || mate == _entity || !mate.IsAlive) continue;
+                        if (_entity.IsSameTeam(mate) && Vector2.Distance(mate.transform.position, bp) < 2.2f)
+                        {
+                            crowded = true;
+                            break;
+                        }
+                    }
+                }
+                if (crowded) continue;
+
+                if (d < bestScore)
+                {
+                    bestScore = d;
+                    bushPos = bp;
+                }
+            }
+            return bestScore < float.MaxValue;
+        }
+
+        private void TryPlaceSquadPingForTeam(GameManager gm, Vector2 worldPos, float cooldown)
+        {
+            if (gm == null || Time.time < _nextBotPingTime) return;
+            for (int p = 0; p < gm.ActiveSquadPings.Count; p++)
+            {
+                var sp = gm.ActiveSquadPings[p];
+                if (sp.expiresAt > Time.time && sp.teamId == _entity.TeamId && Vector2.Distance(sp.position, worldPos) < 9.5f)
+                    return;
+            }
+            _nextBotPingTime = Time.time + cooldown;
+            gm.PlaceSquadPing(worldPos, _entity);
         }
 
         private CharacterEntity FindNearestTeammate(bool wantDowned, float maxDist)

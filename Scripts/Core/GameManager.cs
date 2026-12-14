@@ -952,7 +952,7 @@ namespace CircleRoyale
             for (int i = 0; i < AllCombatants.Count; i++)
             {
                 var c = AllCombatants[i];
-                if (c != null && c.IsAlive && c.IsSameTeam(sender) && c.Bot != null)
+                if (c != null && c != sender && c.IsAlive && c.IsSameTeam(sender) && c.Bot != null)
                     c.Bot.OnSquadPing(worldPos, isEnemy);
             }
 
