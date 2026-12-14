@@ -65,6 +65,7 @@ namespace CircleRoyale
         private string _lastInteractPrompt;
 
         // Lobby Controls
+        private const float MainMenuUiScale = 1.22f;
         private InputField _nameInput;
         private Text _careerStatsText;
         private BotDifficulty _selectedDifficulty = BotDifficulty.Normal;
@@ -690,6 +691,13 @@ namespace CircleRoyale
 
             CreateButton("CloseGuide", _guidePanel.transform, new Vector2(0, -262), new Vector2(220, 42), "Schließen", 16, new Color(0.30f, 0.34f, 0.40f), Color.white, () => _guidePanel.SetActive(false));
             _guidePanel.SetActive(false);
+
+            ScalePanelCrisp(_lobbyCardRt, MainMenuUiScale);
+            ScalePanelCrisp(_leftShopPanelRt, MainMenuUiScale);
+            ScalePanelCrisp(_sidePanelRt, MainMenuUiScale);
+            if (_guidePanel != null) ScalePanelCrisp(_guidePanel.GetComponent<RectTransform>(), MainMenuUiScale);
+            if (_lobbyBrowserPanel != null) ScalePanelCrisp(_lobbyBrowserPanel.GetComponent<RectTransform>(), MainMenuUiScale);
+            if (_itemCustomPanel != null) ScalePanelCrisp(_itemCustomPanel.GetComponent<RectTransform>(), MainMenuUiScale);
         }
 
         private void RefreshTeamButtons()
@@ -1059,17 +1067,17 @@ namespace CircleRoyale
                     if (_browseIdxIsFullAura(prevAccIdx))
                     {
                         rt.anchoredPosition = Vector2.zero;
-                        rt.sizeDelta = new Vector2(52f, 52f);
+                        rt.sizeDelta = new Vector2(52f, 52f) * MainMenuUiScale;
                     }
                     else if (prevAccIdx == 2 || prevAccIdx == 11 || prevAccIdx == 22 || prevAccIdx == 30)
                     {
-                        rt.anchoredPosition = new Vector2(0f, 5f);
-                        rt.sizeDelta = new Vector2(32f, 22f);
+                        rt.anchoredPosition = new Vector2(0f, 5f) * MainMenuUiScale;
+                        rt.sizeDelta = new Vector2(32f, 22f) * MainMenuUiScale;
                     }
                     else
                     {
-                        rt.anchoredPosition = new Vector2(0f, 19f);
-                        rt.sizeDelta = new Vector2(30f, 30f);
+                        rt.anchoredPosition = new Vector2(0f, 19f) * MainMenuUiScale;
+                        rt.sizeDelta = new Vector2(30f, 30f) * MainMenuUiScale;
                     }
                 }
             }
@@ -1973,16 +1981,17 @@ namespace CircleRoyale
                     filtered.Add(w);
             }
 
+            float s = MainMenuUiScale;
             const int cols = 3;
-            const float cardW = 276f;
-            const float cardH = 44f;
-            const float pitchX = 286f;
-            const float pitchY = 50f;
+            float cardW = 276f * s;
+            float cardH = 44f * s;
+            float pitchX = 286f * s;
+            float pitchY = 50f * s;
             int rows = Mathf.CeilToInt(filtered.Count / (float)cols);
-            float contentH = Mathf.Max(320f, rows * pitchY + 16f);
+            float contentH = Mathf.Max(320f * s, rows * pitchY + 16f * s);
             var contentRt = _itemCustomWeaponsContent as RectTransform;
             if (contentRt != null)
-                contentRt.sizeDelta = new Vector2(864f, contentH);
+                contentRt.sizeDelta = new Vector2(864f * s, contentH);
 
             for (int idx = 0; idx < filtered.Count; idx++)
             {
@@ -1991,9 +2000,9 @@ namespace CircleRoyale
                 int col = idx % cols;
                 int row = idx / cols;
                 float px = (col - 1f) * pitchX;
-                float py = -30f - row * pitchY;
+                float py = -30f * s - row * pitchY;
 
-                var btn = CreateButton($"WepRow_{wId}", _itemCustomWeaponsContent, new Vector2(px, py), new Vector2(cardW, cardH), "", 11, new Color(0.13f, 0.16f, 0.22f), Color.white, () =>
+                var btn = CreateButton($"WepRow_{wId}", _itemCustomWeaponsContent, new Vector2(px, py), new Vector2(cardW, cardH), "", Mathf.RoundToInt(11 * s), new Color(0.13f, 0.16f, 0.22f), Color.white, () =>
                 {
                     ItemCustomizationSystem.ToggleWeapon(wId);
                     if (_itemCustomWarnText != null) _itemCustomWarnText.text = "";
@@ -2004,21 +2013,21 @@ namespace CircleRoyale
                 rt.anchorMax = new Vector2(0.5f, 1f);
                 rt.anchoredPosition = new Vector2(px, py);
 
-                var iconImg = CreateBox("Icon", btn.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-112f, 0f), new Vector2(36f, 24f), Color.white).GetComponent<Image>();
+                var iconImg = CreateBox("Icon", btn.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-112f * s, 0f), new Vector2(36f * s, 24f * s), Color.white).GetComponent<Image>();
                 iconImg.sprite = ProceduralAssetFactory.GetDetailedWeaponSprite(def.category, def);
                 iconImg.preserveAspect = true;
                 iconImg.raycastTarget = false;
 
-                Text nameTxt = CreateText("Name", btn.transform, new Vector2(-9f, 8f), new Vector2(160f, 19f), def.displayName, 11, FontStyle.Bold, Color.white, TextAnchor.MiddleLeft);
+                Text nameTxt = CreateText("Name", btn.transform, new Vector2(-9f * s, 8f * s), new Vector2(160f * s, 19f * s), def.displayName, Mathf.RoundToInt(11 * s), FontStyle.Bold, Color.white, TextAnchor.MiddleLeft);
                 nameTxt.resizeTextForBestFit = true;
-                nameTxt.resizeTextMinSize = 8;
-                nameTxt.resizeTextMaxSize = 11;
-                CreateText("Cat", btn.transform, new Vector2(-9f, -10f), new Vector2(160f, 15f), ItemCustomizationSystem.GetCategoryGermanName(def.category), 9, FontStyle.Normal, new Color(0.62f, 0.70f, 0.80f), TextAnchor.MiddleLeft);
+                nameTxt.resizeTextMinSize = Mathf.RoundToInt(8 * s);
+                nameTxt.resizeTextMaxSize = Mathf.RoundToInt(11 * s);
+                CreateText("Cat", btn.transform, new Vector2(-9f * s, -10f * s), new Vector2(160f * s, 15f * s), ItemCustomizationSystem.GetCategoryGermanName(def.category), Mathf.RoundToInt(9 * s), FontStyle.Normal, new Color(0.62f, 0.70f, 0.80f), TextAnchor.MiddleLeft);
 
-                var stGo = CreateRoundedBox("Status", btn.transform, new Vector2(102f, 0f), new Vector2(48f, 24f), new Color(0.18f, 0.54f, 0.36f), ProceduralAssetFactory.UiRoundedPillSprite);
+                var stGo = CreateRoundedBox("Status", btn.transform, new Vector2(102f * s, 0f), new Vector2(48f * s, 24f * s), new Color(0.18f, 0.54f, 0.36f), ProceduralAssetFactory.UiRoundedPillSprite);
                 var stImg = stGo.GetComponent<Image>();
                 stImg.raycastTarget = false;
-                Text stTxt = CreateText("StatusTxt", stGo.transform, Vector2.zero, new Vector2(48f, 24f), "AN", 10, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+                Text stTxt = CreateText("StatusTxt", stGo.transform, Vector2.zero, new Vector2(48f * s, 24f * s), "AN", Mathf.RoundToInt(10 * s), FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
 
                 _weaponToggleRows.Add(new WeaponToggleRowUi
                 {
@@ -2092,11 +2101,12 @@ namespace CircleRoyale
             for (int i = 0; i < max; i++)
             {
                 var lobby = list[i];
-                float y = 92f - i * 46f;
-                GameObject row = CreateRoundedBox($"LobbyRow_{i}", _lobbyBrowserRowsRoot, new Vector2(0f, y), new Vector2(548f, 40f), new Color(0.14f, 0.17f, 0.23f, 0.95f), ProceduralAssetFactory.UiRoundedCardSprite);
-                CreateText("Lbl", row.transform, new Vector2(-80f, 0f), new Vector2(360f, 32f), $"{lobby.hostName}  •  {lobby.modeName}  •  {lobby.playerCount} Sp.  [{lobby.joinCode}]", 13, FontStyle.Bold, Color.white, TextAnchor.MiddleLeft);
+                float s = MainMenuUiScale;
+                float y = (92f - i * 46f) * s;
+                GameObject row = CreateRoundedBox($"LobbyRow_{i}", _lobbyBrowserRowsRoot, new Vector2(0f, y), new Vector2(548f * s, 40f * s), new Color(0.14f, 0.17f, 0.23f, 0.95f), ProceduralAssetFactory.UiRoundedCardSprite);
+                CreateText("Lbl", row.transform, new Vector2(-80f * s, 0f), new Vector2(360f * s, 32f * s), $"{lobby.hostName}  •  {lobby.modeName}  •  {lobby.playerCount} Sp.  [{lobby.joinCode}]", Mathf.RoundToInt(13 * s), FontStyle.Bold, Color.white, TextAnchor.MiddleLeft);
                 string code = lobby.joinCode;
-                CreateButton("JoinBtn", row.transform, new Vector2(198f, 0f), new Vector2(120f, 30f), "Beitreten", 13, new Color(0.22f, 0.64f, 0.42f), Color.white, async () =>
+                CreateButton("JoinBtn", row.transform, new Vector2(198f * s, 0f), new Vector2(120f * s, 30f * s), "Beitreten", Mathf.RoundToInt(13 * s), new Color(0.22f, 0.64f, 0.42f), Color.white, async () =>
                 {
                     string pname = string.IsNullOrWhiteSpace(_nameInput.text) ? "Spieler_1" : _nameInput.text.Trim();
                     PlayerPrefs.SetString("CR_PlayerName", pname);
@@ -2769,9 +2779,9 @@ namespace CircleRoyale
             if (_itemCustomPanel != null) _itemCustomPanel.transform.SetAsLastSibling();
 
             Vector2 cardEnd = new Vector2(0f, 0f);
-            Vector2 cardStart = new Vector2(0f, -720f);
-            Vector2 sideEnd = new Vector2(468f, 0f);
-            Vector2 leftEnd = new Vector2(-468f, 0f);
+            Vector2 cardStart = new Vector2(0f, -960f);
+            Vector2 sideEnd = new Vector2(468f * MainMenuUiScale, 0f);
+            Vector2 leftEnd = new Vector2(-468f * MainMenuUiScale, 0f);
 
             _lobbyCardRt.anchoredPosition = cardStart;
             _sidePanelRt.anchoredPosition = cardEnd;
@@ -4682,6 +4692,60 @@ namespace CircleRoyale
             input.text = defaultText;
             input.characterLimit = 18;
             return input;
+        }
+
+        private static void ScalePanelCrisp(RectTransform root, float scale)
+        {
+            if (root == null || Mathf.Approximately(scale, 1f)) return;
+            ScalePanelCrispNode(root, scale);
+        }
+
+        private static void ScalePanelCrispNode(RectTransform rt, float scale)
+        {
+            if (rt == null) return;
+
+            if (rt.anchorMin == rt.anchorMax)
+            {
+                rt.anchoredPosition *= scale;
+                rt.sizeDelta *= scale;
+            }
+            else
+            {
+                rt.offsetMin *= scale;
+                rt.offsetMax *= scale;
+            }
+
+            var txt = rt.GetComponent<Text>();
+            if (txt != null)
+            {
+                txt.fontSize = Mathf.Max(8, Mathf.RoundToInt(txt.fontSize * scale));
+                if (txt.resizeTextForBestFit)
+                {
+                    txt.resizeTextMinSize = Mathf.Max(6, Mathf.RoundToInt(txt.resizeTextMinSize * scale));
+                    txt.resizeTextMaxSize = Mathf.Max(txt.resizeTextMinSize, Mathf.RoundToInt(txt.resizeTextMaxSize * scale));
+                }
+            }
+
+            var shadow = rt.GetComponent<Shadow>();
+            if (shadow != null)
+                shadow.effectDistance *= scale;
+
+            var vlg = rt.GetComponent<VerticalLayoutGroup>();
+            if (vlg != null)
+            {
+                vlg.padding = new RectOffset(
+                    Mathf.RoundToInt(vlg.padding.left * scale),
+                    Mathf.RoundToInt(vlg.padding.right * scale),
+                    Mathf.RoundToInt(vlg.padding.top * scale),
+                    Mathf.RoundToInt(vlg.padding.bottom * scale));
+                vlg.spacing *= scale;
+            }
+
+            for (int i = 0; i < rt.childCount; i++)
+            {
+                if (rt.GetChild(i) is RectTransform childRt)
+                    ScalePanelCrispNode(childRt, scale);
+            }
         }
     }
 
