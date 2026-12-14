@@ -1034,8 +1034,20 @@ namespace CircleRoyale
             {
                 int prevColorIdx = cat == CosmeticCategory.Color ? idx : data.selectedColorIndex;
                 int prevAccIdx = cat == CosmeticCategory.Accessory ? idx : CosmeticShopSystem.GetSelectedAccessoryIndex();
+                int clampedPrevCol = Mathf.Clamp(prevColorIdx, 0, CosmeticShopSystem.Colors.Length - 1);
                 if (_shopPreviewCircle != null)
-                    _shopPreviewCircle.color = CosmeticShopSystem.Colors[Mathf.Clamp(prevColorIdx, 0, CosmeticShopSystem.Colors.Length - 1)].color;
+                {
+                    if (ProceduralAssetFactory.TryGetPlayerColorSkinSprite(clampedPrevCol, out var skinSp))
+                    {
+                        _shopPreviewCircle.sprite = skinSp;
+                        _shopPreviewCircle.color = Color.white;
+                    }
+                    else
+                    {
+                        _shopPreviewCircle.sprite = ProceduralAssetFactory.CircleSprite;
+                        _shopPreviewCircle.color = CosmeticShopSystem.Colors[clampedPrevCol].color;
+                    }
+                }
                 if (_shopPreviewAcc != null)
                 {
                     _shopPreviewAcc.enabled = prevAccIdx > 0;
@@ -1405,7 +1417,16 @@ namespace CircleRoyale
                 outImg.sprite = ProceduralAssetFactory.CircleSprite;
                 outImg.raycastTarget = false;
                 var colImg = CreateBox("ColFill", card.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0f, 10f), new Vector2(40f, 40f), opt.primaryColor).GetComponent<Image>();
-                colImg.sprite = ProceduralAssetFactory.CircleSprite;
+                if (ProceduralAssetFactory.TryGetPlayerColorSkinSprite(itemIdx, out var slotSkinSp))
+                {
+                    colImg.sprite = slotSkinSp;
+                    colImg.color = Color.white;
+                }
+                else
+                {
+                    colImg.sprite = ProceduralAssetFactory.CircleSprite;
+                    colImg.color = opt.primaryColor;
+                }
                 colImg.raycastTarget = false;
             }
             else if (cat == CosmeticCategory.Accessory)
@@ -1446,7 +1467,16 @@ namespace CircleRoyale
             if (_crateWinIconFill != null)
             {
                 _crateWinIconFill.enabled = isColor;
-                _crateWinIconFill.color = res.itemColor;
+                if (isColor && ProceduralAssetFactory.TryGetPlayerColorSkinSprite(res.itemIndex, out var winSkinSp))
+                {
+                    _crateWinIconFill.sprite = winSkinSp;
+                    _crateWinIconFill.color = Color.white;
+                }
+                else
+                {
+                    _crateWinIconFill.sprite = ProceduralAssetFactory.CircleSprite;
+                    _crateWinIconFill.color = res.itemColor;
+                }
             }
             if (_crateWinIconSprite != null)
             {

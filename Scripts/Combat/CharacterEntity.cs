@@ -338,6 +338,8 @@ namespace CircleRoyale
         private TextMesh _teammateTag;
 
         private Color _baseBodyColor;
+        private Color _bodyRenderBaseColor;
+        private int _bodyColorIndex = -1;
         private Color _baseOutlineColor = new Color(0.08f, 0.08f, 0.10f);
         private Vector3 _weaponBaseLocalPos = new Vector3(0.68f, -0.06f, 0f);
         private Vector3 _weaponBaseLocalScale = new Vector3(0.8f, 0.8f, 1f);
@@ -437,11 +439,12 @@ namespace CircleRoyale
         private float _runTrailTimer;
         private float _dashTrailVfxTimer;
 
-        public void Initialize(string playerName, bool isHuman, Color bodyColor, BotDifficulty difficulty = BotDifficulty.Normal, float dropDuration = 1.05f, int teamId = 0, int accessoryIndex = -1, int rankedCosmeticTier = -1, int killFxIndex = -1, int runTrailIndex = -1, int dashTrailIndex = -1, int tracerIndex = -1)
+        public void Initialize(string playerName, bool isHuman, Color bodyColor, BotDifficulty difficulty = BotDifficulty.Normal, float dropDuration = 1.05f, int teamId = 0, int accessoryIndex = -1, int rankedCosmeticTier = -1, int killFxIndex = -1, int runTrailIndex = -1, int dashTrailIndex = -1, int tracerIndex = -1, int bodyColorIndex = -1)
         {
             PlayerName = playerName;
             IsHumanPlayer = isHuman;
             TeamId = teamId;
+            _bodyColorIndex = bodyColorIndex;
             _overrideAccessoryIndex = accessoryIndex;
             _overrideRankedTier = rankedCosmeticTier;
             _overrideKillFxIndex = killFxIndex;
@@ -577,7 +580,7 @@ namespace CircleRoyale
             if (forceNormalScale)
             {
                 transform.localScale = new Vector3(0.92f, 0.92f, 1f);
-                if (_bodySr != null) _bodySr.color = _baseBodyColor;
+                if (_bodySr != null) _bodySr.color = _bodyRenderBaseColor;
                 Collider2D col = GetComponent<Collider2D>();
                 if (col != null) col.enabled = true;
                 if (_shadowSr != null) _shadowSr.enabled = _isVisibleToLocalPlayer || IsHumanPlayer;
@@ -590,7 +593,7 @@ namespace CircleRoyale
             {
                 IsDropping = false;
                 transform.localScale = new Vector3(0.92f, 0.92f, 1f);
-                if (_bodySr != null) _bodySr.color = _baseBodyColor;
+                if (_bodySr != null) _bodySr.color = _bodyRenderBaseColor;
                 Collider2D colNow = GetComponent<Collider2D>();
                 if (colNow != null) colNow.enabled = true;
                 if (_shadowSr != null) _shadowSr.enabled = _isVisibleToLocalPlayer || IsHumanPlayer;
@@ -643,7 +646,7 @@ namespace CircleRoyale
                 }
                 if (_bodySr != null)
                 {
-                    Color c = _baseBodyColor;
+                    Color c = _bodyRenderBaseColor;
                     c.a = Mathf.Lerp(0.30f, 1f, ease);
                     _bodySr.color = c;
                 }
@@ -653,7 +656,7 @@ namespace CircleRoyale
             transform.localScale = endScale;
             if (_bodySr != null)
             {
-                _bodySr.color = _baseBodyColor;
+                _bodySr.color = _bodyRenderBaseColor;
             }
             if (col != null) col.enabled = true;
             if (_dropShadowRing != null)
@@ -727,8 +730,17 @@ namespace CircleRoyale
 
             // Circle body
             _bodySr = gameObject.AddComponent<SpriteRenderer>();
-            _bodySr.sprite = ProceduralAssetFactory.CircleSprite;
-            _bodySr.color = bodyColor;
+            if (_bodyColorIndex >= 0 && ProceduralAssetFactory.TryGetPlayerColorSkinSprite(_bodyColorIndex, out var skinSprite))
+            {
+                _bodySr.sprite = skinSprite;
+                _bodyRenderBaseColor = Color.white;
+            }
+            else
+            {
+                _bodySr.sprite = ProceduralAssetFactory.CircleSprite;
+                _bodyRenderBaseColor = bodyColor;
+            }
+            _bodySr.color = _bodyRenderBaseColor;
             _bodySr.sortingOrder = 9;
             transform.localScale = new Vector3(0.92f, 0.92f, 1f);
 
@@ -1440,7 +1452,7 @@ namespace CircleRoyale
                 if (_bodySr != null)
                 {
                     float pulse = 0.55f + Mathf.Sin(Time.time * 6f) * 0.20f;
-                    _bodySr.color = Color.Lerp(_baseBodyColor, new Color(0.95f, 0.20f, 0.15f), pulse);
+                    _bodySr.color = Color.Lerp(_bodyRenderBaseColor, new Color(0.95f, 0.20f, 0.15f), pulse);
                 }
                 if (!IsClientSession && DownedHealth <= 0f)
                 {
@@ -1891,7 +1903,7 @@ namespace CircleRoyale
 
             if (_bodySr != null && _hitFlashCoroutine == null && !IsDropping)
             {
-                _bodySr.color = Color.Lerp(_baseBodyColor, ActiveHealColor, 0.14f + 0.18f * liftEnv * pulse01);
+                _bodySr.color = Color.Lerp(_bodyRenderBaseColor, ActiveHealColor, 0.14f + 0.18f * liftEnv * pulse01);
             }
         }
 
@@ -1906,7 +1918,7 @@ namespace CircleRoyale
             if (_handLeftSr != null) _handLeftSr.transform.localPosition = _handLeftBaseLocalPos;
             if (_handRightSr != null) _handRightSr.transform.localPosition = _handRightBaseLocalPos;
             if (_bodySr != null && _hitFlashCoroutine == null && !IsDropping && !IsDowned)
-                _bodySr.color = _baseBodyColor;
+                _bodySr.color = _bodyRenderBaseColor;
         }
 
         private void SpawnReloadMagDropParticle()
@@ -2888,7 +2900,7 @@ namespace CircleRoyale
                 _frostTimer = 0f;
                 _frostSlowRatio = 0f;
                 if (_outlineSr != null) _outlineSr.color = _baseOutlineColor;
-                if (_bodySr != null) _bodySr.color = _baseBodyColor;
+                if (_bodySr != null) _bodySr.color = _bodyRenderBaseColor;
                 RefreshEquippedVisual();
                 Projectile.SpawnImpactSparks(transform.position, Vector2.up, new Color(0.35f, 0.95f, 0.55f), 10);
                 if (IsHumanPlayer) SoundLibrary.Play2D("revive", 0.6f, 0.0f);
@@ -2921,7 +2933,7 @@ namespace CircleRoyale
             ResetKillstreakOnDeath();
             transform.position = pos;
             gameObject.SetActive(true);
-            if (_bodySr != null) _bodySr.color = _baseBodyColor;
+            if (_bodySr != null) _bodySr.color = _bodyRenderBaseColor;
             if (_outlineSr != null) _outlineSr.color = _baseOutlineColor;
             Inventory.ClearAll();
             if (GameManager.Instance != null && (GameManager.Instance.IsFfaMode || GameManager.Instance.IsTdmMode))
@@ -2961,7 +2973,7 @@ namespace CircleRoyale
             _bodySr.color = flashCol;
             yield return new WaitForSeconds(0.09f);
             if (_bodySr != null)
-                _bodySr.color = _baseBodyColor;
+                _bodySr.color = _bodyRenderBaseColor;
             _hitFlashCoroutine = null;
         }
 
@@ -3370,7 +3382,7 @@ namespace CircleRoyale
                 if (_dropInCoroutine == null)
                     CleanupDropState(forceNormalScale: true);
                 gameObject.SetActive(true);
-                if (_bodySr != null) _bodySr.color = _baseBodyColor;
+                if (_bodySr != null) _bodySr.color = _bodyRenderBaseColor;
                 if (_outlineSr != null) _outlineSr.color = _baseOutlineColor;
             }
 
@@ -3383,7 +3395,7 @@ namespace CircleRoyale
                 IsDowned = false;
                 DownedHealth = 100f;
                 ReviveProgress = 0f;
-                if (_bodySr != null) _bodySr.color = _baseBodyColor;
+                if (_bodySr != null) _bodySr.color = _bodyRenderBaseColor;
                 RefreshEquippedVisual();
             }
 

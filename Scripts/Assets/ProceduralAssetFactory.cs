@@ -3857,5 +3857,496 @@
 
                 return px;
             }
+
+            private static readonly Dictionary<int, Sprite> _playerSkinCache = new Dictionary<int, Sprite>();
+
+            public static bool TryGetPlayerColorSkinSprite(int colorIndex, out Sprite sprite)
+            {
+                sprite = null;
+                if (colorIndex < 0 || colorIndex >= CosmeticShopSystem.Colors.Length)
+                    return false;
+                if (CosmeticShopSystem.Colors[colorIndex].price < 450)
+                    return false;
+
+                if (_playerSkinCache.TryGetValue(colorIndex, out sprite) && sprite != null)
+                    return true;
+
+                sprite = GetOrCreatePlayerColorSkin(colorIndex);
+                if (sprite != null)
+                {
+                    _playerSkinCache[colorIndex] = sprite;
+                    return true;
+                }
+                return false;
+            }
+
+            private static Sprite GetOrCreatePlayerColorSkin(int colorIndex)
+            {
+                const int sz = 96;
+                Texture2D tex = CreateTex(sz, sz);
+                Color[] px = new Color[sz * sz];
+                float half = sz * 0.5f;
+                float r = sz * 0.5f - 1.8f;
+
+                float Hash2D(int ix, int iy, int seed)
+                {
+                    uint h = (uint)(ix * 374761393 + iy * 668265263 + seed * 1442695041);
+                    h = (h ^ (h >> 13)) * 1274126177u;
+                    h ^= h >> 16;
+                    return (h & 0x00FFFFFFu) / 16777215f;
+                }
+
+                float SmoothNoise(float u, float v, int seed)
+                {
+                    int x0 = Mathf.FloorToInt(u);
+                    int y0 = Mathf.FloorToInt(v);
+                    float fx = u - x0;
+                    float fy = v - y0;
+                    float sx = fx * fx * (3f - 2f * fx);
+                    float sy = fy * fy * (3f - 2f * fy);
+                    float n00 = Hash2D(x0, y0, seed);
+                    float n10 = Hash2D(x0 + 1, y0, seed);
+                    float n01 = Hash2D(x0, y0 + 1, seed);
+                    float n11 = Hash2D(x0 + 1, y0 + 1, seed);
+                    float nx0 = Mathf.Lerp(n00, n10, sx);
+                    float nx1 = Mathf.Lerp(n01, n11, sx);
+                    return Mathf.Lerp(nx0, nx1, sy);
+                }
+
+                float Fbm(float u, float v, int seed)
+                {
+                    float sum = 0f;
+                    float amp = 0.55f;
+                    float freq = 1f;
+                    for (int o = 0; o < 3; o++)
+                    {
+                        sum += SmoothNoise(u * freq, v * freq, seed + o * 97) * amp;
+                        freq *= 2.05f;
+                        amp *= 0.48f;
+                    }
+                    return sum;
+                }
+
+                void EvalVoronoi(float u, float v, int seed, out float edgeDist, out float cellHash)
+                {
+                    int gx = Mathf.FloorToInt(u);
+                    int gy = Mathf.FloorToInt(v);
+                    float d1 = 99f, d2 = 99f;
+                    float bestH = 0f;
+                    for (int oy = -1; oy <= 1; oy++)
+                    {
+                        for (int ox = -1; ox <= 1; ox++)
+                        {
+                            int cx = gx + ox;
+                            int cy = gy + oy;
+                            float pxOff = cx + 0.15f + 0.70f * Hash2D(cx, cy, seed);
+                            float pyOff = cy + 0.15f + 0.70f * Hash2D(cx, cy, seed + 53);
+                            float dx = u - pxOff;
+                            float dy = v - pyOff;
+                            float d = Mathf.Sqrt(dx * dx + dy * dy);
+                            if (d < d1)
+                            {
+                                d2 = d1;
+                                d1 = d;
+                                bestH = Hash2D(cx, cy, seed + 131);
+                            }
+                            else if (d < d2)
+                            {
+                                d2 = d;
+                            }
+                        }
+                    }
+                    edgeDist = d2 - d1;
+                    cellHash = bestH;
+                }
+
+                float StarSparkle(float nx, float ny, float sx, float sy, float radius)
+                {
+                    float dx = Mathf.Abs(nx - sx);
+                    float dy = Mathf.Abs(ny - sy);
+                    float d = Mathf.Sqrt(dx * dx + dy * dy);
+                    float cross = Mathf.Exp(-(dx * 34f)) * Mathf.Exp(-(dy * 9f))
+                                + Mathf.Exp(-(dy * 34f)) * Mathf.Exp(-(dx * 9f));
+                    float core = Mathf.Clamp01(1f - d / Mathf.Max(0.01f, radius));
+                    return Mathf.Clamp01(core * core + cross * 0.55f * Mathf.Clamp01(1f - d / (radius * 2.4f)));
+                }
+
+                Color baseSwatch = CosmeticShopSystem.Colors[colorIndex].color;
+
+                for (int y = 0; y < sz; y++)
+                {
+                    for (int x = 0; x < sz; x++)
+                    {
+                        float pxCenter = x + 0.5f;
+                        float pyCenter = y + 0.5f;
+                        float dx = pxCenter - half;
+                        float dy = pyCenter - half;
+                        float dist = Mathf.Sqrt(dx * dx + dy * dy);
+                        float alpha = Mathf.Clamp01(r - dist + 0.8f);
+                        if (alpha <= 0.001f)
+                        {
+                            px[y * sz + x] = Color.clear;
+                            continue;
+                        }
+
+                        float nx = dx / r;
+                        float ny = dy / r;
+                        float rr = Mathf.Clamp01(dist / r);
+                        float ang = Mathf.Atan2(ny, nx);
+                        float nz = Mathf.Sqrt(Mathf.Max(0.02f, 1f - rr * rr));
+                        float sphereLight = Mathf.Clamp01(0.74f + 0.30f * (-0.42f * nx + 0.55f * ny + 0.72f * nz));
+                        float rimShade = Mathf.Lerp(1.0f, 0.72f, Mathf.SmoothStep(0.74f, 1.0f, rr));
+
+                        Color col = baseSwatch;
+
+                        switch (colorIndex)
+                        {
+                            case 12: // Blut-Karmin: dunkle Karmin-Adern & Rubinrand
+                            {
+                                EvalVoronoi(nx * 2.8f + 1.2f, ny * 2.8f - 0.8f, 1201, out float ed, out float ch);
+                                float vein = 1f - Mathf.SmoothStep(0.02f, 0.14f, ed);
+                                Color deepVelvet = new Color(0.32f, 0.02f, 0.06f);
+                                Color brightRuby = new Color(0.88f, 0.12f, 0.22f);
+                                col = Color.Lerp(deepVelvet, brightRuby, 0.45f + 0.35f * (1f - rr) + ch * 0.20f);
+                                col = Color.Lerp(col, new Color(0.14f, 0.01f, 0.03f), vein * 0.78f);
+                                float spec = Mathf.Pow(Mathf.Clamp01(1f - Vector2.Distance(new Vector2(nx, ny), new Vector2(-0.34f, 0.38f)) * 1.6f), 2.5f);
+                                col += new Color(0.95f, 0.32f, 0.40f) * (spec * 0.42f);
+                                break;
+                            }
+                            case 13: // Abyss-Indigo: tiefer Wirbel & Violett-Schimmer
+                            {
+                                float swirl = Mathf.Sin(ang * 3f + rr * 7.2f + Fbm(nx * 2.4f, ny * 2.4f, 1303) * 2.4f) * 0.5f + 0.5f;
+                                Color abyssCore = new Color(0.06f, 0.04f, 0.22f);
+                                Color electricIndigo = new Color(0.28f, 0.20f, 0.84f);
+                                Color violetRim = new Color(0.58f, 0.28f, 0.96f);
+                                col = Color.Lerp(abyssCore, electricIndigo, Mathf.SmoothStep(0.08f, 0.88f, rr));
+                                col = Color.Lerp(col, violetRim, swirl * 0.42f * rr);
+                                float innerRing = Mathf.Exp(-Mathf.Pow((rr - 0.62f) * 10f, 2f));
+                                col = Color.Lerp(col, new Color(0.62f, 0.52f, 1f), innerRing * 0.45f);
+                                break;
+                            }
+                            case 14: // Aurora-Türkis: Polarlicht-Wellen
+                            {
+                                float wave1 = Mathf.Sin((nx * 2.2f + ny * 3.1f) + Fbm(nx * 2.5f, ny * 2.5f, 1409) * 3.2f) * 0.5f + 0.5f;
+                                float wave2 = Mathf.Cos((nx * -2.8f + ny * 2.1f) * 1.4f) * 0.5f + 0.5f;
+                                Color deepTeal = new Color(0.04f, 0.38f, 0.42f);
+                                Color auroraCyan = new Color(0.14f, 0.98f, 0.80f);
+                                Color auroraGreen = new Color(0.24f, 0.90f, 0.54f);
+                                Color auroraViolet = new Color(0.46f, 0.40f, 0.98f);
+                                col = Color.Lerp(deepTeal, auroraCyan, wave1);
+                                col = Color.Lerp(col, auroraGreen, wave2 * 0.48f);
+                                col = Color.Lerp(col, auroraViolet, Mathf.SmoothStep(0.55f, 1.0f, rr) * (1f - wave1) * 0.58f);
+                                break;
+                            }
+                            case 15: // Plasma-Violett: heißer Plasma-Kern & Lichtbögen
+                            {
+                                float arc = Mathf.Sin(ang * 4f + rr * 10f) * Mathf.Cos(ang * 2f - rr * 6f);
+                                float ring1 = Mathf.Exp(-Mathf.Pow((rr - 0.56f + arc * 0.06f) * 14f, 2f));
+                                float ring2 = Mathf.Exp(-Mathf.Pow((rr - 0.80f - arc * 0.04f) * 16f, 2f));
+                                Color outerViolet = new Color(0.44f, 0.08f, 0.72f);
+                                Color midPlasma = new Color(0.88f, 0.24f, 1.00f);
+                                Color hotCore = new Color(1.00f, 0.86f, 1.00f);
+                                col = Color.Lerp(midPlasma, outerViolet, Mathf.SmoothStep(0.35f, 1.0f, rr));
+                                col = Color.Lerp(col, hotCore, Mathf.Pow(Mathf.Clamp01(1f - rr * 1.15f), 1.8f));
+                                col = Color.Lerp(col, new Color(0.98f, 0.74f, 1f), Mathf.Clamp01(ring1 * 0.72f + ring2 * 0.55f));
+                                break;
+                            }
+                            case 16: // Solargold: gebürstetes Sonnengold & Glanz
+                            {
+                                float rays = Mathf.Sin(ang * 12f) * 0.5f + 0.5f;
+                                float band = Mathf.Exp(-Mathf.Pow((nx * 0.7f - ny * 0.7f + 0.12f) * 4.5f, 2f));
+                                Color darkAmber = new Color(0.68f, 0.42f, 0.05f);
+                                Color richGold = new Color(1.00f, 0.80f, 0.16f);
+                                Color paleGold = new Color(1.00f, 0.96f, 0.64f);
+                                col = Color.Lerp(richGold, darkAmber, Mathf.SmoothStep(0.30f, 1.0f, rr) * 0.82f);
+                                col = Color.Lerp(col, paleGold, rays * 0.18f * (1f - rr * 0.3f));
+                                col = Color.Lerp(col, Color.white, band * 0.55f);
+                                break;
+                            }
+                            case 17: // Phantom-Schwarz: Carbon-Wabenmuster & Gunmetal-Rim
+                            {
+                                float hx = nx * 9.5f;
+                                float hy = ny * 9.5f;
+                                float diag1 = Mathf.Abs(Mathf.Sin(hx * 1.4f + hy * 0.8f));
+                                float diag2 = Mathf.Abs(Mathf.Sin(hx * 1.4f - hy * 0.8f));
+                                float weave = Mathf.Clamp01(diag1 * 0.55f + diag2 * 0.45f);
+                                Color carbonDark = new Color(0.08f, 0.09f, 0.12f);
+                                Color carbonSheen = new Color(0.24f, 0.27f, 0.34f);
+                                col = Color.Lerp(carbonDark, carbonSheen, Mathf.SmoothStep(0.35f, 0.88f, weave));
+                                float bevel = Mathf.Exp(-Mathf.Pow((rr - 0.88f) * 16f, 2f));
+                                col = Color.Lerp(col, new Color(0.46f, 0.52f, 0.64f), bevel * 0.65f);
+                                break;
+                            }
+                            case 18: // Nebel-Grau: rauchiger Titan-Marmor
+                            {
+                                float smoke = Fbm(nx * 2.8f + 4.1f, ny * 2.8f - 1.7f, 1811);
+                                float swirl = Fbm(nx * 3.8f + smoke * 1.8f, ny * 3.8f - smoke * 1.6f, 1823);
+                                Color slate = new Color(0.26f, 0.29f, 0.35f);
+                                Color silverMist = new Color(0.70f, 0.75f, 0.82f);
+                                col = Color.Lerp(slate, silverMist, Mathf.SmoothStep(0.25f, 0.82f, swirl));
+                                float glint = Mathf.Pow(Mathf.Clamp01(1f - Vector2.Distance(new Vector2(nx, ny), new Vector2(-0.30f, 0.34f)) * 1.4f), 2.2f);
+                                col = Color.Lerp(col, new Color(0.92f, 0.95f, 0.99f), glint * 0.42f);
+                                break;
+                            }
+                            case 19: // Rubin-Glanz: geschliffene Rubin-Kristallfacetten
+                            {
+                                EvalVoronoi(nx * 2.6f + 0.4f, ny * 2.6f + 0.7f, 1901, out float ed, out float ch);
+                                float facetEdge = 1f - Mathf.SmoothStep(0.01f, 0.09f, ed);
+                                Color deepGarnet = new Color(0.44f, 0.04f, 0.14f);
+                                Color vividRuby = new Color(0.96f, 0.14f, 0.38f);
+                                Color roseGlint = new Color(1.00f, 0.64f, 0.76f);
+                                col = Color.Lerp(deepGarnet, vividRuby, ch);
+                                if (ch > 0.74f) col = Color.Lerp(col, roseGlint, (ch - 0.74f) * 3.2f);
+                                col = Color.Lerp(col, new Color(1f, 0.78f, 0.86f), facetEdge * 0.65f);
+                                break;
+                            }
+                            case 20: // Tiefsee-Azur: Tiefsee-Verlauf & Biolumineszenz
+                            {
+                                EvalVoronoi(nx * 3.1f - 1.3f, ny * 3.1f + 0.9f, 2003, out float ed, out _);
+                                float caustic = 1f - Mathf.SmoothStep(0.02f, 0.16f, ed);
+                                Color abyssBlue = new Color(0.03f, 0.12f, 0.36f);
+                                Color oceanAzur = new Color(0.08f, 0.48f, 0.92f);
+                                Color bioCyan = new Color(0.32f, 0.94f, 1.00f);
+                                col = Color.Lerp(oceanAzur, abyssBlue, Mathf.SmoothStep(0.25f, 1.0f, rr));
+                                col = Color.Lerp(col, bioCyan, caustic * (1f - rr * 0.45f) * 0.75f);
+                                break;
+                            }
+                            case 21: // Jade-Kaiser: Jade-Maserung & Goldring
+                            {
+                                float vein = Mathf.Abs(Mathf.Sin(nx * 3.4f + ny * 2.6f + Fbm(nx * 2.7f, ny * 2.7f, 2111) * 4.5f));
+                                Color darkJade = new Color(0.05f, 0.34f, 0.26f);
+                                Color brightJade = new Color(0.22f, 0.86f, 0.64f);
+                                col = Color.Lerp(darkJade, brightJade, Mathf.SmoothStep(0.15f, 0.85f, vein));
+                                float goldRing = Mathf.Exp(-Mathf.Pow((rr - 0.78f) * 20f, 2f));
+                                col = Color.Lerp(col, new Color(0.98f, 0.82f, 0.24f), goldRing * 0.92f);
+                                break;
+                            }
+                            case 22: // Kirschblüte: Sakura-Blüten auf Pastell-Verlauf
+                            {
+                                Color softPink = new Color(1.00f, 0.84f, 0.92f);
+                                Color sakuraPink = new Color(0.94f, 0.44f, 0.68f);
+                                col = Color.Lerp(softPink, sakuraPink, Mathf.SmoothStep(0.15f, 0.98f, rr));
+                                // Center 5-petal sakura blossom
+                                float petalWave = Mathf.Cos(ang * 5f);
+                                float blossomEdge = 0.24f + 0.17f * petalWave;
+                                if (rr < blossomEdge)
+                                {
+                                    float pFade = Mathf.Clamp01((blossomEdge - rr) * 16f);
+                                    Color petalCol = rr < 0.085f ? new Color(1.00f, 0.82f, 0.30f) : new Color(1.00f, 0.96f, 0.98f);
+                                    col = Color.Lerp(col, petalCol, pFade * 0.92f);
+                                }
+                                // Two orbiting small sakura petals
+                                Vector2 p1 = new Vector2(0.48f, 0.38f);
+                                Vector2 p2 = new Vector2(-0.50f, -0.34f);
+                                float dPet = Mathf.Min(Vector2.Distance(new Vector2(nx, ny), p1), Vector2.Distance(new Vector2(nx, ny), p2));
+                                if (dPet < 0.13f)
+                                    col = Color.Lerp(col, new Color(1f, 0.94f, 0.97f), Mathf.Clamp01((0.13f - dPet) * 20f) * 0.88f);
+                                break;
+                            }
+                            case 23: // Säure-Lime: Bio-Strudel & Neongas-Blasen
+                            {
+                                float swirl = Mathf.Sin(ang * 3f + rr * 6f + Fbm(nx * 2.5f, ny * 2.5f, 2309) * 2.2f) * 0.5f + 0.5f;
+                                Color toxicDark = new Color(0.12f, 0.36f, 0.04f);
+                                Color acidLime = new Color(0.76f, 1.00f, 0.14f);
+                                col = Color.Lerp(toxicDark, acidLime, Mathf.SmoothStep(0.18f, 0.88f, swirl));
+                                float b1 = Mathf.Clamp01((0.17f - Vector2.Distance(new Vector2(nx, ny), new Vector2(-0.28f, 0.26f))) * 18f);
+                                float b2 = Mathf.Clamp01((0.13f - Vector2.Distance(new Vector2(nx, ny), new Vector2(0.32f, -0.22f))) * 18f);
+                                float b3 = Mathf.Clamp01((0.10f - Vector2.Distance(new Vector2(nx, ny), new Vector2(0.12f, 0.38f))) * 18f);
+                                col = Color.Lerp(col, new Color(0.95f, 1.00f, 0.52f), Mathf.Clamp01(b1 + b2 + b3) * 0.90f);
+                                col = Color.Lerp(col, new Color(0.06f, 0.16f, 0.04f), Mathf.SmoothStep(0.80f, 1.0f, rr) * 0.72f);
+                                break;
+                            }
+                            case 24: // Vulkanglut: Obsidiangestein mit glühenden Magma-Rissen
+                            {
+                                EvalVoronoi(nx * 2.7f + 0.5f, ny * 2.7f - 0.5f, 2407, out float ed, out _);
+                                float magmaGlow = 1f - Mathf.SmoothStep(0.02f, 0.22f, ed);
+                                float magmaHot = 1f - Mathf.SmoothStep(0.00f, 0.08f, ed);
+                                float stoneNoise = Fbm(nx * 5f, ny * 5f, 2411);
+                                Color basalt = Color.Lerp(new Color(0.10f, 0.08f, 0.09f), new Color(0.24f, 0.18f, 0.16f), stoneNoise);
+                                Color lavaOrange = new Color(1.00f, 0.32f, 0.04f);
+                                Color lavaYellow = new Color(1.00f, 0.92f, 0.38f);
+                                col = Color.Lerp(basalt, lavaOrange, magmaGlow);
+                                col = Color.Lerp(col, lavaYellow, magmaHot);
+                                break;
+                            }
+                            case 25: // Mitternacht-Blau: Sternenhimmel & Mondlicht
+                            {
+                                float neb = Fbm(nx * 2.4f - 1.1f, ny * 2.4f + 2.2f, 2503);
+                                Color nightDark = new Color(0.04f, 0.07f, 0.22f);
+                                Color nightBlue = new Color(0.14f, 0.26f, 0.64f);
+                                col = Color.Lerp(nightDark, nightBlue, Mathf.SmoothStep(0.25f, 0.85f, neb));
+                                // Crescent moon highlight upper-left
+                                float crescent = Mathf.Exp(-Mathf.Pow((Vector2.Distance(new Vector2(nx, ny), new Vector2(-0.34f, 0.34f)) - 0.18f) * 11f, 2f))
+                                               * Mathf.Clamp01((-nx + ny) * 1.4f);
+                                col = Color.Lerp(col, new Color(0.84f, 0.92f, 1.00f), crescent * 0.78f);
+                                float stars = StarSparkle(nx, ny, 0.34f, 0.28f, 0.11f)
+                                            + StarSparkle(nx, ny, -0.32f, -0.36f, 0.09f)
+                                            + StarSparkle(nx, ny, 0.18f, -0.22f, 0.08f)
+                                            + StarSparkle(nx, ny, -0.05f, 0.14f, 0.08f)
+                                            + StarSparkle(nx, ny, 0.52f, -0.08f, 0.07f);
+                                col = Color.Lerp(col, new Color(0.95f, 0.98f, 1f), Mathf.Clamp01(stars));
+                                break;
+                            }
+                            case 26: // Rosenquarz: Perlmutt-Rosenquarz Kristall-Schliff
+                            {
+                                EvalVoronoi(nx * 2.9f - 0.6f, ny * 2.9f + 0.3f, 2609, out float ed, out float ch);
+                                float facetEdge = 1f - Mathf.SmoothStep(0.01f, 0.08f, ed);
+                                Color deepRose = new Color(0.76f, 0.30f, 0.48f);
+                                Color roseQuartz = new Color(0.98f, 0.60f, 0.74f);
+                                Color champagne = new Color(1.00f, 0.88f, 0.84f);
+                                col = Color.Lerp(deepRose, roseQuartz, ch);
+                                if (ch > 0.62f) col = Color.Lerp(col, champagne, (ch - 0.62f) * 2.5f);
+                                col = Color.Lerp(col, new Color(1.00f, 0.96f, 0.98f), facetEdge * 0.62f);
+                                break;
+                            }
+                            case 27: // Titan-Chrom: Flüssiger Spiegel-Chrom & Metallband
+                            {
+                                float horizon = ny + 0.06f * Mathf.Sin(nx * 3.0f);
+                                Color skyLight = new Color(0.94f, 0.97f, 1.00f);
+                                Color midSilver = new Color(0.62f, 0.69f, 0.78f);
+                                Color horizonDark = new Color(0.14f, 0.17f, 0.24f);
+                                Color groundChrome = new Color(0.46f, 0.54f, 0.66f);
+                                if (horizon >= 0f)
+                                    col = Color.Lerp(midSilver, skyLight, Mathf.SmoothStep(0.02f, 0.68f, horizon));
+                                else
+                                    col = Color.Lerp(horizonDark, groundChrome, Mathf.SmoothStep(-0.04f, -0.75f, horizon));
+                                float horizonLine = Mathf.Exp(-Mathf.Pow(horizon * 22f, 2f));
+                                col = Color.Lerp(col, new Color(0.08f, 0.10f, 0.16f), horizonLine * 0.85f);
+                                float diagBand = Mathf.Exp(-Mathf.Pow((nx * 0.68f - ny * 0.72f + 0.10f) * 5.2f, 2f));
+                                col = Color.Lerp(col, Color.white, diagBand * 0.62f);
+                                float bezel = Mathf.Exp(-Mathf.Pow((rr - 0.90f) * 18f, 2f));
+                                col = Color.Lerp(col, new Color(0.98f, 0.99f, 1f), bezel * 0.75f);
+                                break;
+                            }
+                            case 28: // Laser-Magenta: Cyber-Neon-Gitter & Laser-Kern
+                            {
+                                Color cyberBg = new Color(0.16f, 0.03f, 0.22f);
+                                float gx = Mathf.Abs(Mathf.Repeat(nx * 3.5f + 0.5f, 1f) - 0.5f);
+                                float gy = Mathf.Abs(Mathf.Repeat(ny * 3.5f + 0.5f, 1f) - 0.5f);
+                                float grid = Mathf.Max(1f - Mathf.SmoothStep(0.03f, 0.09f, gx), 1f - Mathf.SmoothStep(0.03f, 0.09f, gy));
+                                col = Color.Lerp(cyberBg, new Color(1.00f, 0.16f, 0.84f), grid * 0.88f);
+                                float coreGlow = Mathf.Pow(Mathf.Clamp01(1f - rr * 1.25f), 2.1f);
+                                col = Color.Lerp(col, new Color(1.00f, 0.86f, 0.98f), coreGlow);
+                                float neonRim = Mathf.Exp(-Mathf.Pow((rr - 0.88f) * 16f, 2f));
+                                col = Color.Lerp(col, new Color(0.28f, 0.96f, 1.00f), neonRim * 0.88f);
+                                break;
+                            }
+                            case 29: // Elektro-Mint: Hochspannungs-Blitze auf Smaragd-Kern
+                            {
+                                Color darkMint = new Color(0.04f, 0.20f, 0.16f);
+                                Color brightMint = new Color(0.18f, 0.94f, 0.64f);
+                                col = Color.Lerp(brightMint, darkMint, Mathf.SmoothStep(0.05f, 0.95f, rr));
+                                float zig = Mathf.Abs(Mathf.Sin(ang * 5f + Fbm(nx * 5f, ny * 5f, 2903) * 5.2f));
+                                float bolt = Mathf.Pow(Mathf.Clamp01(1f - zig), 4.0f) * Mathf.Clamp01(1.1f - rr * 0.5f);
+                                float zig2 = Mathf.Abs(Mathf.Cos(ang * 3f - Fbm(ny * 4f, nx * 4f, 2917) * 4.6f));
+                                float bolt2 = Mathf.Pow(Mathf.Clamp01(1f - zig2), 5.0f);
+                                float bolts = Mathf.Clamp01(bolt + bolt2 * 0.8f);
+                                col = Color.Lerp(col, new Color(0.70f, 1.00f, 0.92f), bolts);
+                                float core = Mathf.Pow(Mathf.Clamp01(1f - rr * 1.7f), 2.2f);
+                                col = Color.Lerp(col, Color.white, core * 0.85f);
+                                break;
+                            }
+                            case 30: // Sternenstaub: Galaxienstaub & Nebelkern
+                            {
+                                float dust = Fbm(nx * 2.8f + 1.4f, ny * 2.8f - 2.1f, 3001);
+                                Color deepSpace = new Color(0.14f, 0.18f, 0.48f);
+                                Color starBlue = new Color(0.56f, 0.72f, 1.00f);
+                                Color roseDust = new Color(0.96f, 0.68f, 0.96f);
+                                col = Color.Lerp(deepSpace, starBlue, Mathf.SmoothStep(0.20f, 0.82f, dust));
+                                float ribbon = Mathf.Exp(-Mathf.Pow((nx * 0.55f + ny * 0.83f + (dust - 0.5f) * 0.45f) * 3.8f, 2f));
+                                col = Color.Lerp(col, roseDust, ribbon * 0.55f);
+                                float sp = StarSparkle(nx, ny, 0f, 0f, 0.14f)
+                                         + StarSparkle(nx, ny, -0.40f, 0.28f, 0.10f)
+                                         + StarSparkle(nx, ny, 0.36f, -0.30f, 0.10f)
+                                         + StarSparkle(nx, ny, -0.24f, -0.42f, 0.08f)
+                                         + StarSparkle(nx, ny, 0.42f, 0.36f, 0.08f);
+                                col = Color.Lerp(col, Color.white, Mathf.Clamp01(sp));
+                                break;
+                            }
+                            case 31: // Blutmond: Dunkle Mondfinsternis mit Blut-Korona
+                            {
+                                float flare = Fbm(nx * 4.5f, ny * 4.5f, 3107);
+                                float eclipseDist = Vector2.Distance(new Vector2(nx, ny), new Vector2(-0.08f, -0.06f));
+                                Color eclipseBlack = new Color(0.05f, 0.02f, 0.04f);
+                                Color bloodCrimson = new Color(0.84f, 0.06f, 0.12f);
+                                Color coronaBright = new Color(1.00f, 0.42f, 0.20f);
+                                col = Color.Lerp(bloodCrimson, coronaBright, Mathf.Clamp01(flare * 1.1f) * Mathf.SmoothStep(0.55f, 0.92f, rr));
+                                if (eclipseDist < 0.62f)
+                                {
+                                    float mask = Mathf.SmoothStep(0.46f, 0.64f, eclipseDist);
+                                    col = Color.Lerp(eclipseBlack, col, mask);
+                                }
+                                float crescentRim = Mathf.Exp(-Mathf.Pow((eclipseDist - 0.61f) * 16f, 2f)) * Mathf.Clamp01((nx + ny + 0.6f));
+                                col = Color.Lerp(col, new Color(1.00f, 0.62f, 0.40f), crescentRim * 0.90f);
+                                break;
+                            }
+                            case 32: // Astral-Platin: Diamant-Facetten & Platin-Prisma
+                            {
+                                float sector = Mathf.Floor((ang + Mathf.PI) / (Mathf.PI * 0.25f));
+                                float radialRing = Mathf.Floor(rr * 3.0f);
+                                float facetTone = Hash2D((int)sector, (int)radialRing, 3209);
+                                float spoke = Mathf.Abs(Mathf.Sin(ang * 4f));
+                                float cutLine = Mathf.Max(
+                                    1f - Mathf.SmoothStep(0.01f, 0.06f, spoke),
+                                    Mathf.Exp(-Mathf.Pow((rr - 0.34f) * 26f, 2f)) + Mathf.Exp(-Mathf.Pow((rr - 0.68f) * 26f, 2f))
+                                );
+                                Color platinum = new Color(0.80f, 0.88f, 0.96f);
+                                Color iceBlue = new Color(0.62f, 0.94f, 1.00f);
+                                Color lilacPrism = new Color(0.96f, 0.80f, 1.00f);
+                                col = Color.Lerp(platinum, facetTone > 0.5f ? iceBlue : lilacPrism, 0.48f);
+                                col = Color.Lerp(col, Color.white, Mathf.Clamp01(cutLine * 0.72f + (1f - rr) * 0.30f));
+                                break;
+                            }
+                            case 33: // Kosmisch-Violett: Galaxie-Spirale & Sternenlicht
+                            {
+                                float spiral = Mathf.Sin(ang * 2f - rr * 8.5f + Fbm(nx * 2.5f, ny * 2.5f, 3307) * 1.6f) * 0.5f + 0.5f;
+                                Color voidPurple = new Color(0.14f, 0.04f, 0.34f);
+                                Color cosmicViolet = new Color(0.58f, 0.18f, 1.00f);
+                                Color nebulaPink = new Color(1.00f, 0.34f, 0.88f);
+                                Color starCyan = new Color(0.36f, 0.94f, 1.00f);
+                                col = Color.Lerp(voidPurple, cosmicViolet, Mathf.SmoothStep(0.20f, 0.85f, spiral));
+                                col = Color.Lerp(col, nebulaPink, Mathf.Pow(spiral, 2.2f) * (1f - rr * 0.4f) * 0.75f);
+                                col = Color.Lerp(col, starCyan, (1f - spiral) * 0.30f * rr);
+                                float core = Mathf.Pow(Mathf.Clamp01(1f - rr * 1.55f), 2.2f);
+                                col = Color.Lerp(col, new Color(0.96f, 0.92f, 1f), core);
+                                float stars = StarSparkle(nx, ny, -0.45f, 0.32f, 0.08f)
+                                            + StarSparkle(nx, ny, 0.46f, -0.28f, 0.08f)
+                                            + StarSparkle(nx, ny, -0.28f, -0.44f, 0.07f);
+                                col = Color.Lerp(col, Color.white, Mathf.Clamp01(stars));
+                                break;
+                            }
+                            case 34: // Mythisch-Solar: Strahlende Sonnen-Mandala & Gold-Korona
+                            {
+                                float mandala = Mathf.Pow(Mathf.Abs(Mathf.Cos(ang * 4f)), 1.6f);
+                                float mandalaInner = Mathf.Pow(Mathf.Abs(Mathf.Sin(ang * 8f)), 2.0f);
+                                Color solarCore = new Color(1.00f, 0.99f, 0.84f);
+                                Color mythGold = new Color(1.00f, 0.84f, 0.20f);
+                                Color solarFlame = new Color(1.00f, 0.44f, 0.10f);
+                                col = Color.Lerp(mythGold, solarFlame, Mathf.SmoothStep(0.45f, 1.0f, rr));
+                                col = Color.Lerp(col, solarCore, mandala * 0.42f * (1f - rr * 0.45f) + mandalaInner * 0.22f);
+                                float ring1 = Mathf.Exp(-Mathf.Pow((rr - 0.54f) * 24f, 2f));
+                                float ring2 = Mathf.Exp(-Mathf.Pow((rr - 0.84f) * 20f, 2f));
+                                col = Color.Lerp(col, solarCore, Mathf.Clamp01(ring1 * 0.78f + ring2 * 0.88f));
+                                float sunCore = Mathf.Pow(Mathf.Clamp01(1f - rr * 1.9f), 2.0f);
+                                col = Color.Lerp(col, Color.white, sunCore);
+                                break;
+                            }
+                        }
+
+                        // Apply crisp spherical depth shading (gentler on chrome/laser/mythic self-lit skins)
+                        float lightStrength = (colorIndex == 27 || colorIndex == 28 || colorIndex == 34) ? 0.25f : 0.75f;
+                        float finalShade = Mathf.Lerp(1f, sphereLight * rimShade, lightStrength);
+                        col.r = Mathf.Clamp01(col.r * finalShade);
+                        col.g = Mathf.Clamp01(col.g * finalShade);
+                        col.b = Mathf.Clamp01(col.b * finalShade);
+                        col.a = alpha;
+                        px[y * sz + x] = col;
+                    }
+                }
+
+                tex.SetPixels(px);
+                tex.Apply();
+                return Sprite.Create(tex, new Rect(0, 0, sz, sz), new Vector2(0.5f, 0.5f), sz);
+            }
         }
     }

@@ -342,6 +342,7 @@ namespace CircleRoyale
             return Colors[idx].color;
         }
 
+        public static int GetSelectedColorIndex() => Mathf.Clamp(Data.selectedColorIndex, 0, Colors.Length - 1);
         public static int GetSelectedAccessoryIndex() => Mathf.Clamp(Data.selectedAccessoryIndex, 0, Accessories.Length - 1);
         public static int GetSelectedKillFxIndex() => Mathf.Clamp(Data.selectedKillFxIndex, 0, KillFxOptions.Length - 1);
         public static int GetSelectedRunTrailIndex() => Mathf.Clamp(Data.selectedTrailIndex, 0, RunTrailOptions.Length - 1);
@@ -394,7 +395,7 @@ namespace CircleRoyale
                         price = col.price,
                         primaryColor = col.color,
                         secondaryColor = Color.white,
-                        description = "Kreis- & Handfarbe im Match"
+                        description = GetColorStyleDescription(cIdx, col.price)
                     };
                 case CosmeticCategory.Accessory:
                     var acc = Accessories[cIdx];
@@ -419,6 +420,40 @@ namespace CircleRoyale
                 default:
                     return default;
             }
+        }
+
+        private static string GetColorStyleDescription(int idx, int price)
+        {
+            if (price < 450)
+                return "Klassische Kreis- & Handfarbe im Match";
+
+            return idx switch
+            {
+                12 => "Textur: Dunkle Karmin-Adern & Rubinrand",
+                13 => "Textur: Tiefer Abyss-Wirbel mit Violett-Schimmer",
+                14 => "Textur: Polarlicht-Wellen in Türkis & Smaragd",
+                15 => "Textur: Glühender Plasma-Kern & Lichtbögen",
+                16 => "Textur: Gebürstetes Sonnengold & Glanzreflex",
+                17 => "Textur: Taktisches Carbon-Wabenmuster",
+                18 => "Textur: Rauchiger Titan-Marmor & Stahlglanz",
+                19 => "Textur: Geschliffene Rubin-Kristallfacetten",
+                20 => "Textur: Tiefsee-Verlauf & Biolumineszenz-Wellen",
+                21 => "Textur: Kaiserliche Jade-Maserung & Goldring",
+                22 => "Textur: Zarte Sakura-Blüten auf Pastell-Verlauf",
+                23 => "Textur: Giftiger Bio-Strudel & Neongas-Blasen",
+                24 => "Textur: Obsidiangestein mit glühenden Magma-Rissen",
+                25 => "Textur: Sternenklarer Nachthimmel & Mondlicht",
+                26 => "Textur: Perlmutt-Rosenquarz mit Kristall-Schliff",
+                27 => "Textur: Flüssiger Spiegel-Chrom & Metallband",
+                28 => "Textur: Cyber-Neon-Gitter & Laser-Kern",
+                29 => "Textur: Hochspannungs-Blitze auf Smaragd-Kern",
+                30 => "Textur: Funkelnder Galaxienstaub & Nebelkern",
+                31 => "Textur: Dunkle Mondfinsternis mit Blut-Korona",
+                32 => "Textur: Diamant-Facetten & Platin-Prisma",
+                33 => "Textur: Kosmische Galaxie-Spirale & Sternenlicht",
+                34 => "Mythische Textur: Sonnen-Mandala & Gold-Korona",
+                _ => "Spezial-Textur für deinen Kreis im Match"
+            };
         }
 
         public static int GetSelectedIndex(CosmeticCategory cat)

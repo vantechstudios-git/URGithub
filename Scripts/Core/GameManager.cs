@@ -701,6 +701,7 @@ namespace CircleRoyale
                     int remoteRunTrailIdx = -1;
                     int remoteDashTrailIdx = -1;
                     int remoteTracerIdx = -1;
+                    int bodyColorIndex = (!IsTdmMode && isLocalHuman) ? CosmeticShopSystem.GetSelectedColorIndex() : -1;
                     Color color = IsTdmMode
                         ? teamColor
                         : (isLocalHuman
@@ -716,6 +717,7 @@ namespace CircleRoyale
                             {
                                 int cIdx = Mathf.Clamp(prof.colorIndex, 0, CosmeticShopSystem.Colors.Length - 1);
                                 color = CosmeticShopSystem.Colors[cIdx].color;
+                                bodyColorIndex = cIdx;
                             }
                             remoteAccIdx = prof.accessoryIndex;
                             remoteRankedTier = prof.rankedTier;
@@ -762,7 +764,7 @@ namespace CircleRoyale
                     ce.CombatantIndex = AllCombatants.Count;
                     ce.NetworkOwnerClientId = slotOwnerId;
                     ce.IsRemoteHuman = isRemoteHuman;
-                    ce.Initialize(entityName, isLocalHuman, color, botDiff, dropDuration, t, remoteAccIdx, remoteRankedTier, remoteKillFxIdx, remoteRunTrailIdx, remoteDashTrailIdx, remoteTracerIdx);
+                    ce.Initialize(entityName, isLocalHuman, color, botDiff, dropDuration, t, remoteAccIdx, remoteRankedTier, remoteKillFxIdx, remoteRunTrailIdx, remoteDashTrailIdx, remoteTracerIdx, bodyColorIndex);
                     if (isRemoteHuman && ce.Bot != null)
                         Destroy(ce.Bot); // Remote human player is controlled over network, not by Bot AI!
                     AllCombatants.Add(ce);
@@ -1031,7 +1033,7 @@ namespace CircleRoyale
             pGo.transform.SetParent(_matchRoot);
             pGo.transform.position = new Vector2(-14f, 0f);
             var player = pGo.AddComponent<CharacterEntity>();
-            player.Initialize(pName, true, CosmeticShopSystem.GetSelectedPlayerColor(), BotDifficulty.Normal, 0f, 0);
+            player.Initialize(pName, true, CosmeticShopSystem.GetSelectedPlayerColor(), BotDifficulty.Normal, 0f, 0, bodyColorIndex: CosmeticShopSystem.GetSelectedColorIndex());
             AllCombatants.Add(player);
             LocalPlayer = player;
 

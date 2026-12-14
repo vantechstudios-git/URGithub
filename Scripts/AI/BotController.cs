@@ -76,6 +76,16 @@ namespace CircleRoyale
         private int _tdmSpawnCycles;
         private int _domTargetZone = -1;
         private float _domZoneHoldUntil;
+        private Vector2 _domInsideOffset;
+        private float _domInsidePatrolUntil;
+        private Vector2 _domNavStepTarget;
+        private float _domNavNextEvalTime;
+
+        private static int _cachedTdmGraphVersion = -1;
+        private static Vector2[] _cachedTdmNodes = System.Array.Empty<Vector2>();
+        private static List<int>[] _cachedTdmAdj = System.Array.Empty<List<int>>();
+        private static ContactFilter2D _graphWallFilter;
+        private static bool _graphFilterInit;
 
         private struct PersonalityProfile
         {
@@ -262,6 +272,8 @@ namespace CircleRoyale
             _tdmSpawnCycles++;
             _domTargetZone = -1;
             _domZoneHoldUntil = 0f;
+            _domInsidePatrolUntil = 0f;
+            _domNavNextEvalTime = 0f;
         }
 
         private void Update()
@@ -593,8 +605,13 @@ namespace CircleRoyale
                 return;
             }
 
+            var gmInst = GameManager.Instance;
+            bool inDom = IsDominationActive(out var domGm);
+            int standDomZ = inDom ? GetStandingDomZoneIndex(domGm, transform.position, out bool standDomNeedsCap) : -1;
+
             bool lowEhpRetreat = _entity.Health < prof.fleeHpThreshold || (_entity.Health < 45f && ehp < 75f) || (ehp < 65f && _difficulty != BotDifficulty.Entspannt);
-            if (needsHeal && (_visibleEnemy == null || lowEhpRetreat))
+            bool finishNearDomCap = inDom && standDomZ >= 0 && standDomNeedsCap && _visibleEnemy == null && domGm.DominationZones[standDomZ].progress > 0.72f && ehp >= 68f;
+            if (needsHeal && !finishNearDomCap && (_visibleEnemy == null || lowEhpRetreat))
             {
                 if (_state != BotState.SeekCoverAndHeal)
                     _coverSeekStartTime = Time.time;
@@ -637,22 +654,34 @@ namespace CircleRoyale
                 return;
             }
 
-            // Recent enemy memory -> peek or flush out with grenade (Pro/Schwitzer/Normal + Stalker/Confident)
+            // In Domination: when already standing inside an uncaptured/contested zone, stay on point and hold angle!
+            if (inDom && standDomZ >= 0 && standDomNeedsCap)
+            {
+                _domTargetZone = standDomZ;
+                _domZoneHoldUntil = Time.time + 3.5f;
+                _state = BotState.RotateToZone;
+                _moveTarget = GetInsideDomZonePatrolPoint(domGm, standDomZ);
+                return;
+            }
+
+            // Recent enemy memory -> peek or flush out with grenade (tighter radius in Domination so bots don't abandon objectives)
             float memTime = Mathf.Max(0.6f, (_difficulty == BotDifficulty.Pro ? 6.5f : (_difficulty == BotDifficulty.Schwitzer ? 4.8f : (_difficulty == BotDifficulty.Normal ? 2.8f : 1.0f))) + prof.memoryBonus);
-            if (Time.time - _lastSeenEnemyTime < memTime && hasUsableWeapon && _entity.Health > prof.fleeHpThreshold)
+            if (inDom) memTime = Mathf.Min(memTime, 2.1f);
+            float memDistSq = ((Vector2)transform.position - _lastKnownEnemyPos).sqrMagnitude;
+            if (Time.time - _lastSeenEnemyTime < memTime && hasUsableWeapon && _entity.Health > prof.fleeHpThreshold && (!inDom || memDistSq <= 11.5f * 11.5f))
             {
                 _state = BotState.Combat;
                 _moveTarget = _lastKnownEnemyPos;
                 return;
             }
 
-            // Investigate nearby gunfire (in TDM keep local to corridor so Nord/Süd bots don't abandon lanes for Mitte)
-            var gmInst = GameManager.Instance;
+            // Investigate nearby gunfire (in TDM/Domination keep strictly local so bots stay on lanes & zones)
             bool inTdm = gmInst != null && gmInst.IsTdmMode;
             float baseThirdParty = _difficulty == BotDifficulty.Pro ? 0.95f : (_difficulty == BotDifficulty.Schwitzer ? 0.82f : (_difficulty == BotDifficulty.Normal ? 0.45f : 0.08f));
             float thirdPartyChance = Mathf.Clamp01(baseThirdParty * prof.thirdPartyMult);
-            float maxSoundDistSq = inTdm ? (15.5f * 15.5f) : float.MaxValue;
-            if (hasUsableWeapon && Time.time - _heardGunfireTime < 5.0f && _entity.Health >= prof.fleeHpThreshold
+            float maxSoundDistSq = inDom ? (11.0f * 11.0f) : (inTdm ? (15.5f * 15.5f) : float.MaxValue);
+            bool allowSoundInDom = !inDom || (_domTargetZone >= 0 && Vector2.Distance(_heardGunfirePos, domGm.DominationZones[_domTargetZone].position) <= 13.5f);
+            if (hasUsableWeapon && allowSoundInDom && Time.time - _heardGunfireTime < 4.5f && _entity.Health >= prof.fleeHpThreshold
                 && ((Vector2)transform.position - _heardGunfirePos).sqrMagnitude <= maxSoundDistSq
                 && Random.value < thirdPartyChance)
             {
@@ -661,8 +690,8 @@ namespace CircleRoyale
                 return;
             }
 
-            // Camper holds a spot inside safe zone once armed
-            if (prof.prefersCamp && hasUsableWeapon && (zone == null || zone.IsInsideNextZone(transform.position)))
+            // Camper holds a spot inside safe zone once armed (in Domination, Campers guard actual A/B/C zones instead!)
+            if (!inDom && prof.prefersCamp && hasUsableWeapon && (zone == null || zone.IsInsideNextZone(transform.position)))
             {
                 if (!_hasCampAnchor || (zone != null && !zone.IsInsideNextZone(_campAnchor)))
                 {
@@ -694,6 +723,14 @@ namespace CircleRoyale
                     _moveTarget = downedMate.transform.position;
                     return;
                 }
+            }
+
+            // Dedicated Domination objective push / capture / defense (sprint via RotateToZone!)
+            if (inDom && hasUsableWeapon)
+            {
+                AssignDominationObjective(domGm, transform.position);
+                _state = BotState.RotateToZone;
+                return;
             }
 
             // Support nearby teammates in combat before roaming/looting (tighter in TDM so flanks stay spread)
@@ -795,9 +832,26 @@ namespace CircleRoyale
                     {
                         PickLootOrExploreTarget();
                     }
+                    else if (_state == BotState.RotateToZone && IsDominationActive(out var domExecZone))
+                    {
+                        int standZ = GetStandingDomZoneIndex(domExecZone, myPos, out _);
+                        if (standZ >= 0)
+                            _moveTarget = GetInsideDomZonePatrolPoint(domExecZone, standZ);
+                    }
 
                     if (desiredMove.sqrMagnitude > 0.01f)
+                    {
                         SmoothAimToward(desiredMove, 8f);
+                    }
+                    else if (_state == BotState.RotateToZone && IsDominationActive(out _))
+                    {
+                        Vector2 lookTarget = (Time.time - _lastSeenEnemyTime < 5.5f)
+                            ? _lastKnownEnemyPos
+                            : (_entity.TeamId == 0 ? new Vector2(28f, Mathf.Sin(Time.time * 1.1f + _aimNoiseSeed) * 16f) : new Vector2(-28f, Mathf.Sin(Time.time * 1.1f + _aimNoiseSeed) * 16f));
+                        Vector2 watchDir = lookTarget - myPos;
+                        if (watchDir.sqrMagnitude > 0.04f)
+                            SmoothAimToward(watchDir, 4.5f);
+                    }
                     _entity.HandleTrigger(false, false);
                     break;
 
@@ -976,6 +1030,30 @@ namespace CircleRoyale
                             };
                             float combatSpeedScale = _difficulty == BotDifficulty.Entspannt ? 0.72f : (_difficulty == BotDifficulty.Normal ? 0.90f : 1.0f);
                             Vector2 rawCombat = (radial * 0.7f + strafe * strafeWeight);
+
+                            // Domination combat leash: stay inside/push into active objective zone instead of drifting outside while fighting
+                            if (IsDominationActive(out var domCombatGm) && _entity.Health > 36f)
+                            {
+                                int leashZ = GetStandingDomZoneIndex(domCombatGm, myPos, out bool leashNeedsCap);
+                                if (leashZ < 0 && _domTargetZone >= 0 && _domTargetZone < 3)
+                                {
+                                    float dGoal = Vector2.Distance(myPos, domCombatGm.DominationZones[_domTargetZone].position);
+                                    if (dGoal <= GameManager.DominationZoneRadius + 2.6f)
+                                    {
+                                        leashZ = _domTargetZone;
+                                        var dzCheck = domCombatGm.DominationZones[leashZ];
+                                        leashNeedsCap = dzCheck.ownerTeam != _entity.TeamId || dzCheck.contested || dzCheck.progress < 0.98f;
+                                    }
+                                }
+                                if (leashZ >= 0 && leashNeedsCap)
+                                {
+                                    Vector2 zPos = domCombatGm.DominationZones[leashZ].position;
+                                    float distFromZ = Vector2.Distance(myPos, zPos);
+                                    if (distFromZ > GameManager.DominationZoneRadius - 1.25f)
+                                        rawCombat += (zPos - myPos).normalized * 1.15f;
+                                }
+                            }
+
                             desiredMove = rawCombat.sqrMagnitude > 0.01f
                                 ? SteerAroundObstacles(rawCombat.normalized) * combatSpeedScale
                                 : Vector2.zero;
@@ -1371,6 +1449,392 @@ namespace CircleRoyale
             return false;
         }
 
+        private bool IsDominationActive(out GameManager gm)
+        {
+            gm = GameManager.Instance;
+            return gm != null && gm.IsDominationMode && gm.DominationZones != null && gm.DominationZones.Length == 3;
+        }
+
+        private int GetStandingDomZoneIndex(GameManager gm, Vector2 pos, out bool needsCaptureOrDefense)
+        {
+            needsCaptureOrDefense = false;
+            if (gm == null || gm.DominationZones == null || gm.DominationZones.Length < 3)
+                return -1;
+
+            float thresh = GameManager.DominationZoneRadius - 0.35f;
+            float threshSq = thresh * thresh;
+            for (int z = 0; z < 3; z++)
+            {
+                var dz = gm.DominationZones[z];
+                if ((dz.position - pos).sqrMagnitude <= threshSq)
+                {
+                    needsCaptureOrDefense = dz.ownerTeam != _entity.TeamId
+                        || dz.contested
+                        || (dz.capturingTeam >= 0 && dz.capturingTeam != _entity.TeamId)
+                        || dz.progress < 0.98f;
+                    return z;
+                }
+            }
+            return -1;
+        }
+
+        private Vector2 GetInsideDomZonePatrolPoint(GameManager gm, int zIdx)
+        {
+            Vector2 center = gm.DominationZones[Mathf.Clamp(zIdx, 0, 2)].position;
+            if (Time.time >= _domInsidePatrolUntil || _domInsideOffset.sqrMagnitude < 0.05f)
+            {
+                _domInsidePatrolUntil = Time.time + Random.Range(2.1f, 3.4f);
+                Vector2 bestOff = Vector2.zero;
+                float maxRad = Mathf.Max(1.45f, GameManager.DominationZoneRadius - 1.35f);
+                for (int tries = 0; tries < 8; tries++)
+                {
+                    float ang = _aimNoiseSeed * 1.7f + tries * 0.785f + Time.time * 0.35f + Random.Range(-0.45f, 0.45f);
+                    float rad = tries < 5
+                        ? Random.Range(1.10f, maxRad)
+                        : Random.Range(0.55f, Mathf.Min(1.65f, maxRad));
+                    Vector2 candOff = new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * rad;
+                    Vector2 candPos = center + candOff;
+
+                    int hitCount = Physics2D.OverlapCircle(candPos, 0.45f, _solidFilter, _overlapBuffer);
+                    bool blocked = false;
+                    for (int h = 0; h < hitCount; h++)
+                    {
+                        var col = _overlapBuffer[h];
+                        if (col != null && (col.CompareTag("Wall") || col.CompareTag("Obstacle")))
+                        {
+                            blocked = true;
+                            break;
+                        }
+                    }
+                    if (!blocked && !HasSolidWallBetween(center, candPos))
+                    {
+                        bestOff = candOff;
+                        break;
+                    }
+                }
+                _domInsideOffset = bestOff;
+            }
+            return center + _domInsideOffset;
+        }
+
+        private static bool HasSolidWallBetween(Vector2 a, Vector2 b)
+        {
+            if (!_graphFilterInit)
+            {
+                _graphFilterInit = true;
+                _graphWallFilter = new ContactFilter2D();
+                _graphWallFilter.SetLayerMask(~(1 << GameLayers.PickupLayer));
+                _graphWallFilter.useTriggers = false;
+            }
+            Vector2 d = b - a;
+            float dist = d.magnitude;
+            if (dist < 0.35f) return false;
+            RaycastHit2D[] hits = Physics2D.CircleCastAll(a, 0.30f, d / dist, dist, _graphWallFilter.layerMask);
+            for (int i = 0; i < hits.Length; i++)
+            {
+                var col = hits[i].collider;
+                if (col == null || col.isTrigger) continue;
+                if (col.CompareTag("Wall")) return true;
+            }
+            return false;
+        }
+
+        private static void EnsureTdmRouteGraph(GameManager gm)
+        {
+            if (gm == null || gm.MapGenerator == null) return;
+            int ver = gm.MapGenerator.MapGenerationVersion;
+            if (_cachedTdmGraphVersion == ver && _cachedTdmNodes.Length > 0)
+                return;
+
+            _cachedTdmGraphVersion = ver;
+            var src = gm.MapGenerator.TdmRouteNodes;
+            var unique = new List<Vector2>(src.Count + 6);
+            void TryAddUnique(Vector2 pt)
+            {
+                for (int i = 0; i < unique.Count; i++)
+                {
+                    if ((unique[i] - pt).sqrMagnitude < 0.8f * 0.8f)
+                        return;
+                }
+                unique.Add(pt);
+            }
+
+            for (int i = 0; i < src.Count; i++) TryAddUnique(src[i]);
+            if (gm.DominationZones != null)
+            {
+                for (int z = 0; z < gm.DominationZones.Length; z++)
+                    TryAddUnique(gm.DominationZones[z].position);
+            }
+
+            int n = unique.Count;
+            _cachedTdmNodes = unique.ToArray();
+            _cachedTdmAdj = new List<int>[n];
+            for (int i = 0; i < n; i++) _cachedTdmAdj[i] = new List<int>(6);
+
+            for (int i = 0; i < n; i++)
+            {
+                for (int j = i + 1; j < n; j++)
+                {
+                    if (Vector2.Distance(_cachedTdmNodes[i], _cachedTdmNodes[j]) > 25.5f) continue;
+                    if (!HasSolidWallBetween(_cachedTdmNodes[i], _cachedTdmNodes[j]))
+                    {
+                        _cachedTdmAdj[i].Add(j);
+                        _cachedTdmAdj[j].Add(i);
+                    }
+                }
+            }
+        }
+
+        private Vector2 ComputeDominationCorridorStep(GameManager gm, Vector2 myPos, Vector2 goalZone)
+        {
+            if (!HasSolidWallBetween(myPos, goalZone))
+                return goalZone;
+
+            if (Time.time < _domNavNextEvalTime && _domNavStepTarget.sqrMagnitude > 0.01f && Vector2.Distance(myPos, _domNavStepTarget) > 1.85f)
+                return _domNavStepTarget;
+
+            EnsureTdmRouteGraph(gm);
+            int n = _cachedTdmNodes.Length;
+            if (n == 0) return goalZone;
+
+            // Dijkstra over the ~30 prebuilt corridor nodes from myPos -> goalZone
+            float[] bestDist = new float[n];
+            int[] firstHop = new int[n];
+            bool[] visited = new bool[n];
+            for (int i = 0; i < n; i++)
+            {
+                bestDist[i] = float.MaxValue;
+                firstHop[i] = -1;
+            }
+
+            for (int i = 0; i < n; i++)
+            {
+                float d = Vector2.Distance(myPos, _cachedTdmNodes[i]);
+                if (d > 26f) continue;
+                if (!HasSolidWallBetween(myPos, _cachedTdmNodes[i]))
+                {
+                    bestDist[i] = d;
+                    firstHop[i] = i;
+                }
+            }
+
+            for (int step = 0; step < n; step++)
+            {
+                int u = -1;
+                float uCost = float.MaxValue;
+                for (int i = 0; i < n; i++)
+                {
+                    if (!visited[i] && bestDist[i] < uCost)
+                    {
+                        uCost = bestDist[i];
+                        u = i;
+                    }
+                }
+                if (u < 0) break;
+                visited[u] = true;
+
+                var nbrs = _cachedTdmAdj[u];
+                for (int k = 0; k < nbrs.Count; k++)
+                {
+                    int v = nbrs[k];
+                    if (visited[v]) continue;
+                    float cand = uCost + Vector2.Distance(_cachedTdmNodes[u], _cachedTdmNodes[v]);
+                    if (cand < bestDist[v])
+                    {
+                        bestDist[v] = cand;
+                        firstHop[v] = firstHop[u];
+                    }
+                }
+            }
+
+            int chosenFirst = -1;
+            float bestTotal = float.MaxValue;
+            for (int i = 0; i < n; i++)
+            {
+                if (firstHop[i] < 0 || bestDist[i] >= float.MaxValue * 0.5f) continue;
+                float dToGoal = Vector2.Distance(_cachedTdmNodes[i], goalZone);
+                if (dToGoal > 26f) continue;
+                if (dToGoal < 1.2f || !HasSolidWallBetween(_cachedTdmNodes[i], goalZone))
+                {
+                    float total = bestDist[i] + dToGoal;
+                    if (total < bestTotal)
+                    {
+                        bestTotal = total;
+                        chosenFirst = firstHop[i];
+                    }
+                }
+            }
+
+            Vector2 nextStep = chosenFirst >= 0 ? _cachedTdmNodes[chosenFirst] : goalZone;
+            if (Vector2.Distance(myPos, nextStep) < 1.6f && chosenFirst >= 0)
+            {
+                // Already standing on first hop — look one step further toward goalZone
+                var nbrs = _cachedTdmAdj[chosenFirst];
+                float bestN = Vector2.Distance(nextStep, goalZone);
+                for (int k = 0; k < nbrs.Count; k++)
+                {
+                    int nb = nbrs[k];
+                    float dGoal = Vector2.Distance(_cachedTdmNodes[nb], goalZone);
+                    if (dGoal < bestN)
+                    {
+                        bestN = dGoal;
+                        nextStep = _cachedTdmNodes[nb];
+                    }
+                }
+            }
+
+            _domNavStepTarget = nextStep;
+            _domNavNextEvalTime = Time.time + 0.55f;
+            return nextStep;
+        }
+
+        private void AssignDominationObjective(GameManager gm, Vector2 myPos)
+        {
+            if (gm == null || gm.DominationZones == null || gm.DominationZones.Length < 3) return;
+
+            // 1. Finish capturing/defending any zone we're already inside
+            int standZ = GetStandingDomZoneIndex(gm, myPos, out bool standNeedsCap);
+            if (standZ >= 0 && standNeedsCap)
+            {
+                _domTargetZone = standZ;
+                _domZoneHoldUntil = Time.time + 3.5f;
+                _moveTarget = GetInsideDomZonePatrolPoint(gm, standZ);
+                return;
+            }
+
+            // 2. Gather fair allied & public scoreboard context (never reading enemy positions!)
+            int[] allyTargeting = new int[3];
+            int teamTotal = 1;
+            var all = gm.AllCombatants;
+            for (int i = 0; i < all.Count; i++)
+            {
+                var mate = all[i];
+                if (mate == null || mate == _entity || !mate.IsAlive || !_entity.IsSameTeam(mate)) continue;
+                teamTotal++;
+                int mateZ = -1;
+                if (mate.Bot != null && mate.Bot._domTargetZone >= 0 && mate.Bot._domTargetZone < 3)
+                {
+                    mateZ = mate.Bot._domTargetZone;
+                }
+                else
+                {
+                    for (int z = 0; z < 3; z++)
+                    {
+                        if (((Vector2)mate.transform.position - gm.DominationZones[z].position).sqrMagnitude <= GameManager.DominationZoneRadius * GameManager.DominationZoneRadius)
+                        {
+                            mateZ = z;
+                            break;
+                        }
+                    }
+                }
+                if (mateZ >= 0 && mateZ < 3)
+                    allyTargeting[mateZ]++;
+            }
+
+            int ownedCount = 0;
+            bool anyEmergencyAttacked = false;
+            for (int z = 0; z < 3; z++)
+            {
+                var dz = gm.DominationZones[z];
+                if (dz.ownerTeam == _entity.TeamId)
+                {
+                    ownedCount++;
+                    if (dz.contested || (dz.capturingTeam >= 0 && dz.capturingTeam != _entity.TeamId) || dz.progress < 0.90f)
+                        anyEmergencyAttacked = true;
+                }
+            }
+
+            bool curValid = _domTargetZone >= 0 && _domTargetZone < 3;
+            bool curStillNeedsAction = curValid && (
+                gm.DominationZones[_domTargetZone].ownerTeam != _entity.TeamId ||
+                gm.DominationZones[_domTargetZone].contested ||
+                gm.DominationZones[_domTargetZone].progress < 0.98f);
+
+            // Commit to current uncaptured/contested target until reached/captured or timeout, unless an emergency defense triggers nearby
+            bool emergencySwitch = anyEmergencyAttacked && (!curValid || gm.DominationZones[_domTargetZone].ownerTeam != _entity.TeamId);
+            if (!curValid || Time.time >= _domZoneHoldUntil || !curStillNeedsAction || (emergencySwitch && Random.value < 0.35f))
+            {
+                bool isDefender = Personality == BotPersonality.Camper || Personality == BotPersonality.Prepared ||
+                                  Personality == BotPersonality.LongRangeAce || Personality == BotPersonality.Coward;
+                bool isAggressor = Personality == BotPersonality.Rusher || Personality == BotPersonality.Confident ||
+                                   Personality == BotPersonality.Proud || Personality == BotPersonality.Stalker ||
+                                   Personality == BotPersonality.CloseRangeAce || Personality == BotPersonality.ThirdPartyLover;
+
+                int homeZ = _entity.TeamId == 0 ? 0 : 2;
+                int desiredCapSoft = Mathf.Max(2, Mathf.CeilToInt(teamTotal * 0.45f));
+                int desiredDefSoft = Mathf.Max(1, Mathf.FloorToInt(teamTotal * 0.28f));
+
+                float bestDomScore = float.MinValue;
+                int bestZ = (_entity.CombatantIndex + _tdmSpawnCycles) % 3;
+
+                for (int z = 0; z < 3; z++)
+                {
+                    var dz = gm.DominationZones[z];
+                    float dZone = Vector2.Distance(myPos, dz.position);
+                    bool isMine = dz.ownerTeam == _entity.TeamId;
+                    bool attacked = isMine && (dz.contested || (dz.capturingTeam >= 0 && dz.capturingTeam != _entity.TeamId) || dz.progress < 0.92f);
+                    bool friendlyCapping = !isMine && dz.capturingTeam == _entity.TeamId && dz.progress > 0.08f;
+
+                    float sc = 0f;
+                    if (attacked)
+                    {
+                        sc += 68f + (dz.progress < 0.55f ? 18f : 0f);
+                    }
+                    else if (!isMine)
+                    {
+                        sc += dz.ownerTeam < 0 ? 54f : 44f;
+                        if (friendlyCapping) sc += 16f + dz.progress * 18f;
+                        if (dz.contested) sc += 12f;
+                        if (ownedCount == 0 && z == homeZ)
+                            sc += allyTargeting[z] < 3 ? 28f : -24f;
+                    }
+                    else
+                    {
+                        sc += ownedCount >= 2 ? 22f : 4f;
+                        if (isDefender) sc += 18f + (z == 1 ? 10f : 0f);
+                        if (isAggressor) sc -= 16f;
+                    }
+
+                    int softCap = (isMine && !attacked) ? desiredDefSoft : desiredCapSoft;
+                    int crowd = allyTargeting[z];
+                    if (crowd >= softCap)
+                        sc -= (crowd - softCap + 1) * 20f;
+                    else
+                        sc -= crowd * 4.5f;
+
+                    if (((_entity.CombatantIndex + _tdmSpawnCycles) % 3) == z) sc += 7f;
+                    sc -= dZone * 0.42f;
+                    sc += Random.Range(0f, 5f);
+
+                    if (sc > bestDomScore)
+                    {
+                        bestDomScore = sc;
+                        bestZ = z;
+                    }
+                }
+
+                if (bestZ != _domTargetZone)
+                {
+                    _domTargetZone = bestZ;
+                    _domNavNextEvalTime = 0f;
+                }
+                _domZoneHoldUntil = Time.time + Random.Range(11f, 16f);
+            }
+
+            Vector2 targetZonePos = gm.DominationZones[_domTargetZone].position;
+            if (Vector2.Distance(myPos, targetZonePos) <= GameManager.DominationZoneRadius + 1.2f)
+            {
+                _moveTarget = GetInsideDomZonePatrolPoint(gm, _domTargetZone);
+            }
+            else
+            {
+                Vector2 step = ComputeDominationCorridorStep(gm, myPos, targetZonePos);
+                _moveTarget = Vector2.Distance(step, targetZonePos) < 1.0f
+                    ? GetInsideDomZonePatrolPoint(gm, _domTargetZone)
+                    : step;
+            }
+        }
+
         private void PickLootOrExploreTarget()
         {
             Vector2 myPos = transform.position;
@@ -1379,8 +1843,14 @@ namespace CircleRoyale
             bool foundLoot = false;
 
             var gmLoot = GameManager.Instance;
-            float scanRadius = (gmLoot != null && gmLoot.IsFfaMode && !HasWeaponInInventory()) ? 28f : 18f;
-            int count = Physics2D.OverlapCircle(myPos, scanRadius, _allFilter, _overlapBuffer);
+            bool inDomMode = gmLoot != null && gmLoot.IsDominationMode;
+            bool hasWeapon = HasWeaponInInventory();
+            bool urgentNeedHealInDom = inDomMode && _entity.Health < 55f && !HasHealInInventory();
+            float scanRadius = inDomMode
+                ? (!hasWeapon ? 24f : (urgentNeedHealInDom ? 10f : 0f))
+                : ((gmLoot != null && gmLoot.IsFfaMode && !hasWeapon) ? 28f : 18f);
+
+            int count = scanRadius > 0.1f ? Physics2D.OverlapCircle(myPos, scanRadius, _allFilter, _overlapBuffer) : 0;
             for (int i = 0; i < count; i++)
             {
                 var c = _overlapBuffer[i];
@@ -1402,6 +1872,7 @@ namespace CircleRoyale
                 var p = c.GetComponent<PickupItem>();
                 if (p != null && WantsPickup(p))
                 {
+                    if (inDomMode && hasWeapon && p.kind != PickupKind.Heal) continue;
                     if (!HasLineOfSight(myPos, p.transform.position)) continue;
                     float d = Vector2.Distance(myPos, p.transform.position) + 1.5f;
                     if (d < bestScore)
@@ -1420,7 +1891,7 @@ namespace CircleRoyale
             }
 
             // Hold current roam waypoint until reached or timer expires so bots don't spin every 0.2s
-            if (Time.time < _lootWaypointUntilTime && Vector2.Distance(myPos, _moveTarget) > 2.2f)
+            if (!inDomMode && Time.time < _lootWaypointUntilTime && Vector2.Distance(myPos, _moveTarget) > 2.2f)
                 return;
 
             // Explore map waypoints biased toward safe zone (or TDM lanes/Mitte in TDM)
@@ -1431,71 +1902,8 @@ namespace CircleRoyale
                 {
                     if (gm.IsDominationMode && gm.DominationZones != null && gm.DominationZones.Length == 3)
                     {
-                        // Check if already standing inside an uncaptured/contested zone -> hold & finish capture!
-                        for (int z = 0; z < 3; z++)
-                        {
-                            var dz = gm.DominationZones[z];
-                            if (Vector2.Distance(myPos, dz.position) <= GameManager.DominationZoneRadius - 0.6f && (dz.ownerTeam != _entity.TeamId || dz.contested))
-                            {
-                                _domTargetZone = z;
-                                _domZoneHoldUntil = Time.time + 2.5f;
-                                _moveTarget = dz.position + Random.insideUnitCircle * 1.8f;
-                                _lootWaypointUntilTime = Time.time + 1.4f;
-                                return;
-                            }
-                        }
-
-                        if (_domTargetZone < 0 || Time.time >= _domZoneHoldUntil ||
-                            (gm.DominationZones[_domTargetZone].ownerTeam == _entity.TeamId && !gm.DominationZones[_domTargetZone].contested && gm.DominationZones[_domTargetZone].progress >= 0.98f))
-                        {
-                            float bestScore = float.MinValue;
-                            int bestZ = (_entity.CombatantIndex + _domTargetZone + 1) % 3;
-                            for (int z = 0; z < 3; z++)
-                            {
-                                var dz = gm.DominationZones[z];
-                                float sc = 0f;
-                                if (dz.ownerTeam != _entity.TeamId) sc += 38f;
-                                else if (dz.contested) sc += 28f;
-                                else sc += 5f;
-                                if (((_entity.CombatantIndex + _tdmSpawnCycles) % 3) == z) sc += 16f;
-                                sc -= Vector2.Distance(myPos, dz.position) * 0.42f;
-                                sc += Random.Range(0f, 11f);
-                                if (sc > bestScore)
-                                {
-                                    bestScore = sc;
-                                    bestZ = z;
-                                }
-                            }
-                            _domTargetZone = bestZ;
-                            _domZoneHoldUntil = Time.time + Random.Range(6.5f, 11f);
-                        }
-
-                        Vector2 goalZone = gm.DominationZones[_domTargetZone].position;
-                        Vector2 stepGoal = goalZone;
-                        if (!HasLineOfSight(myPos, goalZone) && gm.MapGenerator.TdmRouteNodes.Count > 0)
-                        {
-                            // Pick an unobstructed corridor junction that leads toward the target zone
-                            float curGoalDist = Vector2.Distance(myPos, goalZone);
-                            float bestNodeScore = float.MaxValue;
-                            for (int n = 0; n < gm.MapGenerator.TdmRouteNodes.Count; n++)
-                            {
-                                Vector2 node = gm.MapGenerator.TdmRouteNodes[n];
-                                float dToNode = Vector2.Distance(myPos, node);
-                                if (dToNode < 2.4f) continue;
-                                float dNodeToGoal = Vector2.Distance(node, goalZone);
-                                if (dNodeToGoal < curGoalDist + 6f && HasLineOfSight(myPos, node))
-                                {
-                                    float ns = dNodeToGoal + dToNode * 0.55f;
-                                    if (ns < bestNodeScore)
-                                    {
-                                        bestNodeScore = ns;
-                                        stepGoal = node;
-                                    }
-                                }
-                            }
-                        }
-                        _moveTarget = stepGoal + Random.insideUnitCircle * 1.8f;
-                        _lootWaypointUntilTime = Time.time + Random.Range(1.8f, 3.0f);
+                        AssignDominationObjective(gm, myPos);
+                        _lootWaypointUntilTime = Time.time + 1.6f;
                         return;
                     }
 

@@ -84,6 +84,7 @@ namespace CircleRoyale
         public List<List<Vector2>> TdmLanes { get; } = new List<List<Vector2>>();
         public Vector2[] DominationZonePositions { get; private set; } = System.Array.Empty<Vector2>();
         public Vector2 TdmCenter { get; private set; }
+        public int MapGenerationVersion { get; private set; }
 
         private float _tdmHalfW = 74f;
         private float _tdmHalfH = 52f;
@@ -145,6 +146,7 @@ namespace CircleRoyale
 
             if (seed >= 0) Random.InitState(seed);
             ClearMap();
+            MapGenerationVersion++;
             _mapRoot = new GameObject("GeneratedMap").transform;
             _mapRoot.SetParent(transform);
 
@@ -695,11 +697,14 @@ namespace CircleRoyale
 
                     TdmRouteNodes.Add(new Vector2(sx * 20.25f, sy * 11.5f)); // Side cross-cut alley
                     TdmRouteNodes.Add(new Vector2(sx * 20.25f, sy * 22f));   // Outpost junction
+                    TdmRouteNodes.Add(new Vector2(sx * 28.5f, sy * 22f));    // Outer Nord/Sued lane waypoint
                     TdmRouteNodes.Add(new Vector2(sx * 32.6f, sy * 11.5f));  // Base feeder cut
+                    TdmRouteNodes.Add(new Vector2(sx * 38.5f, sy * 20f));    // Corner flank base
                 }
 
                 TdmRouteNodes.Add(new Vector2(sx * 20.25f, 0f));
                 TdmRouteNodes.Add(new Vector2(sx * 28.5f, 0f));
+                TdmRouteNodes.Add(new Vector2(sx * 34.0f, 0f));
             }
             TdmRouteNodes.Add(new Vector2(0f, 11.5f));
             TdmRouteNodes.Add(new Vector2(0f, -11.5f));
@@ -983,8 +988,17 @@ namespace CircleRoyale
             if (openE) CreateWallWithDoor(pav.transform, new Vector2(r.xMax, center.y), h, wallThick, false, doorWidth, wallCol, hp, addDoor: false, wallStyle: style);
             else CreateWallSegment(pav.transform, new Vector2(r.xMax, center.y), new Vector2(wallThick, h), wallCol, hp, style);
 
-            // Interior peek cover crate
-            SpawnFurniture(pav.transform, center, new Vector2(1.4f, 1.1f), new Color(0.50f, 0.38f, 0.22f), 140f);
+            // Interior peek cover crate (keep Zone A/C dead-centers unobstructed in Domination mode)
+            bool isDomFlagPav = tdmDominationMode && (name == "TdmOutpostNW" || name == "TdmOutpostSE");
+            if (isDomFlagPav)
+            {
+                SpawnFurniture(pav.transform, center + new Vector2(-2.15f, -1.35f), new Vector2(0.95f, 0.90f), new Color(0.50f, 0.38f, 0.22f), 140f);
+                SpawnFurniture(pav.transform, center + new Vector2(2.15f, 1.35f), new Vector2(0.95f, 0.90f), new Color(0.50f, 0.38f, 0.22f), 140f);
+            }
+            else
+            {
+                SpawnFurniture(pav.transform, center, new Vector2(1.4f, 1.1f), new Color(0.50f, 0.38f, 0.22f), 140f);
+            }
             SpawnTdmBalancedPickups(center + new Vector2(-w * 0.24f, 0f), highTier: highTierLoot);
 
             Waypoints.Add(center + new Vector2(w * 0.5f + 1.6f, 0f));
