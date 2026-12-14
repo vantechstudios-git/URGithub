@@ -91,6 +91,17 @@ namespace CircleRoyale
             PlayFromPool(_playerPool, ref _playerCursor, clip, volume, 1f + Random.Range(-pitchJitter, pitchJitter), allowSteal: true);
         }
 
+        /// <summary>
+        /// Plays 2D UI/Lobby feedback (case opening, shop, gambling) even while the Lobby background demo is muted.
+        /// </summary>
+        public static void PlayUi(string key, float volume = 0.85f, float pitchJitter = 0.04f)
+        {
+            AudioClip clip = GetClip(key);
+            if (clip == null) return;
+            EnsureRunner();
+            PlayFromPool(_playerPool, ref _playerCursor, clip, volume, 1f + Random.Range(-pitchJitter, pitchJitter), allowSteal: true);
+        }
+
         public static void PlaySpatial(string key, Vector2 worldPos, float maxDistance = 38f, float volume = 0.72f, float pitchJitter = 0.05f)
         {
             if (GameManager.Instance != null && GameManager.Instance.IsLobbyDemo) return;

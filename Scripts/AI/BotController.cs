@@ -70,6 +70,12 @@ namespace CircleRoyale
         private bool _hasCampAnchor;
         private float _nextDashTime;
         private float _nextKillstreakAttemptTime;
+        private int _tdmLaneIndex = -1;
+        private int _tdmLaneStep;
+        private int _tdmLaneDir = 1;
+        private int _tdmSpawnCycles;
+        private int _domTargetZone = -1;
+        private float _domZoneHoldUntil;
 
         private struct PersonalityProfile
         {
@@ -252,6 +258,10 @@ namespace CircleRoyale
             _zoneTargetUntilTime = 0f;
             _thinkTimer = 0f;
             _smoothedMoveDir = Vector2.zero;
+            _tdmLaneIndex = -1;
+            _tdmSpawnCycles++;
+            _domTargetZone = -1;
+            _domZoneHoldUntil = 0f;
         }
 
         private void Update()
@@ -636,10 +646,15 @@ namespace CircleRoyale
                 return;
             }
 
-            // Investigate nearby gunfire (ThirdPartyLover & Confident & Rusher love jumping into fights; Coward/Camper avoid)
+            // Investigate nearby gunfire (in TDM keep local to corridor so Nord/Süd bots don't abandon lanes for Mitte)
+            var gmInst = GameManager.Instance;
+            bool inTdm = gmInst != null && gmInst.IsTdmMode;
             float baseThirdParty = _difficulty == BotDifficulty.Pro ? 0.95f : (_difficulty == BotDifficulty.Schwitzer ? 0.82f : (_difficulty == BotDifficulty.Normal ? 0.45f : 0.08f));
             float thirdPartyChance = Mathf.Clamp01(baseThirdParty * prof.thirdPartyMult);
-            if (hasUsableWeapon && Time.time - _heardGunfireTime < 5.0f && _entity.Health >= prof.fleeHpThreshold && Random.value < thirdPartyChance)
+            float maxSoundDistSq = inTdm ? (15.5f * 15.5f) : float.MaxValue;
+            if (hasUsableWeapon && Time.time - _heardGunfireTime < 5.0f && _entity.Health >= prof.fleeHpThreshold
+                && ((Vector2)transform.position - _heardGunfirePos).sqrMagnitude <= maxSoundDistSq
+                && Random.value < thirdPartyChance)
             {
                 _state = BotState.InvestigateSound;
                 _moveTarget = _heardGunfirePos;
@@ -681,15 +696,16 @@ namespace CircleRoyale
                 }
             }
 
-            // Support nearby teammates in combat before roaming/looting
-            if (hasUsableWeapon && _visibleEnemy == null && GameManager.Instance != null)
+            // Support nearby teammates in combat before roaming/looting (tighter in TDM so flanks stay spread)
+            if (hasUsableWeapon && _visibleEnemy == null && gmInst != null)
             {
-                var all = GameManager.Instance.AllCombatants;
+                float maxSupportDist = inTdm ? 15f : 30f;
+                var all = gmInst.AllCombatants;
                 for (int i = 0; i < all.Count; i++)
                 {
                     var mate = all[i];
                     if (mate == null || mate == _entity || !mate.IsAlive || !_entity.IsSameTeam(mate)) continue;
-                    if (Vector2.Distance(transform.position, mate.transform.position) > 30f) continue;
+                    if (Vector2.Distance(transform.position, mate.transform.position) > maxSupportDist) continue;
                     if (mate.Bot != null && mate.Bot._visibleEnemy != null && mate.Bot._visibleEnemy.IsAlive)
                     {
                         _state = BotState.RotateToZone;
@@ -1413,23 +1429,131 @@ namespace CircleRoyale
             {
                 if (gm.IsTdmMode)
                 {
-                    float r = Random.value;
-                    if (r < 0.42f)
+                    if (gm.IsDominationMode && gm.DominationZones != null && gm.DominationZones.Length == 3)
                     {
-                        _moveTarget = gm.MapGenerator.TdmCenter + Random.insideUnitCircle * 6.0f;
+                        // Check if already standing inside an uncaptured/contested zone -> hold & finish capture!
+                        for (int z = 0; z < 3; z++)
+                        {
+                            var dz = gm.DominationZones[z];
+                            if (Vector2.Distance(myPos, dz.position) <= GameManager.DominationZoneRadius - 0.6f && (dz.ownerTeam != _entity.TeamId || dz.contested))
+                            {
+                                _domTargetZone = z;
+                                _domZoneHoldUntil = Time.time + 2.5f;
+                                _moveTarget = dz.position + Random.insideUnitCircle * 1.8f;
+                                _lootWaypointUntilTime = Time.time + 1.4f;
+                                return;
+                            }
+                        }
+
+                        if (_domTargetZone < 0 || Time.time >= _domZoneHoldUntil ||
+                            (gm.DominationZones[_domTargetZone].ownerTeam == _entity.TeamId && !gm.DominationZones[_domTargetZone].contested && gm.DominationZones[_domTargetZone].progress >= 0.98f))
+                        {
+                            float bestScore = float.MinValue;
+                            int bestZ = (_entity.CombatantIndex + _domTargetZone + 1) % 3;
+                            for (int z = 0; z < 3; z++)
+                            {
+                                var dz = gm.DominationZones[z];
+                                float sc = 0f;
+                                if (dz.ownerTeam != _entity.TeamId) sc += 38f;
+                                else if (dz.contested) sc += 28f;
+                                else sc += 5f;
+                                if (((_entity.CombatantIndex + _tdmSpawnCycles) % 3) == z) sc += 16f;
+                                sc -= Vector2.Distance(myPos, dz.position) * 0.42f;
+                                sc += Random.Range(0f, 11f);
+                                if (sc > bestScore)
+                                {
+                                    bestScore = sc;
+                                    bestZ = z;
+                                }
+                            }
+                            _domTargetZone = bestZ;
+                            _domZoneHoldUntil = Time.time + Random.Range(6.5f, 11f);
+                        }
+
+                        Vector2 goalZone = gm.DominationZones[_domTargetZone].position;
+                        Vector2 stepGoal = goalZone;
+                        if (!HasLineOfSight(myPos, goalZone) && gm.MapGenerator.TdmRouteNodes.Count > 0)
+                        {
+                            // Pick an unobstructed corridor junction that leads toward the target zone
+                            float curGoalDist = Vector2.Distance(myPos, goalZone);
+                            float bestNodeScore = float.MaxValue;
+                            for (int n = 0; n < gm.MapGenerator.TdmRouteNodes.Count; n++)
+                            {
+                                Vector2 node = gm.MapGenerator.TdmRouteNodes[n];
+                                float dToNode = Vector2.Distance(myPos, node);
+                                if (dToNode < 2.4f) continue;
+                                float dNodeToGoal = Vector2.Distance(node, goalZone);
+                                if (dNodeToGoal < curGoalDist + 6f && HasLineOfSight(myPos, node))
+                                {
+                                    float ns = dNodeToGoal + dToNode * 0.55f;
+                                    if (ns < bestNodeScore)
+                                    {
+                                        bestNodeScore = ns;
+                                        stepGoal = node;
+                                    }
+                                }
+                            }
+                        }
+                        _moveTarget = stepGoal + Random.insideUnitCircle * 1.8f;
+                        _lootWaypointUntilTime = Time.time + Random.Range(1.8f, 3.0f);
+                        return;
                     }
-                    else if (r < 0.85f && gm.MapGenerator.TdmRouteNodes.Count > 0)
+
+                    // Standard TDM: patrol structured corridor lanes evenly so fights happen across Nord, Mitte, Süd & Zusatzgänge
+                    var lanes = gm.MapGenerator.TdmLanes;
+                    if (lanes != null && lanes.Count > 0)
                     {
+                        if (_tdmLaneIndex < 0 || _tdmLaneIndex >= lanes.Count)
+                        {
+                            _tdmLaneIndex = _tdmSpawnCycles == 0
+                                ? (_entity.CombatantIndex % lanes.Count)
+                                : Random.Range(0, lanes.Count);
+                            var initLane = lanes[_tdmLaneIndex];
+                            int bestIdx = 0;
+                            float bestD = float.MaxValue;
+                            for (int i = 0; i < initLane.Count; i++)
+                            {
+                                float d = Vector2.Distance(myPos, initLane[i]);
+                                if (d < bestD) { bestD = d; bestIdx = i; }
+                            }
+                            _tdmLaneDir = bestIdx <= initLane.Count / 2 ? 1 : -1;
+                            _tdmLaneStep = Mathf.Clamp(bestIdx + _tdmLaneDir, 0, initLane.Count - 1);
+                        }
+
+                        var lane = lanes[_tdmLaneIndex];
+                        if (lane.Count > 0)
+                        {
+                            if (_tdmLaneStep < 0 || _tdmLaneStep >= lane.Count || Vector2.Distance(myPos, lane[_tdmLaneStep]) < 2.8f)
+                            {
+                                _tdmLaneStep += _tdmLaneDir;
+                                if (_tdmLaneStep < 0 || _tdmLaneStep >= lane.Count)
+                                {
+                                    // Rotate into a fresh corridor or cross-cut lane upon reaching the end
+                                    _tdmLaneIndex = (_tdmLaneIndex + Random.Range(1, lanes.Count)) % lanes.Count;
+                                    var nextLane = lanes[_tdmLaneIndex];
+                                    int nearIdx = 0;
+                                    float bestD = float.MaxValue;
+                                    for (int i = 0; i < nextLane.Count; i++)
+                                    {
+                                        float d = Vector2.Distance(myPos, nextLane[i]);
+                                        if (d < bestD) { bestD = d; nearIdx = i; }
+                                    }
+                                    _tdmLaneDir = nearIdx <= nextLane.Count / 2 ? 1 : -1;
+                                    _tdmLaneStep = Mathf.Clamp(nearIdx + _tdmLaneDir, 0, nextLane.Count - 1);
+                                }
+                            }
+                            lane = lanes[_tdmLaneIndex];
+                            _moveTarget = lane[_tdmLaneStep] + Random.insideUnitCircle * 1.4f;
+                            _lootWaypointUntilTime = Time.time + Random.Range(2.0f, 3.4f);
+                            return;
+                        }
+                    }
+
+                    if (gm.MapGenerator.TdmRouteNodes.Count > 0)
                         _moveTarget = gm.MapGenerator.TdmRouteNodes[Random.Range(0, gm.MapGenerator.TdmRouteNodes.Count)] + Random.insideUnitCircle * 2.0f;
-                    }
-                    else if (gm.MapGenerator.TdmHomeSpawns.Count > 1)
-                    {
-                        int enemyTeam = Random.Range(0, gm.MapGenerator.TdmHomeSpawns.Count);
-                        if (enemyTeam == _entity.TeamId)
-                            enemyTeam = (enemyTeam + 1) % gm.MapGenerator.TdmHomeSpawns.Count;
-                        _moveTarget = gm.MapGenerator.TdmHomeSpawns[enemyTeam] + Random.insideUnitCircle * 3.2f;
-                    }
-                    _lootWaypointUntilTime = Time.time + Random.Range(3.0f, 5.5f);
+                    else
+                        _moveTarget = gm.MapGenerator.TdmCenter + Random.insideUnitCircle * 6.0f;
+                    _lootWaypointUntilTime = Time.time + Random.Range(2.6f, 4.5f);
                     return;
                 }
 

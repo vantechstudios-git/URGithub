@@ -477,16 +477,21 @@ namespace CircleRoyale
             if (list.Contains(idx))
             {
                 SetSelectedIndex(cat, idx);
+                SoundLibrary.PlayUi("crate_tick", 0.34f, 0.04f);
                 Save();
                 return true;
             }
 
             int price = GetOption(cat, idx).price;
-            if (Data.coins < price) return false;
+            if (Data.coins < price)
+            {
+                SoundLibrary.PlayUi("empty_click", 0.48f, 0.04f);
+                return false;
+            }
             Data.coins -= price;
             list.Add(idx);
             SetSelectedIndex(cat, idx);
-            SoundLibrary.Play2D("pickup", 0.62f, 0.04f);
+            SoundLibrary.PlayUi("pickup", 0.62f, 0.04f);
             Save();
             return true;
         }
@@ -573,12 +578,12 @@ namespace CircleRoyale
             {
                 refund = Mathf.Max(75, Mathf.RoundToInt(pick.option.price * 0.45f));
                 Data.coins += refund;
-                if (playSound) SoundLibrary.Play2D("ammo_pickup", 0.58f, 0.06f);
+                if (playSound) SoundLibrary.PlayUi("ammo_pickup", 0.58f, 0.06f);
             }
             else
             {
                 GetUnlockedList(pick.category).Add(pick.itemIndex);
-                if (playSound) SoundLibrary.Play2D("chest_open", 0.72f, 0.04f);
+                if (playSound) SoundLibrary.PlayUi("chest_open", 0.72f, 0.04f);
             }
 
             Save();
@@ -610,12 +615,12 @@ namespace CircleRoyale
                 int payout = stake * 2;
                 Data.coins += payout;
                 netDelta = stake;
-                SoundLibrary.Play2D("pickup", 0.65f, 0.05f);
+                SoundLibrary.PlayUi("pickup", 0.65f, 0.05f);
             }
             else
             {
                 netDelta = -stake;
-                SoundLibrary.Play2D("empty_click", 0.50f, 0.04f);
+                SoundLibrary.PlayUi("empty_click", 0.50f, 0.04f);
             }
             Save();
             return true;
@@ -635,7 +640,7 @@ namespace CircleRoyale
                 int payout = Mathf.RoundToInt(stake * 3.5f);
                 Data.coins += payout;
                 netDelta = payout - stake;
-                SoundLibrary.Play2D("chest_open", 0.76f, 0.03f);
+                SoundLibrary.PlayUi("chest_open", 0.76f, 0.03f);
             }
             else if (roll < 0.50f)
             {
@@ -643,13 +648,13 @@ namespace CircleRoyale
                 int payout = Mathf.RoundToInt(stake * 1.5f);
                 Data.coins += payout;
                 netDelta = payout - stake;
-                SoundLibrary.Play2D("pickup", 0.60f, 0.05f);
+                SoundLibrary.PlayUi("pickup", 0.60f, 0.05f);
             }
             else
             {
                 multTimes10 = 0;
                 netDelta = -stake;
-                SoundLibrary.Play2D("empty_click", 0.50f, 0.04f);
+                SoundLibrary.PlayUi("empty_click", 0.50f, 0.04f);
             }
             Save();
             return true;
@@ -659,14 +664,18 @@ namespace CircleRoyale
         {
             if (tier != 2 && tier != 3) return false;
             int price = tier == 3 ? Booster3xPrice : Booster2xPrice;
-            if (Data.coins < price) return false;
+            if (Data.coins < price)
+            {
+                SoundLibrary.PlayUi("empty_click", 0.48f, 0.04f);
+                return false;
+            }
 
             Data.coins -= price;
             if (tier == 3) Data.booster3xCharges++;
             else Data.booster2xCharges++;
 
             Data.activeBoosterTier = tier;
-            SoundLibrary.Play2D("pickup", 0.62f, 0.04f);
+            SoundLibrary.PlayUi("pickup", 0.62f, 0.04f);
             Save();
             return true;
         }
@@ -687,6 +696,7 @@ namespace CircleRoyale
             {
                 Data.activeBoosterTier = 0;
             }
+            SoundLibrary.PlayUi("crate_tick", 0.30f, 0.04f);
             Save();
         }
 

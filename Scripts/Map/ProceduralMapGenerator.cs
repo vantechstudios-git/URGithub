@@ -77,9 +77,12 @@ namespace CircleRoyale
         public List<RoadSegment> RoadSegments { get; } = new List<RoadSegment>();
         public List<Vector2> TreePositions { get; } = new List<Vector2>();
         public List<Vector2> Waypoints { get; } = new List<Vector2>();
+        public bool tdmDominationMode;
         public List<TdmSpawnZone> TdmSpawnZones { get; } = new List<TdmSpawnZone>();
         public List<Vector2> TdmHomeSpawns { get; } = new List<Vector2>();
         public List<Vector2> TdmRouteNodes { get; } = new List<Vector2>();
+        public List<List<Vector2>> TdmLanes { get; } = new List<List<Vector2>>();
+        public Vector2[] DominationZonePositions { get; private set; } = System.Array.Empty<Vector2>();
         public Vector2 TdmCenter { get; private set; }
 
         private float _tdmHalfW = 74f;
@@ -129,6 +132,8 @@ namespace CircleRoyale
             TdmSpawnZones.Clear();
             TdmHomeSpawns.Clear();
             TdmRouteNodes.Clear();
+            TdmLanes.Clear();
+            DominationZonePositions = System.Array.Empty<Vector2>();
             TdmCenter = Vector2.zero;
             _treeCanopies.Clear();
             _biomes.Clear();
@@ -567,7 +572,7 @@ namespace CircleRoyale
             float w = fourTeam ? 20f : 18f;
             float h = fourTeam ? 20f : 15f;
             PlazaRects.Add(new Rect(-w * 0.5f, -h * 0.5f, w, h));
-            Pois.Add(new PoiZone { name = "MITTE", type = PoiType.City, center = c, radius = 11f });
+            Pois.Add(new PoiZone { name = tdmDominationMode ? "ZONE B" : "MITTE", type = PoiType.City, center = c, radius = 11f });
 
             CreateTiledBox("TdmCenterPlaza", c, new Vector2(w, h), ProceduralAssetFactory.StoneTileFloorSprite, new Color(0.28f, 0.30f, 0.35f), -44, false);
             CreateTiledBox("TdmCenterInner", c, new Vector2(9.5f, 9.5f), ProceduralAssetFactory.ConcretePlazaTileSprite, new Color(0.23f, 0.26f, 0.32f), -43, false);
@@ -706,6 +711,46 @@ namespace CircleRoyale
             BuildTdmCornerFlipZone(-1, "SO-FLANKBASIS", new Vector2(38.5f, -20f));
             BuildTdmCornerFlipZone(-1, "SW-FLANKBASIS", new Vector2(-38.5f, -20f));
             BuildTdmCornerFlipZone(-1, "NO-FLANKBASIS", new Vector2(38.5f, 20f));
+
+            // Structured 3-Lane + Cross-Cut Patrol Paths so bots fight across ALL corridors
+            TdmLanes.Add(new List<Vector2>
+            {
+                new Vector2(-38.5f, 20f), new Vector2(-28.5f, 22f), new Vector2(-19.5f, 22f),
+                new Vector2(0f, 22f), new Vector2(19.5f, 22f), new Vector2(28.5f, 22f), new Vector2(38.5f, 20f)
+            }); // Nord-Gang
+            TdmLanes.Add(new List<Vector2>
+            {
+                new Vector2(-32f, 0f), new Vector2(-20.25f, 0f), new Vector2(0f, 0f),
+                new Vector2(20.25f, 0f), new Vector2(32f, 0f)
+            }); // Mitte-Gang
+            TdmLanes.Add(new List<Vector2>
+            {
+                new Vector2(-38.5f, -20f), new Vector2(-28.5f, -22f), new Vector2(-19.5f, -22f),
+                new Vector2(0f, -22f), new Vector2(19.5f, -22f), new Vector2(28.5f, -22f), new Vector2(38.5f, -20f)
+            }); // Süd-Gang
+            TdmLanes.Add(new List<Vector2>
+            {
+                new Vector2(-32f, 0f), new Vector2(-20.25f, 0f), new Vector2(-20.25f, 22f),
+                new Vector2(0f, 22f), new Vector2(0f, 0f), new Vector2(0f, -22f), new Vector2(-20.25f, -22f)
+            }); // West-Zusatzgänge Rotation
+            TdmLanes.Add(new List<Vector2>
+            {
+                new Vector2(32f, 0f), new Vector2(20.25f, 0f), new Vector2(20.25f, -22f),
+                new Vector2(0f, -22f), new Vector2(0f, 0f), new Vector2(0f, 22f), new Vector2(20.25f, 22f)
+            }); // Ost-Zusatzgänge Rotation
+
+            // A (NW Outpost on Nord-Gang), B (Mitte), C (SE Outpost on Süd-Gang)
+            DominationZonePositions = new[]
+            {
+                new Vector2(-19.5f, 22f),
+                new Vector2(0f, 0f),
+                new Vector2(19.5f, -22f)
+            };
+            if (tdmDominationMode)
+            {
+                Pois.Add(new PoiZone { name = "ZONE A", type = PoiType.Outpost, center = DominationZonePositions[0], radius = 8f });
+                Pois.Add(new PoiZone { name = "ZONE C", type = PoiType.Outpost, center = DominationZonePositions[2], radius = 8f });
+            }
         }
 
         private void BuildTdm4TeamArena()
@@ -815,6 +860,14 @@ namespace CircleRoyale
                     TdmRouteNodes.Add(new Vector2(sx * 18f, sy * 18f));
                 }
             }
+
+            // Structured 4-Team Corridors (Outer Flanks, Cardinal Lanes, Diagonals)
+            TdmLanes.Add(new List<Vector2> { new Vector2(-41f, 41f), new Vector2(-22f, 47.5f), new Vector2(0f, 43f), new Vector2(22f, 47.5f), new Vector2(41f, 41f) });
+            TdmLanes.Add(new List<Vector2> { new Vector2(-41f, -41f), new Vector2(-22f, -47.5f), new Vector2(0f, -43f), new Vector2(22f, -47.5f), new Vector2(41f, -41f) });
+            TdmLanes.Add(new List<Vector2> { new Vector2(-43f, 0f), new Vector2(-19f, 0f), new Vector2(0f, 0f), new Vector2(19f, 0f), new Vector2(43f, 0f) });
+            TdmLanes.Add(new List<Vector2> { new Vector2(0f, 43f), new Vector2(0f, 19f), new Vector2(0f, 0f), new Vector2(0f, -19f), new Vector2(0f, -43f) });
+            TdmLanes.Add(new List<Vector2> { new Vector2(-41f, 41f), new Vector2(-22f, 22f), new Vector2(0f, 0f), new Vector2(22f, -22f), new Vector2(41f, -41f) });
+            TdmLanes.Add(new List<Vector2> { new Vector2(-41f, -41f), new Vector2(-22f, -22f), new Vector2(0f, 0f), new Vector2(22f, 22f), new Vector2(41f, 41f) });
         }
 
         private void BuildTdm2TeamBase(int teamId, string label, Vector2 center, float forwardDirX, Color teamCol)

@@ -406,6 +406,45 @@ namespace CircleRoyale
                         255);
                     DrawDot(WorldToPix(sp.position.x), WorldToPix(sp.position.y), 3, col32);
                 }
+
+                // Zonenkontrolle (A / B / C) live capture rings
+                if (GameManager.Instance.IsDominationMode)
+                {
+                    var domZones = GameManager.Instance.DominationZones;
+                    float contestPulse = 0.5f + 0.5f * Mathf.Sin(Time.time * 10f);
+                    for (int z = 0; z < domZones.Length; z++)
+                    {
+                        var dz = domZones[z];
+                        int zx = WorldToPix(dz.position.x);
+                        int zy = WorldToPix(dz.position.y);
+                        Color baseCol = dz.ownerTeam >= 0
+                            ? GameManager.GetTdmTeamColor(dz.ownerTeam)
+                            : new Color(0.72f, 0.78f, 0.86f);
+                        if (dz.contested)
+                            baseCol = Color.Lerp(baseCol, new Color(1f, 0.78f, 0.20f), contestPulse);
+                        Color32 ringCol = new Color32(
+                            (byte)Mathf.Clamp(Mathf.RoundToInt(baseCol.r * 255f), 0, 255),
+                            (byte)Mathf.Clamp(Mathf.RoundToInt(baseCol.g * 255f), 0, 255),
+                            (byte)Mathf.Clamp(Mathf.RoundToInt(baseCol.b * 255f), 0, 255),
+                            255);
+                        DrawRing(zx, zy, 5, ringCol);
+                        DrawRing(zx, zy, 4, ringCol);
+
+                        if (dz.capturingTeam >= 0 && dz.progress > 0.04f && dz.ownerTeam != dz.capturingTeam)
+                        {
+                            Color capC = GameManager.GetTdmTeamColor(dz.capturingTeam);
+                            DrawDot(zx, zy, 2, new Color32(
+                                (byte)Mathf.Clamp(Mathf.RoundToInt(capC.r * 255f), 0, 255),
+                                (byte)Mathf.Clamp(Mathf.RoundToInt(capC.g * 255f), 0, 255),
+                                (byte)Mathf.Clamp(Mathf.RoundToInt(capC.b * 255f), 0, 255),
+                                255));
+                        }
+                        else if (dz.ownerTeam >= 0)
+                        {
+                            DrawDot(zx, zy, 2, ringCol);
+                        }
+                    }
+                }
             }
 
             // Local Player & Teammate markers (+ Recon UAV Enemy Radar in TDM)
@@ -462,6 +501,24 @@ namespace CircleRoyale
                 for (int dx = -r; dx <= r; dx++)
                 {
                     if (dx * dx + dy * dy > r * r) continue;
+                    int x = cx + dx;
+                    int y = cy + dy;
+                    if (x >= 0 && x < Res && y >= 0 && y < Res)
+                        _workPixels[y * Res + x] = col;
+                }
+            }
+        }
+
+        private void DrawRing(int cx, int cy, int r, Color32 col)
+        {
+            int rInSq = Mathf.Max(0, (r - 1) * (r - 1));
+            int rOutSq = r * r + r;
+            for (int dy = -r; dy <= r; dy++)
+            {
+                for (int dx = -r; dx <= r; dx++)
+                {
+                    int dSq = dx * dx + dy * dy;
+                    if (dSq < rInSq || dSq > rOutSq) continue;
                     int x = cx + dx;
                     int y = cy + dy;
                     if (x >= 0 && x < Res && y >= 0 && y < Res)

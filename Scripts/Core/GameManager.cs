@@ -11,6 +11,8 @@ namespace CircleRoyale
         public const int FfaMatchPlayers = 24;
         public const int TdmMatchPlayers = 24;
         public const int TdmKillTarget = 140;
+        public const int DominationScoreTarget = 200;
+        public const float DominationZoneRadius = 5.0f;
 
         public struct SquadPing
         {
@@ -21,6 +23,16 @@ namespace CircleRoyale
             public int teamId;
         }
 
+        public struct DominationZoneState
+        {
+            public string label;
+            public Vector2 position;
+            public int ownerTeam;      // -1 neutral, 0 Blau, 1 Rot
+            public int capturingTeam;  // -1 none, 0 Blau, 1 Rot
+            public float progress;     // 0..1
+            public bool contested;
+        }
+
         public GameState State { get; private set; } = GameState.Lobby;
         public bool IsLobbyDemo { get; private set; }
         public bool IsShootingRange { get; private set; }
@@ -28,10 +40,21 @@ namespace CircleRoyale
         public bool SelectedFfaMode { get; private set; }
         public int TdmTeamCount { get; private set; }
         public int SelectedTdmTeamCount { get; private set; }
+        public bool IsDominationMode { get; private set; }
+        public bool SelectedDominationMode { get; private set; }
         public bool IsTdmMode => TdmTeamCount > 0;
+        public int TdmVictoryTarget => IsDominationMode ? DominationScoreTarget : TdmKillTarget;
         public int[] TdmTeamKills { get; } = new int[4];
         public float[] TdmTeamUavUntil { get; } = new float[4];
+        public DominationZoneState[] DominationZones { get; } = new DominationZoneState[3];
         public Transform MatchRoot => _matchRoot;
+
+        private readonly SpriteRenderer[] _domFloorSr = new SpriteRenderer[3];
+        private readonly SpriteRenderer[] _domRingSr = new SpriteRenderer[3];
+        private readonly SpriteRenderer[] _domProgSr = new SpriteRenderer[3];
+        private readonly TextMesh[] _domLabelTm = new TextMesh[3];
+        private float _domScoreTickTimer;
+        private float _domNetSyncTimer;
 
         public bool IsTdmTeamUavActive(int teamId) =>
             IsTdmMode && teamId >= 0 && teamId < TdmTeamUavUntil.Length && Time.time < TdmTeamUavUntil[teamId];
@@ -226,13 +249,15 @@ namespace CircleRoyale
             }
             bool wasFfa = IsFfaMode;
             int wasTdm = TdmTeamCount;
+            bool wasDom = IsDominationMode;
             ReturnToLobby();
             StartMatch(
                 PlayerPrefs.GetString("CR_PlayerName", "Spieler"),
                 SelectedDifficulty,
                 SelectedTeamMode,
                 wasFfa,
-                wasTdm);
+                wasTdm,
+                wasDom);
         }
 
         private void StartLobbyDemo()
@@ -241,6 +266,7 @@ namespace CircleRoyale
             IsLobbyDemo = true;
             IsFfaMode = false;
             TdmTeamCount = 0;
+            IsDominationMode = false;
             AudioListener.volume = PlayerPrefs.GetFloat("CR_Volume", 1f); // SoundLibrary mutes demo SFX so Lobby music stays audible
             State = GameState.Generating;
 
@@ -253,6 +279,7 @@ namespace CircleRoyale
             MapGenerator.disableChests = false;
             MapGenerator.denseFfaLayout = false;
             MapGenerator.tdmTeamCount = 0;
+            MapGenerator.tdmDominationMode = false;
             MapGenerator.GenerateMap();
             StormZone.StopZone();
             FogOfWar?.SetFogActive(false);
@@ -301,7 +328,7 @@ namespace CircleRoyale
         private int _syncedHumanTeamIndex = -1;
         private ulong[] _syncedClientIds;
 
-        public void StartMatch(string playerName, BotDifficulty difficulty = BotDifficulty.Normal, TeamMode teamMode = TeamMode.Solo, bool isFfa = false, int tdmTeams = 0)
+        public void StartMatch(string playerName, BotDifficulty difficulty = BotDifficulty.Normal, TeamMode teamMode = TeamMode.Solo, bool isFfa = false, int tdmTeams = 0, bool isDomination = false)
         {
             if (NetSession != null && NetSession.Role == NetSessionRole.Client) return;
             ItemCustomizationSystem.ClearMatchOverride();
@@ -309,10 +336,12 @@ namespace CircleRoyale
             CosmeticShopSystem.CommitMatchBetForMatchStart();
             IsLobbyDemo = false;
             IsShootingRange = false;
-            int clampedTdm = (tdmTeams == 2 || tdmTeams == 4) ? tdmTeams : 0;
+            IsDominationMode = isDomination;
+            SelectedDominationMode = isDomination;
+            int clampedTdm = isDomination ? 2 : ((tdmTeams == 2 || tdmTeams == 4) ? tdmTeams : 0);
             TdmTeamCount = clampedTdm;
-            SelectedTdmTeamCount = clampedTdm;
-            IsFfaMode = clampedTdm == 0 && isFfa;
+            SelectedTdmTeamCount = isDomination ? 0 : clampedTdm;
+            IsFfaMode = !isDomination && clampedTdm == 0 && isFfa;
             SelectedFfaMode = IsFfaMode;
             _localEndScreenShown = false;
             Music?.ResetMatchTracks();
@@ -352,17 +381,19 @@ namespace CircleRoyale
             _transitionCoroutine = StartCoroutine(DropInTransitionRoutine(playerName));
         }
 
-        public void StartClientMatchFromSync(int mapSeed, BotDifficulty difficulty, TeamMode teamMode, int humanTeamIndex, ulong[] clientIds, bool isFfa = false, int tdmTeams = 0)
+        public void StartClientMatchFromSync(int mapSeed, BotDifficulty difficulty, TeamMode teamMode, int humanTeamIndex, ulong[] clientIds, bool isFfa = false, int tdmTeams = 0, bool isDomination = false)
         {
             if (NetSession == null || NetSession.Role != NetSessionRole.Client) return;
             CosmeticShopSystem.ClearLastEarnedCoins();
             CosmeticShopSystem.CommitMatchBetForMatchStart();
             IsLobbyDemo = false;
             IsShootingRange = false;
-            int clampedTdm = (tdmTeams == 2 || tdmTeams == 4) ? tdmTeams : 0;
+            IsDominationMode = isDomination;
+            SelectedDominationMode = isDomination;
+            int clampedTdm = isDomination ? 2 : ((tdmTeams == 2 || tdmTeams == 4) ? tdmTeams : 0);
             TdmTeamCount = clampedTdm;
-            SelectedTdmTeamCount = clampedTdm;
-            IsFfaMode = clampedTdm == 0 && isFfa;
+            SelectedTdmTeamCount = isDomination ? 0 : clampedTdm;
+            IsFfaMode = !isDomination && clampedTdm == 0 && isFfa;
             SelectedFfaMode = IsFfaMode;
             _localEndScreenShown = false;
             Music?.ResetMatchTracks();
@@ -408,6 +439,7 @@ namespace CircleRoyale
                 MapGenerator.disableChests = true;
                 MapGenerator.denseFfaLayout = true;
                 MapGenerator.tdmTeamCount = IsTdmMode ? TdmTeamCount : 0;
+                MapGenerator.tdmDominationMode = IsDominationMode;
             }
             else
             {
@@ -419,12 +451,15 @@ namespace CircleRoyale
                 MapGenerator.disableChests = false;
                 MapGenerator.denseFfaLayout = false;
                 MapGenerator.tdmTeamCount = 0;
+                MapGenerator.tdmDominationMode = false;
             }
             for (int t = 0; t < _tdmActiveBaseIndex.Length; t++) _tdmActiveBaseIndex[t] = t;
             _lastTdmFlipAnnounceTime = -99f;
 
             int seed = (NetSession != null && NetSession.Role != NetSessionRole.Offline) ? NetSession.SyncedMapSeed : -1;
             MapGenerator.GenerateMap(seed);
+            if (IsDominationMode)
+                InitializeDominationZones();
             LagComp?.ClearHistory();
             if (isArena)
                 StormZone.StopZone();
@@ -436,7 +471,7 @@ namespace CircleRoyale
             SpawnAll50Players(playerName, dropDuration);
 #if UNITY_RELAY_ENABLED
             if (NetSession != null && NetSession.Role == NetSessionRole.Host && RelayMatchSync.Instance != null)
-                RelayMatchSync.Instance.StartMatchClientRpc(seed, (int)SelectedDifficulty, (int)SelectedTeamMode, _syncedHumanTeamIndex, _syncedClientIds, IsFfaMode, TdmTeamCount);
+                RelayMatchSync.Instance.StartMatchClientRpc(seed, (int)SelectedDifficulty, (int)SelectedTeamMode, _syncedHumanTeamIndex, _syncedClientIds, IsFfaMode, TdmTeamCount, IsDominationMode);
 #endif
             FogOfWar.Initialize(LocalPlayer.transform);
             FogOfWar.SetFogActive(true);
@@ -454,9 +489,11 @@ namespace CircleRoyale
                     cam.orthographicSize = 11.5f;
                 }
                 UI.ShowGameplay(LocalPlayer);
-                UI.PushKillFeed(IsTdmMode
-                    ? $"TEAM DEATHMATCH ({TdmTeamCount} Teams) — Erstes Team mit {TdmKillTarget} Kills gewinnt!"
-                    : "FFA ENDLOS — Alle gegen alle! Schnapp dir Waffen vom Boden!");
+                UI.PushKillFeed(IsDominationMode
+                    ? $"ZONENKONTROLLE (A / B / C) — Erobere Zonen bis {DominationScoreTarget} Punkte!"
+                    : (IsTdmMode
+                        ? $"TEAM DEATHMATCH ({TdmTeamCount} Teams) — Erstes Team mit {TdmKillTarget} Kills gewinnt!"
+                        : "FFA ENDLOS — Alle gegen alle! Schnapp dir Waffen vom Boden!"));
                 _ffaLootCheckTimer = 2.0f;
                 State = GameState.Playing;
                 _transitionCoroutine = null;
@@ -560,6 +597,13 @@ namespace CircleRoyale
             ActiveSquadPings.Clear();
             System.Array.Clear(TdmTeamKills, 0, TdmTeamKills.Length);
             System.Array.Clear(TdmTeamUavUntil, 0, TdmTeamUavUntil.Length);
+            System.Array.Clear(DominationZones, 0, DominationZones.Length);
+            System.Array.Clear(_domFloorSr, 0, _domFloorSr.Length);
+            System.Array.Clear(_domRingSr, 0, _domRingSr.Length);
+            System.Array.Clear(_domProgSr, 0, _domProgSr.Length);
+            System.Array.Clear(_domLabelTm, 0, _domLabelTm.Length);
+            _domScoreTickTimer = 0f;
+            _domNetSyncTimer = 0f;
             SpectateTarget = null;
             LocalPlayer = null;
             _nextSupplyDropTimer = 50f;
@@ -747,7 +791,8 @@ namespace CircleRoyale
         public void NotifyTeamAlert(CharacterEntity alerter, Vector2 enemyPos)
         {
             if (alerter == null) return;
-            const float alertRadiusSq = 30f * 30f;
+            // Tighter alert radius in TDM so bots fighting in one lane don't drag distant teammates across walls
+            float alertRadiusSq = IsTdmMode ? (13f * 13f) : (30f * 30f);
             for (int i = 0; i < AllCombatants.Count; i++)
             {
                 var c = AllCombatants[i];
@@ -817,10 +862,17 @@ namespace CircleRoyale
                 LocalRespawnSecondsLeft = Mathf.Max(0f, LocalRespawnSecondsLeft - Time.deltaTime);
 
             if (IsShootingRange) return;
+
+            if (IsDominationMode)
+                UpdateDominationVisuals();
+
             if (NetSession != null && NetSession.Role == NetSessionRole.Client) return;
 
             if (IsFfaMode || IsTdmMode)
             {
+                if (IsDominationMode)
+                    UpdateDominationZonesSimulation();
+
                 _ffaLootCheckTimer -= Time.deltaTime;
                 if (_ffaLootCheckTimer <= 0f)
                 {
@@ -891,7 +943,7 @@ namespace CircleRoyale
                     teamId = sender.TeamId
                 });
                 SpawnSquadPingVisual(worldPos, label, col);
-                SoundLibrary.Play2D("shield_hit", 0.32f, 0.28f);
+                SoundLibrary.PlayUi("shield_hit", 0.32f, 0.28f);
             }
 
             // Alert own Squad Bots!
@@ -953,8 +1005,12 @@ namespace CircleRoyale
 
             IsLobbyDemo = false;
             IsShootingRange = true;
+            IsFfaMode = false;
+            TdmTeamCount = 0;
+            IsDominationMode = false;
             ItemCustomizationSystem.ClearMatchOverride();
             MapGenerator.tdmTeamCount = 0;
+            MapGenerator.tdmDominationMode = false;
             _localEndScreenShown = false;
             AudioListener.volume = PlayerPrefs.GetFloat("CR_Volume", 1f);
             State = GameState.Playing;
@@ -1158,6 +1214,257 @@ namespace CircleRoyale
                 TdmTeamKills[i] = Mathf.Max(0, scores[i]);
         }
 
+        public void ApplyNetworkDominationZones(sbyte[] owners, byte[] progressPct, byte contestedMask)
+        {
+            if (!IsDominationMode || owners == null || progressPct == null) return;
+            for (int i = 0; i < 3; i++)
+            {
+                DominationZones[i].ownerTeam = owners[i];
+                DominationZones[i].progress = Mathf.Clamp01(progressPct[i] / 100f);
+                DominationZones[i].contested = (contestedMask & (1 << i)) != 0;
+            }
+            UpdateDominationVisuals();
+        }
+
+        private void InitializeDominationZones()
+        {
+            string[] labels = { "A", "B", "C" };
+            var pts = MapGenerator.DominationZonePositions;
+            for (int i = 0; i < 3; i++)
+            {
+                Vector2 pos = (pts != null && i < pts.Length) ? pts[i] : Vector2.zero;
+                DominationZones[i] = new DominationZoneState
+                {
+                    label = labels[i],
+                    position = pos,
+                    ownerTeam = -1,
+                    capturingTeam = -1,
+                    progress = 0f,
+                    contested = false
+                };
+
+                GameObject root = new GameObject($"DomZone_{labels[i]}");
+                root.transform.SetParent(_matchRoot);
+                root.transform.position = pos;
+
+                float diameter = DominationZoneRadius * 2f;
+                GameObject floorGo = new GameObject("Floor");
+                floorGo.transform.SetParent(root.transform, false);
+                floorGo.transform.localScale = new Vector3(diameter * 1.15f, diameter * 1.15f, 1f);
+                var fSr = floorGo.AddComponent<SpriteRenderer>();
+                fSr.sprite = ProceduralAssetFactory.SoftGlowSprite;
+                fSr.sortingOrder = -29;
+                _domFloorSr[i] = fSr;
+
+                GameObject ringGo = new GameObject("OuterRing");
+                ringGo.transform.SetParent(root.transform, false);
+                ringGo.transform.localScale = new Vector3(diameter, diameter, 1f);
+                var rSr = ringGo.AddComponent<SpriteRenderer>();
+                rSr.sprite = ProceduralAssetFactory.CircleOutlineSprite;
+                rSr.sortingOrder = -28;
+                _domRingSr[i] = rSr;
+
+                GameObject progGo = new GameObject("ProgRing");
+                progGo.transform.SetParent(root.transform, false);
+                progGo.transform.localScale = Vector3.zero;
+                var pSr = progGo.AddComponent<SpriteRenderer>();
+                pSr.sprite = ProceduralAssetFactory.CircleOutlineSprite;
+                pSr.sortingOrder = -27;
+                _domProgSr[i] = pSr;
+
+                GameObject lblGo = new GameObject("Label");
+                lblGo.transform.SetParent(root.transform, false);
+                lblGo.transform.localPosition = new Vector3(0f, DominationZoneRadius + 0.65f, 0f);
+                lblGo.transform.localScale = new Vector3(0.11f, 0.11f, 1f);
+                var tm = lblGo.AddComponent<TextMesh>();
+                tm.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+                tm.fontSize = 48;
+                tm.fontStyle = FontStyle.Bold;
+                tm.alignment = TextAlignment.Center;
+                tm.anchor = TextAnchor.MiddleCenter;
+                tm.text = labels[i];
+                var mr = lblGo.GetComponent<MeshRenderer>();
+                if (mr != null) mr.sortingOrder = 50;
+                _domLabelTm[i] = tm;
+            }
+            UpdateDominationVisuals();
+        }
+
+        private void UpdateDominationZonesSimulation()
+        {
+            if (!IsDominationMode || State != GameState.Playing) return;
+
+            bool dirtySync = false;
+            float rSq = DominationZoneRadius * DominationZoneRadius;
+
+            for (int z = 0; z < 3; z++)
+            {
+                var zone = DominationZones[z];
+                int c0 = 0, c1 = 0;
+                for (int i = 0; i < AllCombatants.Count; i++)
+                {
+                    var c = AllCombatants[i];
+                    if (c == null || !c.IsAlive || c.IsDowned || c.IsDropping) continue;
+                    if (((Vector2)c.transform.position - zone.position).sqrMagnitude <= rSq)
+                    {
+                        if (c.TeamId == 0) c0++;
+                        else if (c.TeamId == 1) c1++;
+                    }
+                }
+
+                bool wasContested = zone.contested;
+                if (c0 > 0 && c1 > 0)
+                {
+                    zone.contested = true;
+                }
+                else
+                {
+                    zone.contested = false;
+                    int capTeam = c0 > 0 ? 0 : (c1 > 0 ? 1 : -1);
+                    int capCount = Mathf.Max(c0, c1);
+                    if (capTeam >= 0)
+                    {
+                        float speed = 0.21f + 0.06f * Mathf.Min(3, capCount - 1);
+                        if (zone.ownerTeam == capTeam)
+                        {
+                            zone.capturingTeam = capTeam;
+                            if (zone.progress < 1f)
+                                zone.progress = Mathf.Min(1f, zone.progress + speed * 1.4f * Time.deltaTime);
+                        }
+                        else if (zone.ownerTeam >= 0)
+                        {
+                            // Neutralize enemy zone first
+                            zone.capturingTeam = capTeam;
+                            zone.progress -= speed * Time.deltaTime;
+                            if (zone.progress <= 0f)
+                            {
+                                zone.ownerTeam = -1;
+                                zone.progress = 0f;
+                                dirtySync = true;
+                                UI.PushKillFeed($"Zone {zone.label} wurde neutralisiert!");
+                            }
+                        }
+                        else
+                        {
+                            // Neutral -> capture for capTeam (reset progress if opposing team had partial progress)
+                            if (zone.capturingTeam >= 0 && zone.capturingTeam != capTeam && zone.progress > 0f)
+                            {
+                                zone.progress -= speed * 1.3f * Time.deltaTime;
+                                if (zone.progress <= 0f)
+                                {
+                                    zone.progress = 0f;
+                                    zone.capturingTeam = capTeam;
+                                }
+                            }
+                            else
+                            {
+                                zone.capturingTeam = capTeam;
+                                zone.progress += speed * Time.deltaTime;
+                                if (zone.progress >= 1f)
+                                {
+                                    zone.progress = 1f;
+                                    zone.ownerTeam = capTeam;
+                                    dirtySync = true;
+                                    string capMsg = $"{GetTdmTeamName(capTeam)} erobert Zone {zone.label}!";
+                                    UI.PushKillFeed(capMsg);
+                                    if (LocalPlayer != null && LocalPlayer.TeamId == capTeam)
+                                        SoundLibrary.PlayUi("pickup", 0.62f, 0.03f);
+#if UNITY_RELAY_ENABLED
+                                    if (NetSession != null && NetSession.Role == NetSessionRole.Host)
+                                        RelayMatchSync.Instance?.BroadcastKillFeed(capMsg, AliveCount);
+#endif
+                                }
+                            }
+                        }
+                    }
+                    else if (zone.ownerTeam < 0 && zone.progress > 0f)
+                    {
+                        zone.progress = Mathf.Max(0f, zone.progress - 0.06f * Time.deltaTime);
+                        if (zone.progress <= 0f) zone.capturingTeam = -1;
+                    }
+                }
+
+                if (zone.contested != wasContested) dirtySync = true;
+                DominationZones[z] = zone;
+            }
+
+            // Held zones award continuous domination points
+            _domScoreTickTimer += Time.deltaTime;
+            if (_domScoreTickTimer >= 1.15f)
+            {
+                _domScoreTickTimer -= 1.15f;
+                for (int z = 0; z < 3; z++)
+                {
+                    int owner = DominationZones[z].ownerTeam;
+                    if (owner >= 0 && owner < 2)
+                    {
+                        TdmTeamKills[owner]++;
+                        dirtySync = true;
+                    }
+                }
+
+                for (int t = 0; t < 2; t++)
+                {
+                    if (TdmTeamKills[t] >= DominationScoreTarget)
+                    {
+#if UNITY_RELAY_ENABLED
+                        if (NetSession != null && NetSession.Role == NetSessionRole.Host)
+                            RelayMatchSync.Instance?.BroadcastTdmScores(TdmTeamKills);
+#endif
+                        EndTdmMatch(t);
+                        return;
+                    }
+                }
+            }
+
+#if UNITY_RELAY_ENABLED
+            _domNetSyncTimer += Time.deltaTime;
+            if (NetSession != null && NetSession.Role == NetSessionRole.Host && (dirtySync || _domNetSyncTimer >= 0.25f))
+            {
+                _domNetSyncTimer = 0f;
+                RelayMatchSync.Instance?.BroadcastTdmScores(TdmTeamKills);
+            }
+#else
+            _ = dirtySync;
+#endif
+        }
+
+        private void UpdateDominationVisuals()
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                var z = DominationZones[i];
+                Color col = z.ownerTeam >= 0 ? GetTdmTeamColor(z.ownerTeam) : new Color(0.72f, 0.76f, 0.84f);
+                if (z.contested)
+                {
+                    float pulse = 0.5f + 0.5f * Mathf.Sin(Time.time * 10f);
+                    col = Color.Lerp(col, new Color(1f, 0.78f, 0.20f), pulse);
+                }
+
+                if (_domFloorSr[i] != null)
+                    _domFloorSr[i].color = new Color(col.r, col.g, col.b, z.ownerTeam >= 0 ? 0.22f : 0.14f);
+                if (_domRingSr[i] != null)
+                    _domRingSr[i].color = new Color(col.r, col.g, col.b, 0.90f);
+                if (_domProgSr[i] != null)
+                {
+                    float s = DominationZoneRadius * 2f * Mathf.Clamp01(z.progress);
+                    _domProgSr[i].transform.localScale = new Vector3(s, s, 1f);
+                    Color pCol = (z.ownerTeam < 0 && z.capturingTeam >= 0) ? GetTdmTeamColor(z.capturingTeam) : col;
+                    _domProgSr[i].color = new Color(pCol.r, pCol.g, pCol.b, 0.75f);
+                }
+                if (_domLabelTm[i] != null)
+                {
+                    if (z.contested)
+                        _domLabelTm[i].text = $"{z.label}  [UMKÄMPFT]";
+                    else if (z.progress > 0.02f && z.progress < 0.99f)
+                        _domLabelTm[i].text = $"{z.label}  {Mathf.RoundToInt(z.progress * 100f)}%";
+                    else
+                        _domLabelTm[i].text = z.label;
+                    _domLabelTm[i].color = col;
+                }
+            }
+        }
+
         public void ReportElimination(CharacterEntity victim, CharacterEntity killer, bool stormDeath)
         {
             if (State != GameState.Playing && State != GameState.Defeat) return;
@@ -1202,7 +1509,7 @@ namespace CircleRoyale
 
             if (IsTdmMode)
             {
-                if (killer != null && killer != victim && !killer.IsSameTeam(victim) && killer.TeamId >= 0 && killer.TeamId < TdmTeamCount)
+                if (!IsDominationMode && killer != null && killer != victim && !killer.IsSameTeam(victim) && killer.TeamId >= 0 && killer.TeamId < TdmTeamCount)
                     TdmTeamKills[killer.TeamId]++;
 
                 string tdmMsg = killer != null && killer != victim
@@ -1213,10 +1520,11 @@ namespace CircleRoyale
                 if (NetSession != null && NetSession.Role == NetSessionRole.Host)
                 {
                     RelayMatchSync.Instance?.BroadcastKillFeed(tdmMsg, AliveCount);
-                    RelayMatchSync.Instance?.BroadcastTdmScores(TdmTeamKills);
+                    if (!IsDominationMode)
+                        RelayMatchSync.Instance?.BroadcastTdmScores(TdmTeamKills);
                 }
 #endif
-                if (killer != null && killer.TeamId >= 0 && killer.TeamId < TdmTeamCount && TdmTeamKills[killer.TeamId] >= TdmKillTarget)
+                if (!IsDominationMode && killer != null && killer.TeamId >= 0 && killer.TeamId < TdmTeamCount && TdmTeamKills[killer.TeamId] >= TdmKillTarget)
                 {
                     EndTdmMatch(killer.TeamId);
                     return;

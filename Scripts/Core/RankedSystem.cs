@@ -146,7 +146,7 @@ namespace CircleRoyale
             }
             if (d.tierIndex > d.highestTierIndex) d.highestTierIndex = d.tierIndex;
             if (d.tierIndex > oldTier)
-                SoundLibrary.Play2D("rank_up", 0.65f, 0.0f);
+                SoundLibrary.PlayUi("rank_up", 0.65f, 0.0f);
             if (d.tierIndex >= 6) d.points = Mathf.Min(d.points, 100);
             if (d.points < 0) d.points = 0;
 
