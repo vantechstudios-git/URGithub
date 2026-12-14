@@ -120,6 +120,7 @@ namespace CircleRoyale
 
         private static int _committedBetAmount;
         private static int _committedBetGoal;
+        private static float _ffaCoinCarry;
         public static bool HasCommittedBet => _committedBetAmount > 0;
 
         public static void ClearLastEarnedCoins()
@@ -129,6 +130,7 @@ namespace CircleRoyale
             LastBetStake = 0;
             LastBetPayout = 0;
             LastBetWon = false;
+            _ffaCoinCarry = 0f;
         }
 
         public static readonly ShopColorOption[] Colors =
@@ -786,13 +788,62 @@ namespace CircleRoyale
             _committedBetGoal = 0;
         }
 
-        public static int AwardMatchCoins(bool victory, int kills, bool isRanked, int placement = 1, bool isTdmMode = false)
+        public static float GetBaseKillCoinsForDifficulty(BotDifficulty difficulty)
         {
-            int baseEarned = 15; // Match played
-            baseEarned += Mathf.Max(0, kills) * 8;
+            return difficulty switch
+            {
+                BotDifficulty.Entspannt => 2f,
+                BotDifficulty.Normal => 4f,
+                BotDifficulty.Mixed => 5f,
+                BotDifficulty.Schwitzer => 6f,
+                BotDifficulty.Pro => 8f,
+                BotDifficulty.Ranked => RankedSystem.CurrentTier switch
+                {
+                    RankedTier.Holz => 2f,
+                    RankedTier.Eisen => 3f,
+                    RankedTier.Silber => 5f,
+                    RankedTier.Gold => 7f,
+                    RankedTier.Kristall => 7f,
+                    _ => 8f
+                },
+                _ => 4f
+            };
+        }
+
+        public static float GetEffectiveKillCoinsPerKill(BotDifficulty difficulty, bool isTdmMode, bool isFfaMode)
+        {
+            float baseBr = GetBaseKillCoinsForDifficulty(difficulty);
+            float modeScale = isFfaMode ? 0.25f : (isTdmMode ? 0.50f : 1.0f);
+            float scaled = baseBr * modeScale;
+            if (difficulty == BotDifficulty.Ranked)
+                scaled += 1f;
+            return scaled;
+        }
+
+        public static int GrantFfaKillCoins(BotDifficulty difficulty)
+        {
+            float rate = GetEffectiveKillCoinsPerKill(difficulty, isTdmMode: false, isFfaMode: true);
+            _ffaCoinCarry += rate;
+            int grant = Mathf.FloorToInt(_ffaCoinCarry + 0.0001f);
+            if (grant > 0)
+            {
+                _ffaCoinCarry = Mathf.Max(0f, _ffaCoinCarry - grant);
+                AddCoins(grant);
+            }
+            return grant;
+        }
+
+        public static int AwardMatchCoins(bool victory, int kills, BotDifficulty difficulty, int placement = 1, bool isTdmMode = false)
+        {
+            bool isRanked = difficulty == BotDifficulty.Ranked;
+            int rankedFlatBonus = isRanked ? 1 : 0;
+
+            int baseEarned = 15 + rankedFlatBonus; // Match played
+            float perKill = GetEffectiveKillCoinsPerKill(difficulty, isTdmMode, isFfaMode: false);
+            baseEarned += Mathf.RoundToInt(Mathf.Max(0, kills) * perKill);
             if (victory)
             {
-                baseEarned += 45;
+                baseEarned += 45 + rankedFlatBonus;
                 if (isRanked)
                     baseEarned += 15 * ((int)RankedSystem.CurrentTier + 1);
             }

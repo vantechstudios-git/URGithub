@@ -571,7 +571,12 @@ namespace CircleRoyale
             {
                 if (_lobbyBrowserPanel != null) _lobbyBrowserPanel.SetActive(false);
                 if (_itemCustomPanel != null) _itemCustomPanel.SetActive(false);
-                _guidePanel.SetActive(!_guidePanel.activeSelf);
+                if (_guidePanel != null)
+                {
+                    bool nextActive = !_guidePanel.activeSelf;
+                    if (nextActive) _guidePanel.transform.SetAsLastSibling();
+                    _guidePanel.SetActive(nextActive);
+                }
             });
 
             BuildLobbyBrowserPanel();
@@ -616,6 +621,7 @@ namespace CircleRoyale
                 _teamBtnImgs[5].color = _selectedTdmTeams == 2 ? new Color(0.24f, 0.56f, 0.94f) : new Color(0.22f, 0.25f, 0.30f);
             if (_teamBtnImgs[6] != null)
                 _teamBtnImgs[6].color = _selectedTdmTeams == 4 ? new Color(0.68f, 0.34f, 0.90f) : new Color(0.22f, 0.25f, 0.30f);
+            RefreshDifficultyButtons();
         }
 
         private void SwitchSideTab(int tabIndex)
@@ -732,7 +738,7 @@ namespace CircleRoyale
             GameObject loadoutBox = CreateRoundedBox("LoadoutSummaryBg", _leftShopTabContent.transform, new Vector2(0f, -118f), new Vector2(274f, 68f), new Color(0.05f, 0.06f, 0.09f, 0.88f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.06f);
             _shopLoadoutSummaryText = CreateText("LoadoutSumTxt", loadoutBox.transform, Vector2.zero, new Vector2(260f, 60f), "", 10, FontStyle.Normal, new Color(0.78f, 0.84f, 0.90f), TextAnchor.MiddleCenter);
 
-            CreateText("CoinInfo", _leftShopTabContent.transform, new Vector2(0f, -180f), new Vector2(274f, 38f), "Coins: Match (+15) • Kill (+8) • Sieg (+45)\nRanked-Sieg (+15 bis +105)", 10, FontStyle.Normal, new Color(0.62f, 0.68f, 0.76f), TextAnchor.MiddleCenter);
+            CreateText("CoinInfo", _leftShopTabContent.transform, new Vector2(0f, -180f), new Vector2(274f, 38f), "Coins: Match (+15) • Sieg (+45) • Ranked (+1 überall)\nKills (BR): 2/4/5/6/8 (TDM 0.5x • FFA 0.25x)", 10, FontStyle.Normal, new Color(0.62f, 0.68f, 0.76f), TextAnchor.MiddleCenter);
 
             // ---------------------------------------------------------------
             // TAB 1: KISTEN & GAMBLING
@@ -1666,6 +1672,7 @@ namespace CircleRoyale
             if (_guidePanel != null) _guidePanel.SetActive(false);
             if (_itemCustomPanel != null) _itemCustomPanel.SetActive(false);
             NetworkSessionManager.Instance?.StartLanListener();
+            _lobbyBrowserPanel.transform.SetAsLastSibling();
             _lobbyBrowserPanel.SetActive(true);
             RefreshLobbyBrowserList();
         }
@@ -2022,14 +2029,25 @@ namespace CircleRoyale
             }
             if (_diffDescText != null)
             {
+                bool isTdm = _selectedTdmTeams > 0;
+                bool isFfa = !isTdm && _selectedFfaMode;
+                float killRate = CosmeticShopSystem.GetEffectiveKillCoinsPerKill(_selectedDifficulty, isTdm, isFfa);
+                bool isWhole = Mathf.Abs(killRate - Mathf.Round(killRate)) < 0.01f;
+                string rateStr = isWhole ? Mathf.RoundToInt(killRate).ToString() : killRate.ToString("0.##");
+                string coinWord = isWhole && Mathf.RoundToInt(killRate) == 1 ? "Coin" : "Coins";
+                string modeTag = isFfa ? " (FFA)" : (isTdm ? " (TDM)" : "");
+                string coinStr = _selectedDifficulty == BotDifficulty.Ranked
+                    ? $"{rateStr} {coinWord}/Kill{modeTag} (+1 Bonus)"
+                    : $"{rateStr} {coinWord}/Kill{modeTag}";
+
                 _diffDescText.text = _selectedDifficulty switch
                 {
-                    BotDifficulty.Entspannt => "Entspannt: Gemütliche Bots (Fortnite-Bot Niveau)",
-                    BotDifficulty.Normal => "Normal: Ausgewogene Gegner wie durchschnittliche Spieler",
-                    BotDifficulty.Schwitzer => "Schwitzer: Schnelle Reaktion & Taktik (ohne Aimbot)",
-                    BotDifficulty.Pro => "Pro: E-Sport-Niveau — Vorhalten, Cover-Peeking & Jiggle-Strafe",
-                    BotDifficulty.Mixed => "Mixed: Gemischte KI-Stärken (meist Entspannt–Schwitzer, selten Pro)",
-                    BotDifficulty.Ranked => $"Ranked ({RankedSystem.GetTierDisplayName(RankedSystem.CurrentTier)}): KI skaliert mit deinem Rang",
+                    BotDifficulty.Entspannt => $"Entspannt: Gemütliche Bots (Fortnite-Bot) • {coinStr}",
+                    BotDifficulty.Normal => $"Normal: Ausgewogene Gegner • {coinStr}",
+                    BotDifficulty.Schwitzer => $"Schwitzer: Schnelle Reaktion & Taktik • {coinStr}",
+                    BotDifficulty.Pro => $"Pro: E-Sport-Niveau (Vorhalten & Peeking) • {coinStr}",
+                    BotDifficulty.Mixed => $"Mixed: Meist Entspannt–Schwitzer, selten Pro • {coinStr}",
+                    BotDifficulty.Ranked => $"Ranked ({RankedSystem.GetTierDisplayName(RankedSystem.CurrentTier)}): KI nach Rang • {coinStr}",
                     _ => ""
                 };
             }
@@ -2615,8 +2633,11 @@ namespace CircleRoyale
         private System.Collections.IEnumerator LobbyFlyInRoutine()
         {
             if (_lobbyCardRt == null || _sidePanelRt == null) yield break;
-            // Hauptmenü liegt vorne, damit linkes & rechtes Panel darunter hervorfliegen können
+            // Hauptmenü liegt vorne vor linkem & rechtem Panel, Modals bleiben darüber
             _lobbyCardRt.SetAsLastSibling();
+            if (_guidePanel != null) _guidePanel.transform.SetAsLastSibling();
+            if (_lobbyBrowserPanel != null) _lobbyBrowserPanel.transform.SetAsLastSibling();
+            if (_itemCustomPanel != null) _itemCustomPanel.transform.SetAsLastSibling();
 
             Vector2 cardEnd = new Vector2(0f, 0f);
             Vector2 cardStart = new Vector2(0f, -720f);
@@ -3002,15 +3023,15 @@ namespace CircleRoyale
             _damageDirTimer = 0.85f;
         }
 
-        public void TriggerKillBanner(string victimName, int totalKills)
+        public void TriggerKillBanner(string victimName, int totalKills, int ffaCoinsEarned = 0)
         {
             if (_killBannerObj == null) return;
             _killBannerBg.color = new Color(0.10f, 0.11f, 0.15f, 0.94f);
             _killBannerTitleText.text = "ELIMINIERT!";
             _killBannerTitleText.color = new Color(1f, 0.82f, 0.24f);
             bool isFfa = GameManager.Instance != null && GameManager.Instance.IsFfaMode;
-            _killBannerSubText.text = isFfa
-                ? $"{victimName}  •  {totalKills} Kills  •  +2 Coins"
+            _killBannerSubText.text = (isFfa && ffaCoinsEarned > 0)
+                ? $"{victimName}  •  {totalKills} Kills  •  +{ffaCoinsEarned} {(ffaCoinsEarned == 1 ? "Coin" : "Coins")}"
                 : $"{victimName}  •  {totalKills} Kills";
             if (_killBannerCoroutine != null) StopCoroutine(_killBannerCoroutine);
             _killBannerCoroutine = StartCoroutine(KillBannerPopRoutine());

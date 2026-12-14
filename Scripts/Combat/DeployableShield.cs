@@ -53,11 +53,19 @@ namespace CircleRoyale
             _crackSr = crackObj.AddComponent<SpriteRenderer>();
             _crackSr.sortingLayerID = _sr.sortingLayerID;
             _crackSr.sortingOrder = _sr.sortingOrder + 1;
+            _crackSr.color = _isTesla ? new Color(0.84f, 0.98f, 1f, 0.95f) : Color.white;
+        }
+
+        private void ApplyCrackStage(int stage)
+        {
+            if (_crackSr == null || _sr == null) return;
+            _crackSr.sprite = ProceduralAssetFactory.GetDamageCrackSprite(stage);
             _crackSr.drawMode = SpriteDrawMode.Tiled;
             _crackSr.tileMode = SpriteTileMode.Continuous;
+            float sx = Mathf.Max(0.2f, transform.localScale.x);
+            float sy = Mathf.Max(0.2f, transform.localScale.y);
             Vector2 localSz = _sr.sprite != null ? (Vector2)_sr.sprite.bounds.size : Vector2.one;
-            _crackSr.size = new Vector2(Mathf.Max(0.25f, localSz.x * sx * 0.90f), Mathf.Max(0.18f, localSz.y * sy * 0.85f));
-            _crackSr.color = _isTesla ? new Color(0.84f, 0.98f, 1f, 0.95f) : Color.white;
+            _crackSr.size = new Vector2(Mathf.Max(0.25f, localSz.x * sx * 0.94f), Mathf.Max(0.18f, localSz.y * sy * 0.90f));
         }
 
         private void Update()
@@ -113,7 +121,7 @@ namespace CircleRoyale
                     if (_crackSr != null && newStage > _crackStage)
                     {
                         _crackStage = newStage;
-                        _crackSr.sprite = ProceduralAssetFactory.GetDamageCrackSprite(_crackStage);
+                        ApplyCrackStage(_crackStage);
                     }
                 }
 

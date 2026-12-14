@@ -145,8 +145,8 @@ namespace CircleRoyale
 
             if (tdmTeamCount == 2 || tdmTeamCount == 4)
             {
-                _tdmHalfW = 74f;
-                _tdmHalfH = tdmTeamCount == 2 ? 52f : 74f;
+                _tdmHalfW = tdmTeamCount == 2 ? 48f : 56f;
+                _tdmHalfH = tdmTeamCount == 2 ? 30f : 56f;
                 GenerateBiomes();
                 CreateTdmGroundAndBorders();
                 BuildTdmArenaLayout();
@@ -521,7 +521,7 @@ namespace CircleRoyale
             rightW.tag = "Wall";
 
             // 45-degree chamfered corners so corners never become dead traps
-            float bevelLen = 22f;
+            float bevelLen = tdmTeamCount == 2 ? 17f : 20f;
             Vector2[] cornerCenters =
             {
                 new Vector2(-_tdmHalfW + 3f, _tdmHalfH - 3f),
@@ -564,136 +564,148 @@ namespace CircleRoyale
         private void BuildTdmCenterArena(bool fourTeam)
         {
             Vector2 c = Vector2.zero;
-            float w = 30f;
-            float h = fourTeam ? 30f : 28f;
+            float w = fourTeam ? 20f : 18f;
+            float h = fourTeam ? 20f : 15f;
             PlazaRects.Add(new Rect(-w * 0.5f, -h * 0.5f, w, h));
-            Pois.Add(new PoiZone { name = "MITTE", type = PoiType.City, center = c, radius = 16f });
+            Pois.Add(new PoiZone { name = "MITTE", type = PoiType.City, center = c, radius = 11f });
 
             CreateTiledBox("TdmCenterPlaza", c, new Vector2(w, h), ProceduralAssetFactory.StoneTileFloorSprite, new Color(0.28f, 0.30f, 0.35f), -44, false);
-            CreateTiledBox("TdmCenterInner", c, new Vector2(14f, 14f), ProceduralAssetFactory.ConcretePlazaTileSprite, new Color(0.23f, 0.26f, 0.32f), -43, false);
-            GroundDecor("TdmCenterRingOuter", c, new Vector2(11.5f, 11.5f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.96f, 0.78f, 0.24f, 0.42f), -42);
-            GroundDecor("TdmCenterRingInner", c, new Vector2(5.2f, 5.2f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.32f, 0.86f, 1f, 0.45f), -42);
-            GroundGlow(c, 12f, new Color(0.98f, 0.74f, 0.20f, 0.16f));
+            CreateTiledBox("TdmCenterInner", c, new Vector2(9.5f, 9.5f), ProceduralAssetFactory.ConcretePlazaTileSprite, new Color(0.23f, 0.26f, 0.32f), -43, false);
+            GroundDecor("TdmCenterRingOuter", c, new Vector2(8.0f, 8.0f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.96f, 0.78f, 0.24f, 0.42f), -42);
+            GroundDecor("TdmCenterRingInner", c, new Vector2(3.8f, 3.8f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.32f, 0.86f, 1f, 0.45f), -42);
+            GroundGlow(c, 9.5f, new Color(0.98f, 0.74f, 0.20f, 0.16f));
 
-            // Four symmetrical L-shaped bunker cover bastions around Mitte (wide cardinal & diagonal entries)
+            // Four symmetrical L-shaped bunker cover bastions around Mitte (leaves center N/S & E/W cross-cuts clear)
             Color wallCol = new Color(0.32f, 0.35f, 0.40f);
-            float bx = 8.4f;
-            float by = fourTeam ? 8.4f : 7.6f;
+            float bx = fourTeam ? 6.0f : 5.4f;
+            float by = fourTeam ? 6.0f : 4.8f;
             for (int sx = -1; sx <= 1; sx += 2)
             {
                 for (int sy = -1; sy <= 1; sy += 2)
                 {
                     Vector2 corner = new Vector2(sx * bx, sy * by);
-                    CreateWallSegment(_mapRoot, corner + new Vector2(-sx * 2.1f, 0f), new Vector2(4.4f, 0.72f), wallCol, 760f, WallStyle.Bunker);
-                    CreateWallSegment(_mapRoot, corner + new Vector2(0f, -sy * 1.8f), new Vector2(0.72f, 3.8f), wallCol, 760f, WallStyle.Bunker);
-                    SpawnFurniture(_mapRoot, corner + new Vector2(-sx * 1.6f, -sy * 1.6f), new Vector2(1.4f, 1.4f), new Color(0.52f, 0.44f, 0.30f), 140f);
+                    CreateWallSegment(_mapRoot, corner + new Vector2(-sx * 1.3f, 0f), new Vector2(2.8f, 0.62f), wallCol, 760f, WallStyle.Bunker);
+                    CreateWallSegment(_mapRoot, corner + new Vector2(0f, -sy * 1.15f), new Vector2(0.62f, 2.5f), wallCol, 760f, WallStyle.Bunker);
+                    SpawnFurniture(_mapRoot, corner + new Vector2(-sx * 1.1f, -sy * 1.1f), new Vector2(1.1f, 1.1f), new Color(0.52f, 0.44f, 0.30f), 140f);
                 }
             }
 
             // Mid sandbag peek cover + risk/reward explosive barrels
             if (fourTeam)
             {
-                SpawnFurniture(_mapRoot, new Vector2(0f, 4.8f), new Vector2(3.2f, 0.9f), new Color(0.54f, 0.48f, 0.35f), 170f);
-                SpawnFurniture(_mapRoot, new Vector2(0f, -4.8f), new Vector2(3.2f, 0.9f), new Color(0.54f, 0.48f, 0.35f), 170f);
-                SpawnFurniture(_mapRoot, new Vector2(4.8f, 0f), new Vector2(0.9f, 3.2f), new Color(0.54f, 0.48f, 0.35f), 170f);
-                SpawnFurniture(_mapRoot, new Vector2(-4.8f, 0f), new Vector2(0.9f, 3.2f), new Color(0.54f, 0.48f, 0.35f), 170f);
+                SpawnFurniture(_mapRoot, new Vector2(0f, 3.5f), new Vector2(2.5f, 0.75f), new Color(0.54f, 0.48f, 0.35f), 170f);
+                SpawnFurniture(_mapRoot, new Vector2(0f, -3.5f), new Vector2(2.5f, 0.75f), new Color(0.54f, 0.48f, 0.35f), 170f);
+                SpawnFurniture(_mapRoot, new Vector2(3.5f, 0f), new Vector2(0.75f, 2.5f), new Color(0.54f, 0.48f, 0.35f), 170f);
+                SpawnFurniture(_mapRoot, new Vector2(-3.5f, 0f), new Vector2(0.75f, 2.5f), new Color(0.54f, 0.48f, 0.35f), 170f);
             }
             else
             {
-                SpawnFurniture(_mapRoot, new Vector2(0f, 4.6f), new Vector2(3.6f, 0.9f), new Color(0.54f, 0.48f, 0.35f), 170f);
-                SpawnFurniture(_mapRoot, new Vector2(0f, -4.6f), new Vector2(3.6f, 0.9f), new Color(0.54f, 0.48f, 0.35f), 170f);
+                SpawnFurniture(_mapRoot, new Vector2(0f, 3.1f), new Vector2(2.6f, 0.75f), new Color(0.54f, 0.48f, 0.35f), 170f);
+                SpawnFurniture(_mapRoot, new Vector2(0f, -3.1f), new Vector2(2.6f, 0.75f), new Color(0.54f, 0.48f, 0.35f), 170f);
             }
 
-            SpawnExplosiveBarrel(_mapRoot, new Vector2(11.4f, 0f));
-            SpawnExplosiveBarrel(_mapRoot, new Vector2(-11.4f, 0f));
-            SpawnExplosiveBarrel(_mapRoot, new Vector2(0f, 10.6f));
-            SpawnExplosiveBarrel(_mapRoot, new Vector2(0f, -10.6f));
+            float barrelR = fourTeam ? 8.2f : 7.4f;
+            SpawnExplosiveBarrel(_mapRoot, new Vector2(barrelR, 0f));
+            SpawnExplosiveBarrel(_mapRoot, new Vector2(-barrelR, 0f));
+            SpawnExplosiveBarrel(_mapRoot, new Vector2(0f, fourTeam ? barrelR : 6.4f));
+            SpawnExplosiveBarrel(_mapRoot, new Vector2(0f, fourTeam ? -barrelR : -6.4f));
 
-            SpawnLampPost(new Vector2(-12.5f, 11.5f), 5.5f);
-            SpawnLampPost(new Vector2(12.5f, 11.5f), 5.5f);
-            SpawnLampPost(new Vector2(-12.5f, -11.5f), 5.5f);
-            SpawnLampPost(new Vector2(12.5f, -11.5f), 5.5f);
+            float lampX = fourTeam ? 8.5f : 7.8f;
+            float lampY = fourTeam ? 8.5f : 6.5f;
+            SpawnLampPost(new Vector2(-lampX, lampY), 5.0f);
+            SpawnLampPost(new Vector2(lampX, lampY), 5.0f);
+            SpawnLampPost(new Vector2(-lampX, -lampY), 5.0f);
+            SpawnLampPost(new Vector2(lampX, -lampY), 5.0f);
 
             // Power loot in the center to reward controlling Mitte
             SpawnTdmPowerLootCluster(c);
             TdmRouteNodes.Add(c);
-            TdmRouteNodes.Add(new Vector2(0f, 12f));
-            TdmRouteNodes.Add(new Vector2(0f, -12f));
-            TdmRouteNodes.Add(new Vector2(12f, 0f));
-            TdmRouteNodes.Add(new Vector2(-12f, 0f));
+            float nodeDist = fourTeam ? 9.5f : 7.5f;
+            TdmRouteNodes.Add(new Vector2(0f, nodeDist));
+            TdmRouteNodes.Add(new Vector2(0f, -nodeDist));
+            TdmRouteNodes.Add(new Vector2(9.5f, 0f));
+            TdmRouteNodes.Add(new Vector2(-9.5f, 0f));
         }
 
         private void BuildTdm2TeamArena()
         {
-            // Two primary home bases (West vs East) + four corner flank/flip zones
-            Vector2 westCenter = new Vector2(-58f, 0f);
-            Vector2 eastCenter = new Vector2(58f, 0f);
+            // Compact CoD-style 3-Lane Map (West vs East) with narrow side cross-cuts ("kleine Zusatzgänge")
+            Vector2 westCenter = new Vector2(-40f, 0f);
+            Vector2 eastCenter = new Vector2(40f, 0f);
             BuildTdm2TeamBase(0, "TEAM BLAU", westCenter, 1f, new Color(0.24f, 0.62f, 0.96f));
             BuildTdm2TeamBase(1, "TEAM ROT", eastCenter, -1f, new Color(0.92f, 0.26f, 0.24f));
 
-            // 3 Primary East-West Routes + 3 North-South Cross Connectors
-            AddRoadSegment(new Vector2(-56f, 38f), new Vector2(56f, 38f), 5.4f);   // Nord-Route
-            AddRoadSegment(new Vector2(-58f, 0f), new Vector2(58f, 0f), 5.6f);     // Mitte-Route
-            AddRoadSegment(new Vector2(-56f, -38f), new Vector2(56f, -38f), 5.4f); // Süd-Route
+            // 3 Primary CoD Corridors (Nord-Gang, Mitte-Gang, Süd-Gang)
+            AddRoadSegment(new Vector2(-38f, 22f), new Vector2(38f, 22f), 4.6f);   // Nord-Gang
+            AddRoadSegment(new Vector2(-40f, 0f), new Vector2(40f, 0f), 4.8f);     // Mitte-Gang
+            AddRoadSegment(new Vector2(-38f, -22f), new Vector2(38f, -22f), 4.6f); // Süd-Gang
 
-            // Base feeder ramps to Nord & Süd routes
-            AddRoadSegment(westCenter, new Vector2(-56f, 38f), 4.6f);
-            AddRoadSegment(westCenter, new Vector2(-56f, -38f), 4.6f);
-            AddRoadSegment(eastCenter, new Vector2(56f, 38f), 4.6f);
-            AddRoadSegment(eastCenter, new Vector2(56f, -38f), 4.6f);
+            // Base feeder corridors to Nord & Süd lanes
+            AddRoadSegment(westCenter, new Vector2(-38.5f, 20f), 4.0f);
+            AddRoadSegment(westCenter, new Vector2(-38.5f, -20f), 4.0f);
+            AddRoadSegment(eastCenter, new Vector2(38.5f, 20f), 4.0f);
+            AddRoadSegment(eastCenter, new Vector2(38.5f, -20f), 4.0f);
 
-            // Cross-cut lane connectors
-            AddRoadSegment(new Vector2(-28f, -38f), new Vector2(-28f, 38f), 4.8f);
-            AddRoadSegment(new Vector2(28f, -38f), new Vector2(28f, 38f), 4.8f);
-            AddRoadSegment(new Vector2(0f, -38f), new Vector2(0f, 38f), 4.6f);
+            // Small Cross-Cut Side Alleys ("kleine Zusatzgänge") connecting the 3 lanes cleanly
+            AddRoadSegment(new Vector2(0f, -22f), new Vector2(0f, 22f), 3.6f);         // Center cross-cut (x = 0)
+            AddRoadSegment(new Vector2(-20.25f, -22f), new Vector2(-20.25f, 22f), 3.6f); // West flank cross-cut
+            AddRoadSegment(new Vector2(20.25f, -22f), new Vector2(20.25f, 22f), 3.6f);   // East flank cross-cut
 
-            // Nord-Route Central Depot + Süd-Route Central Bunker
-            Pois.Add(new PoiZone { name = "NORD-ROUTE", type = PoiType.MilitaryBase, center = new Vector2(0f, 38f), radius = 14f });
-            Pois.Add(new PoiZone { name = "SÜD-ROUTE", type = PoiType.BunkerComplex, center = new Vector2(0f, -38f), radius = 14f });
-            BuildTdmOpenPavilion("TdmNordDepot", new Vector2(0f, 38f), 14f, 10f, openN: false, openS: true, openW: true, openE: true, bunkerStyle: true, highTierLoot: true);
-            BuildTdmOpenPavilion("TdmSuedBunker", new Vector2(0f, -38f), 14f, 10f, openN: true, openS: false, openW: true, openE: true, bunkerStyle: false, highTierLoot: true);
+            // Nord-Gang Central Depot + Süd-Gang Central Bunker
+            Pois.Add(new PoiZone { name = "NORD-GANG", type = PoiType.MilitaryBase, center = new Vector2(0f, 22f), radius = 10f });
+            Pois.Add(new PoiZone { name = "SÜD-GANG", type = PoiType.BunkerComplex, center = new Vector2(0f, -22f), radius = 10f });
+            BuildTdmOpenPavilion("TdmNordDepot", new Vector2(0f, 22f), 10.5f, 6.5f, openN: false, openS: true, openW: true, openE: true, bunkerStyle: true, highTierLoot: true);
+            BuildTdmOpenPavilion("TdmSuedBunker", new Vector2(0f, -22f), 10.5f, 6.5f, openN: true, openS: false, openW: true, openE: true, bunkerStyle: false, highTierLoot: true);
 
-            // 4 Symmetric Inner Rock Massifs dividing Mitte from Nord/Süd while keeping cross-lanes clear
-            BuildTdmRockDivider("TdmDividerNW", new Vector2(-14f, 22.5f), new Vector2(13f, 8.5f));
-            BuildTdmRockDivider("TdmDividerNE", new Vector2(14f, 22.5f), new Vector2(13f, 8.5f));
-            BuildTdmRockDivider("TdmDividerSW", new Vector2(-14f, -22.5f), new Vector2(13f, 8.5f));
-            BuildTdmRockDivider("TdmDividerSE", new Vector2(14f, -22.5f), new Vector2(13f, 8.5f));
+            // Solid Lane Rock Dividers shaping 3 tight lanes + narrow cross-cut alleys at x = 0 (5.4u) and x = ±20.25 (5.1u)
+            BuildTdmRockDivider("TdmDividerNW_In", new Vector2(-10.2f, 11.5f), new Vector2(15.0f, 6.5f));
+            BuildTdmRockDivider("TdmDividerNE_In", new Vector2(10.2f, 11.5f), new Vector2(15.0f, 6.5f));
+            BuildTdmRockDivider("TdmDividerSW_In", new Vector2(-10.2f, -11.5f), new Vector2(15.0f, 6.5f));
+            BuildTdmRockDivider("TdmDividerSE_In", new Vector2(10.2f, -11.5f), new Vector2(15.0f, 6.5f));
 
-            // 4 Symmetric Outer Flank Outpost Buildings
-            BuildTdmOpenPavilion("TdmOutpostNW", new Vector2(-41f, 21f), 10f, 8f, openN: true, openS: true, openW: true, openE: true, bunkerStyle: false, highTierLoot: false);
-            BuildTdmOpenPavilion("TdmOutpostNE", new Vector2(41f, 21f), 10f, 8f, openN: true, openS: true, openW: true, openE: true, bunkerStyle: false, highTierLoot: false);
-            BuildTdmOpenPavilion("TdmOutpostSW", new Vector2(-41f, -21f), 10f, 8f, openN: true, openS: true, openW: true, openE: true, bunkerStyle: false, highTierLoot: false);
-            BuildTdmOpenPavilion("TdmOutpostSE", new Vector2(41f, -21f), 10f, 8f, openN: true, openS: true, openW: true, openE: true, bunkerStyle: false, highTierLoot: false);
+            BuildTdmRockDivider("TdmDividerNW_Out", new Vector2(-26.9f, 11.5f), new Vector2(8.2f, 6.5f));
+            BuildTdmRockDivider("TdmDividerNE_Out", new Vector2(26.9f, 11.5f), new Vector2(8.2f, 6.5f));
+            BuildTdmRockDivider("TdmDividerSW_Out", new Vector2(-26.9f, -11.5f), new Vector2(8.2f, 6.5f));
+            BuildTdmRockDivider("TdmDividerSE_Out", new Vector2(26.9f, -11.5f), new Vector2(8.2f, 6.5f));
 
-            // Mid-lane tactical cover bunkers & route checkpoints (symmetrical)
+            // 4 Symmetric Compact Flank Outpost Rooms aligned over the side cross-cuts (narrow CQB sightlines)
+            BuildTdmOpenPavilion("TdmOutpostNW", new Vector2(-19.5f, 22f), 7.2f, 5.2f, openN: true, openS: true, openW: true, openE: true, bunkerStyle: false, highTierLoot: false);
+            BuildTdmOpenPavilion("TdmOutpostNE", new Vector2(19.5f, 22f), 7.2f, 5.2f, openN: true, openS: true, openW: true, openE: true, bunkerStyle: false, highTierLoot: false);
+            BuildTdmOpenPavilion("TdmOutpostSW", new Vector2(-19.5f, -22f), 7.2f, 5.2f, openN: true, openS: true, openW: true, openE: true, bunkerStyle: false, highTierLoot: false);
+            BuildTdmOpenPavilion("TdmOutpostSE", new Vector2(19.5f, -22f), 7.2f, 5.2f, openN: true, openS: true, openW: true, openE: true, bunkerStyle: false, highTierLoot: false);
+
+            // Mid-lane & outer-lane tactical cover bunkers + route checkpoints (symmetrical)
             for (int sx = -1; sx <= 1; sx += 2)
             {
-                // Mid-lane forward cover at x = ±24
-                SpawnFurniture(_mapRoot, new Vector2(sx * 24f, 3.6f), new Vector2(1.1f, 3.4f), new Color(0.54f, 0.49f, 0.36f), 175f);
-                SpawnFurniture(_mapRoot, new Vector2(sx * 24f, -3.6f), new Vector2(1.1f, 3.4f), new Color(0.54f, 0.49f, 0.36f), 175f);
-                SpawnTdmBalancedPickups(new Vector2(sx * 24f, 0f), highTier: false);
+                // Mid-lane tactical peek cover at x = ±19 & ±28.5
+                SpawnFurniture(_mapRoot, new Vector2(sx * 19f, 2.8f), new Vector2(0.95f, 2.6f), new Color(0.54f, 0.49f, 0.36f), 175f);
+                SpawnFurniture(_mapRoot, new Vector2(sx * 19f, -2.8f), new Vector2(0.95f, 2.6f), new Color(0.54f, 0.49f, 0.36f), 175f);
+                SpawnTdmBalancedPickups(new Vector2(sx * 20.25f, 0f), highTier: false);
 
-                // Nord & Süd route checkpoint cover at x = ±28
+                // Nord & Süd lane choke crates + side-cut junction nodes
                 for (int sy = -1; sy <= 1; sy += 2)
                 {
-                    Vector2 cp = new Vector2(sx * 28f, sy * 38f);
-                    SpawnFurniture(_mapRoot, cp + new Vector2(0f, sy * 4.2f), new Vector2(3.8f, 1.1f), new Color(0.42f, 0.46f, 0.52f), 180f);
-                    SpawnStealthBush(cp + new Vector2(-sx * 4.5f, -sy * 4.0f), BiomeType.MossCavern);
-                    TdmRouteNodes.Add(cp);
+                    SpawnFurniture(_mapRoot, new Vector2(sx * 10.5f, sy * 22f), new Vector2(2.4f, 0.95f), new Color(0.42f, 0.46f, 0.52f), 180f);
+                    SpawnStealthBush(new Vector2(sx * 28.5f, sy * 23.5f), BiomeType.MossCavern);
+
+                    TdmRouteNodes.Add(new Vector2(sx * 20.25f, sy * 11.5f)); // Side cross-cut alley
+                    TdmRouteNodes.Add(new Vector2(sx * 20.25f, sy * 22f));   // Outpost junction
+                    TdmRouteNodes.Add(new Vector2(sx * 32.6f, sy * 11.5f));  // Base feeder cut
                 }
 
-                TdmRouteNodes.Add(new Vector2(sx * 28f, 0f));
-                TdmRouteNodes.Add(new Vector2(sx * 41f, 21f));
-                TdmRouteNodes.Add(new Vector2(sx * 41f, -21f));
+                TdmRouteNodes.Add(new Vector2(sx * 20.25f, 0f));
+                TdmRouteNodes.Add(new Vector2(sx * 28.5f, 0f));
             }
-            TdmRouteNodes.Add(new Vector2(0f, 38f));
-            TdmRouteNodes.Add(new Vector2(0f, -38f));
+            TdmRouteNodes.Add(new Vector2(0f, 11.5f));
+            TdmRouteNodes.Add(new Vector2(0f, -11.5f));
+            TdmRouteNodes.Add(new Vector2(0f, 22f));
+            TdmRouteNodes.Add(new Vector2(0f, -22f));
 
-            // 4 Corner Flank/Flip Spawn Zones (fallback if both primary home bases have heavy pressure)
-            BuildTdmCornerFlipZone(-1, "NW-FLANKBASIS", new Vector2(-56f, 38f));
-            BuildTdmCornerFlipZone(-1, "SO-FLANKBASIS", new Vector2(56f, -38f));
-            BuildTdmCornerFlipZone(-1, "SW-FLANKBASIS", new Vector2(-56f, -38f));
-            BuildTdmCornerFlipZone(-1, "NO-FLANKBASIS", new Vector2(56f, 38f));
+            // 4 Corner Flank/Flip Spawn Zones
+            BuildTdmCornerFlipZone(-1, "NW-FLANKBASIS", new Vector2(-38.5f, 20f));
+            BuildTdmCornerFlipZone(-1, "SO-FLANKBASIS", new Vector2(38.5f, -20f));
+            BuildTdmCornerFlipZone(-1, "SW-FLANKBASIS", new Vector2(-38.5f, -20f));
+            BuildTdmCornerFlipZone(-1, "NO-FLANKBASIS", new Vector2(38.5f, 20f));
         }
 
         private void BuildTdm4TeamArena()
@@ -708,111 +720,145 @@ namespace CircleRoyale
             string[] teamLabels = { "TEAM BLAU", "TEAM ROT", "TEAM GRÜN", "TEAM GOLD" };
             Vector2[] cornerCenters =
             {
-                new Vector2(-52f, 52f),  // Team 0: NW
-                new Vector2(52f, -52f),  // Team 1: SE
-                new Vector2(52f, 52f),   // Team 2: NE
-                new Vector2(-52f, -52f)  // Team 3: SW
+                new Vector2(-41f, 41f),  // Team 0: NW
+                new Vector2(41f, -41f),  // Team 1: SE
+                new Vector2(41f, 41f),   // Team 2: NE
+                new Vector2(-41f, -41f)  // Team 3: SW
             };
 
             for (int t = 0; t < 4; t++)
             {
                 BuildTdm4TeamCornerBase(t, teamLabels[t], cornerCenters[t], teamCols[t]);
-                AddRoadSegment(cornerCenters[t], Vector2.zero, 5.2f); // Diagonal push route straight to Mitte
+                AddRoadSegment(cornerCenters[t], Vector2.zero, 4.6f); // Diagonal push corridors straight to Mitte
             }
 
-            // 4 Cardinal Flank Bastions + Outer Ring Route
+            // 4 Cardinal Flank Bastions + Cardinal Cross-Corridors + Inner & Outer Ring Routes ("mehr Gänge")
             Vector2[] cardCenters =
             {
-                new Vector2(0f, 56f),   // Nord
-                new Vector2(0f, -56f),  // Süd
-                new Vector2(56f, 0f),   // Ost
-                new Vector2(-56f, 0f)   // West
+                new Vector2(0f, 43f),   // Nord
+                new Vector2(0f, -43f),  // Süd
+                new Vector2(43f, 0f),   // Ost
+                new Vector2(-43f, 0f)   // West
             };
             string[] cardLabels = { "NORD-BASTION", "SÜD-BASTION", "OST-DEPOT", "WEST-WACHE" };
 
-            // Outer ring road connecting corners via cardinal bastions
-            AddRoadSegment(cornerCenters[0], cardCenters[0], 5.0f);
-            AddRoadSegment(cardCenters[0], cornerCenters[2], 5.0f);
-            AddRoadSegment(cornerCenters[2], cardCenters[2], 5.0f);
-            AddRoadSegment(cardCenters[2], cornerCenters[1], 5.0f);
-            AddRoadSegment(cornerCenters[1], cardCenters[1], 5.0f);
-            AddRoadSegment(cardCenters[1], cornerCenters[3], 5.0f);
-            AddRoadSegment(cornerCenters[3], cardCenters[3], 5.0f);
-            AddRoadSegment(cardCenters[3], cornerCenters[0], 5.0f);
+            // Cardinal cross-corridors straight through Mitte
+            AddRoadSegment(cardCenters[0], cardCenters[1], 4.4f);
+            AddRoadSegment(cardCenters[2], cardCenters[3], 4.4f);
 
-            // Inner cardinal lanes from bastions toward Mitte around dividers
+            // Inner ring connector corridor around Mitte
+            AddRoadSegment(new Vector2(-18f, 18f), new Vector2(18f, 18f), 3.8f);
+            AddRoadSegment(new Vector2(18f, 18f), new Vector2(18f, -18f), 3.8f);
+            AddRoadSegment(new Vector2(18f, -18f), new Vector2(-18f, -18f), 3.8f);
+            AddRoadSegment(new Vector2(-18f, -18f), new Vector2(-18f, 18f), 3.8f);
+
+            // Outer ring road connecting corners via cardinal bastions
+            AddRoadSegment(cornerCenters[0], cardCenters[0], 4.4f);
+            AddRoadSegment(cardCenters[0], cornerCenters[2], 4.4f);
+            AddRoadSegment(cornerCenters[2], cardCenters[2], 4.4f);
+            AddRoadSegment(cardCenters[2], cornerCenters[1], 4.4f);
+            AddRoadSegment(cornerCenters[1], cardCenters[1], 4.4f);
+            AddRoadSegment(cardCenters[1], cornerCenters[3], 4.4f);
+            AddRoadSegment(cornerCenters[3], cardCenters[3], 4.4f);
+            AddRoadSegment(cardCenters[3], cornerCenters[0], 4.4f);
+
             for (int c = 0; c < 4; c++)
             {
                 Vector2 card = cardCenters[c];
-                Pois.Add(new PoiZone { name = cardLabels[c], type = PoiType.Outpost, center = card, radius = 14f });
-                BuildTdmOpenPavilion($"TdmCard_{c}", card, 12f, 10f, openN: true, openS: true, openW: true, openE: true, bunkerStyle: true, highTierLoot: true);
+                Pois.Add(new PoiZone { name = cardLabels[c], type = PoiType.Outpost, center = card, radius = 11f });
+                BuildTdmOpenPavilion($"TdmCard_{c}", card, 10.2f, 8.2f, openN: true, openS: true, openW: true, openE: true, bunkerStyle: true, highTierLoot: true);
                 BuildTdmCornerFlipZone(-1, cardLabels[c], card);
                 TdmRouteNodes.Add(card);
             }
 
-            // 4 Symmetric Cavern Rock Dividers separating diagonal routes & outer cardinal bastions
-            BuildTdmRockDivider("TdmDivN", new Vector2(0f, 32f), new Vector2(12f, 7.5f));
-            BuildTdmRockDivider("TdmDivS", new Vector2(0f, -32f), new Vector2(12f, 7.5f));
-            BuildTdmRockDivider("TdmDivE", new Vector2(32f, 0f), new Vector2(7.5f, 12f));
-            BuildTdmRockDivider("TdmDivW", new Vector2(-32f, 0f), new Vector2(7.5f, 12f));
-
-            // Mid-diagonal cover clusters at (±28, ±28)
+            // 8 Inner Quadrant Rock Dividers creating cardinal corridors, diagonal lanes, and inner ring cross-cuts
             for (int sx = -1; sx <= 1; sx += 2)
             {
                 for (int sy = -1; sy <= 1; sy += 2)
                 {
-                    Vector2 midDiag = new Vector2(sx * 28f, sy * 28f);
-                    SpawnFurniture(_mapRoot, midDiag + new Vector2(-sx * 3.2f, sy * 3.2f), new Vector2(2.6f, 1.1f), new Color(0.54f, 0.49f, 0.36f), 170f);
-                    SpawnFurniture(_mapRoot, midDiag + new Vector2(sx * 3.2f, -sy * 3.2f), new Vector2(1.1f, 2.6f), new Color(0.54f, 0.49f, 0.36f), 170f);
-                    SpawnStealthBush(midDiag + new Vector2(-sx * 6f, -sy * 2f), BiomeType.MossCavern);
+                    BuildTdmRockDivider($"TdmDivA_{sx}_{sy}", new Vector2(sx * 11.5f, sy * 28.5f), new Vector2(8.5f, 5.5f));
+                    BuildTdmRockDivider($"TdmDivB_{sx}_{sy}", new Vector2(sx * 28.5f, sy * 11.5f), new Vector2(5.5f, 8.5f));
+                }
+            }
+
+            // 4 Outer Flank Divider Blocks splitting perimeter flank paths into dual alleys
+            BuildTdmRockDivider("TdmOutDiv_NW", new Vector2(-22f, 43f), new Vector2(7.5f, 4.5f));
+            BuildTdmRockDivider("TdmOutDiv_NE", new Vector2(22f, 43f), new Vector2(7.5f, 4.5f));
+            BuildTdmRockDivider("TdmOutDiv_SW", new Vector2(-22f, -43f), new Vector2(7.5f, 4.5f));
+            BuildTdmRockDivider("TdmOutDiv_SE", new Vector2(22f, -43f), new Vector2(7.5f, 4.5f));
+            BuildTdmRockDivider("TdmOutDiv_WN", new Vector2(-43f, 22f), new Vector2(4.5f, 7.5f));
+            BuildTdmRockDivider("TdmOutDiv_WS", new Vector2(-43f, -22f), new Vector2(4.5f, 7.5f));
+            BuildTdmRockDivider("TdmOutDiv_EN", new Vector2(43f, 22f), new Vector2(4.5f, 7.5f));
+            BuildTdmRockDivider("TdmOutDiv_ES", new Vector2(43f, -22f), new Vector2(4.5f, 7.5f));
+
+            // Cardinal mid-lane cover crates + route nodes
+            TdmRouteNodes.Add(new Vector2(0f, 19f));
+            TdmRouteNodes.Add(new Vector2(0f, -19f));
+            TdmRouteNodes.Add(new Vector2(19f, 0f));
+            TdmRouteNodes.Add(new Vector2(-19f, 0f));
+            SpawnFurniture(_mapRoot, new Vector2(0f, 21f), new Vector2(2.6f, 0.9f), new Color(0.45f, 0.48f, 0.54f), 175f);
+            SpawnFurniture(_mapRoot, new Vector2(0f, -21f), new Vector2(2.6f, 0.9f), new Color(0.45f, 0.48f, 0.54f), 175f);
+            SpawnFurniture(_mapRoot, new Vector2(21f, 0f), new Vector2(0.9f, 2.6f), new Color(0.45f, 0.48f, 0.54f), 175f);
+            SpawnFurniture(_mapRoot, new Vector2(-21f, 0f), new Vector2(0.9f, 2.6f), new Color(0.45f, 0.48f, 0.54f), 175f);
+
+            // Mid-diagonal cover clusters at (±22, ±22) + inner ring nodes
+            for (int sx = -1; sx <= 1; sx += 2)
+            {
+                for (int sy = -1; sy <= 1; sy += 2)
+                {
+                    Vector2 midDiag = new Vector2(sx * 22f, sy * 22f);
+                    SpawnFurniture(_mapRoot, midDiag + new Vector2(-sx * 2.4f, sy * 2.4f), new Vector2(2.2f, 0.9f), new Color(0.54f, 0.49f, 0.36f), 170f);
+                    SpawnFurniture(_mapRoot, midDiag + new Vector2(sx * 2.4f, -sy * 2.4f), new Vector2(0.9f, 2.2f), new Color(0.54f, 0.49f, 0.36f), 170f);
+                    SpawnStealthBush(midDiag + new Vector2(-sx * 4.5f, -sy * 1.5f), BiomeType.MossCavern);
                     SpawnTdmBalancedPickups(midDiag, highTier: false);
                     TdmRouteNodes.Add(midDiag);
+                    TdmRouteNodes.Add(new Vector2(sx * 18f, sy * 18f));
                 }
             }
         }
 
         private void BuildTdm2TeamBase(int teamId, string label, Vector2 center, float forwardDirX, Color teamCol)
         {
-            PlazaRects.Add(new Rect(center.x - 10f, center.y - 16f, 20f, 32f));
-            Pois.Add(new PoiZone { name = label, type = PoiType.Outpost, center = center, radius = 15f });
+            PlazaRects.Add(new Rect(center.x - 6.5f, center.y - 12f, 13f, 24f));
+            Pois.Add(new PoiZone { name = label, type = PoiType.Outpost, center = center, radius = 12f });
 
-            CreateTiledBox($"BasePad_{teamId}", center, new Vector2(18f, 30f), ProceduralAssetFactory.ConcretePlazaTileSprite, new Color(0.25f, 0.27f, 0.32f), -44, false);
-            GroundDecor($"BaseEmblem_{teamId}", center, new Vector2(11f, 11f), ProceduralAssetFactory.CircleOutlineSprite, new Color(teamCol.r, teamCol.g, teamCol.b, 0.48f), -42);
-            GroundGlow(center, 15f, new Color(teamCol.r, teamCol.g, teamCol.b, 0.22f));
+            CreateTiledBox($"BasePad_{teamId}", center, new Vector2(13f, 24f), ProceduralAssetFactory.ConcretePlazaTileSprite, new Color(0.25f, 0.27f, 0.32f), -44, false);
+            GroundDecor($"BaseEmblem_{teamId}", center, new Vector2(8.5f, 8.5f), ProceduralAssetFactory.CircleOutlineSprite, new Color(teamCol.r, teamCol.g, teamCol.b, 0.48f), -42);
+            GroundGlow(center, 11f, new Color(teamCol.r, teamCol.g, teamCol.b, 0.22f));
 
-            // Forward protective cover walls facing arena (3 wide open exits: N, Mid, S)
+            // Forward protective cover walls facing arena (3 clean exits into Nord, Mitte, Süd)
             Color wallCol = Color.Lerp(new Color(0.30f, 0.32f, 0.36f), teamCol, 0.22f);
-            float frontX = center.x + forwardDirX * 9.5f;
-            CreateWallSegment(_mapRoot, new Vector2(frontX, 7.5f), new Vector2(0.8f, 6.0f), wallCol, 850f, WallStyle.Bunker);
-            CreateWallSegment(_mapRoot, new Vector2(frontX, -7.5f), new Vector2(0.8f, 6.0f), wallCol, 850f, WallStyle.Bunker);
-            SpawnFurniture(_mapRoot, center + new Vector2(forwardDirX * 4.5f, 0f), new Vector2(1.0f, 3.6f), new Color(0.54f, 0.49f, 0.36f), 190f);
-            SpawnLampPost(center + new Vector2(-forwardDirX * 5f, 12f), 6f);
-            SpawnLampPost(center + new Vector2(-forwardDirX * 5f, -12f), 6f);
+            float frontX = center.x + forwardDirX * 5.8f;
+            CreateWallSegment(_mapRoot, new Vector2(frontX, 5.5f), new Vector2(0.70f, 4.4f), wallCol, 850f, WallStyle.Bunker);
+            CreateWallSegment(_mapRoot, new Vector2(frontX, -5.5f), new Vector2(0.70f, 4.4f), wallCol, 850f, WallStyle.Bunker);
+            SpawnFurniture(_mapRoot, center + new Vector2(forwardDirX * 3.2f, 0f), new Vector2(0.9f, 2.8f), new Color(0.54f, 0.49f, 0.36f), 190f);
+            SpawnLampPost(center + new Vector2(-forwardDirX * 3.8f, 9.5f), 5.5f);
+            SpawnLampPost(center + new Vector2(-forwardDirX * 3.8f, -9.5f), 5.5f);
 
             var pads = new Vector2[12];
             for (int i = 0; i < 12; i++)
             {
                 int col = i / 6;
                 int row = i % 6;
-                float px = center.x - forwardDirX * (3.2f + col * 3.8f);
-                float py = Mathf.Lerp(-11.5f, 11.5f, row / 5f);
+                float px = center.x - forwardDirX * (2.4f + col * 3.0f);
+                float py = Mathf.Lerp(-9.2f, 9.2f, row / 5f);
                 pads[i] = new Vector2(px, py);
             }
 
             TdmHomeSpawns.Add(center);
             TdmSpawnZones.Add(new TdmSpawnZone { defaultTeamId = teamId, label = label, center = center, pads = pads });
-            SpawnTdmBalancedPickups(center + new Vector2(forwardDirX * 6.5f, 4.5f), highTier: false);
-            SpawnTdmBalancedPickups(center + new Vector2(forwardDirX * 6.5f, -4.5f), highTier: false);
+            SpawnTdmBalancedPickups(center + new Vector2(forwardDirX * 4.5f, 3.6f), highTier: false);
+            SpawnTdmBalancedPickups(center + new Vector2(forwardDirX * 4.5f, -3.6f), highTier: false);
         }
 
         private void BuildTdm4TeamCornerBase(int teamId, string label, Vector2 center, Color teamCol)
         {
-            PlazaRects.Add(new Rect(center.x - 10f, center.y - 10f, 20f, 20f));
-            Pois.Add(new PoiZone { name = label, type = PoiType.Outpost, center = center, radius = 14f });
+            PlazaRects.Add(new Rect(center.x - 8f, center.y - 8f, 16f, 16f));
+            Pois.Add(new PoiZone { name = label, type = PoiType.Outpost, center = center, radius = 11f });
 
-            CreateTiledBox($"BasePad_{teamId}", center, new Vector2(18f, 18f), ProceduralAssetFactory.ConcretePlazaTileSprite, new Color(0.25f, 0.27f, 0.32f), -44, false);
-            GroundDecor($"BaseEmblem_{teamId}", center, new Vector2(10f, 10f), ProceduralAssetFactory.CircleOutlineSprite, new Color(teamCol.r, teamCol.g, teamCol.b, 0.50f), -42);
-            GroundGlow(center, 14f, new Color(teamCol.r, teamCol.g, teamCol.b, 0.24f));
+            CreateTiledBox($"BasePad_{teamId}", center, new Vector2(15f, 15f), ProceduralAssetFactory.ConcretePlazaTileSprite, new Color(0.25f, 0.27f, 0.32f), -44, false);
+            GroundDecor($"BaseEmblem_{teamId}", center, new Vector2(8.5f, 8.5f), ProceduralAssetFactory.CircleOutlineSprite, new Color(teamCol.r, teamCol.g, teamCol.b, 0.50f), -42);
+            GroundGlow(center, 11f, new Color(teamCol.r, teamCol.g, teamCol.b, 0.24f));
 
             Vector2 toCenter = (-center).normalized;
             float sx = -Mathf.Sign(center.x); // points toward x=0
@@ -820,36 +866,36 @@ namespace CircleRoyale
             Color wallCol = Color.Lerp(new Color(0.30f, 0.32f, 0.36f), teamCol, 0.22f);
 
             // Protective angled forward cover leaving clean exits toward diagonal lane and both outer flanks
-            CreateWallSegment(_mapRoot, center + new Vector2(sx * 7.8f, sy * 1.5f), new Vector2(0.75f, 5.2f), wallCol, 850f, WallStyle.Bunker);
-            CreateWallSegment(_mapRoot, center + new Vector2(sx * 1.5f, sy * 7.8f), new Vector2(5.2f, 0.75f), wallCol, 850f, WallStyle.Bunker);
-            SpawnFurniture(_mapRoot, center + toCenter * 4.5f, new Vector2(2.2f, 1.2f), new Color(0.54f, 0.49f, 0.36f), 190f);
-            SpawnLampPost(center - toCenter * 5.8f, 6f);
+            CreateWallSegment(_mapRoot, center + new Vector2(sx * 6.4f, sy * 1.4f), new Vector2(0.70f, 4.4f), wallCol, 850f, WallStyle.Bunker);
+            CreateWallSegment(_mapRoot, center + new Vector2(sx * 1.4f, sy * 6.4f), new Vector2(4.4f, 0.70f), wallCol, 850f, WallStyle.Bunker);
+            SpawnFurniture(_mapRoot, center + toCenter * 3.8f, new Vector2(2.0f, 1.0f), new Color(0.54f, 0.49f, 0.36f), 190f);
+            SpawnLampPost(center - toCenter * 4.8f, 5.5f);
 
             var pads = new Vector2[8];
             for (int i = 0; i < 8; i++)
             {
                 int col = i % 4;
                 int row = i / 4;
-                pads[i] = center + new Vector2(-sx * (1.2f + row * 3.4f), (col - 1.5f) * 3.8f);
+                pads[i] = center + new Vector2(-sx * (1.0f + row * 2.8f), (col - 1.5f) * 3.2f);
             }
 
             TdmHomeSpawns.Add(center);
             TdmSpawnZones.Add(new TdmSpawnZone { defaultTeamId = teamId, label = label, center = center, pads = pads });
-            SpawnTdmBalancedPickups(center + toCenter * 7.2f, highTier: false);
+            SpawnTdmBalancedPickups(center + toCenter * 5.8f, highTier: false);
         }
 
         private void BuildTdmCornerFlipZone(int defaultTeamId, string label, Vector2 center)
         {
-            CreateTiledBox($"FlipPad_{label}", center, new Vector2(11f, 9f), ProceduralAssetFactory.StoneTileFloorSprite, new Color(0.28f, 0.30f, 0.34f, 0.90f), -44, false);
-            SpawnFurniture(_mapRoot, center + new Vector2(0f, 3.2f), new Vector2(2.8f, 0.9f), new Color(0.50f, 0.44f, 0.32f), 160f);
-            SpawnFurniture(_mapRoot, center + new Vector2(0f, -3.2f), new Vector2(2.8f, 0.9f), new Color(0.50f, 0.44f, 0.32f), 160f);
+            CreateTiledBox($"FlipPad_{label}", center, new Vector2(8.5f, 6.5f), ProceduralAssetFactory.StoneTileFloorSprite, new Color(0.28f, 0.30f, 0.34f, 0.90f), -44, false);
+            SpawnFurniture(_mapRoot, center + new Vector2(0f, 2.4f), new Vector2(2.2f, 0.75f), new Color(0.50f, 0.44f, 0.32f), 160f);
+            SpawnFurniture(_mapRoot, center + new Vector2(0f, -2.4f), new Vector2(2.2f, 0.75f), new Color(0.50f, 0.44f, 0.32f), 160f);
 
             var pads = new Vector2[6];
             for (int i = 0; i < 6; i++)
             {
                 int col = i % 3;
                 int row = i / 3;
-                pads[i] = center + new Vector2((col - 1) * 3.0f, row == 0 ? -1.2f : 1.2f);
+                pads[i] = center + new Vector2((col - 1) * 2.4f, row == 0 ? -1.0f : 1.0f);
             }
             TdmSpawnZones.Add(new TdmSpawnZone { defaultTeamId = defaultTeamId, label = label, center = center, pads = pads });
         }
@@ -865,17 +911,18 @@ namespace CircleRoyale
             Color floorCol = bunkerStyle ? new Color(0.26f, 0.28f, 0.32f) : new Color(0.54f, 0.43f, 0.30f);
             CreateTiledBox("PavFloor", center, new Vector2(w, h), floorSp, floorCol, -40, false, pav.transform);
 
-            float wallThick = bunkerStyle ? 0.72f : 0.55f;
-            float doorWidth = 3.2f;
+            float wallThick = bunkerStyle ? 0.65f : 0.52f;
+            float doorWidth = Mathf.Min(2.8f, Mathf.Min(w, h) * 0.48f);
+            float winWidth = Mathf.Min(2.4f, Mathf.Min(w, h) * 0.42f);
             Color wallCol = bunkerStyle ? new Color(0.28f, 0.30f, 0.34f) : new Color(0.40f, 0.35f, 0.31f);
             WallStyle style = bunkerStyle ? WallStyle.Bunker : WallStyle.Brick;
             float hp = bunkerStyle ? 820f : 520f;
 
             if (openN) CreateWallWithDoor(pav.transform, new Vector2(center.x, r.yMax), w, wallThick, true, doorWidth, wallCol, hp, addDoor: false, wallStyle: style);
-            else CreateWallWithWindow(pav.transform, new Vector2(center.x, r.yMax), w, wallThick, true, 2.6f, wallCol, hp, style);
+            else CreateWallWithWindow(pav.transform, new Vector2(center.x, r.yMax), w, wallThick, true, winWidth, wallCol, hp, style);
 
             if (openS) CreateWallWithDoor(pav.transform, new Vector2(center.x, r.yMin), w, wallThick, true, doorWidth, wallCol, hp, addDoor: false, wallStyle: style);
-            else CreateWallWithWindow(pav.transform, new Vector2(center.x, r.yMin), w, wallThick, true, 2.6f, wallCol, hp, style);
+            else CreateWallWithWindow(pav.transform, new Vector2(center.x, r.yMin), w, wallThick, true, winWidth, wallCol, hp, style);
 
             if (openW) CreateWallWithDoor(pav.transform, new Vector2(r.xMin, center.y), h, wallThick, false, doorWidth, wallCol, hp, addDoor: false, wallStyle: style);
             else CreateWallSegment(pav.transform, new Vector2(r.xMin, center.y), new Vector2(wallThick, h), wallCol, hp, style);
@@ -884,11 +931,11 @@ namespace CircleRoyale
             else CreateWallSegment(pav.transform, new Vector2(r.xMax, center.y), new Vector2(wallThick, h), wallCol, hp, style);
 
             // Interior peek cover crate
-            SpawnFurniture(pav.transform, center, new Vector2(1.8f, 1.4f), new Color(0.50f, 0.38f, 0.22f), 140f);
-            SpawnTdmBalancedPickups(center + new Vector2(-w * 0.25f, 0f), highTier: highTierLoot);
+            SpawnFurniture(pav.transform, center, new Vector2(1.4f, 1.1f), new Color(0.50f, 0.38f, 0.22f), 140f);
+            SpawnTdmBalancedPickups(center + new Vector2(-w * 0.24f, 0f), highTier: highTierLoot);
 
-            Waypoints.Add(center + new Vector2(w * 0.5f + 2f, 0f));
-            Waypoints.Add(center + new Vector2(-w * 0.5f - 2f, 0f));
+            Waypoints.Add(center + new Vector2(w * 0.5f + 1.6f, 0f));
+            Waypoints.Add(center + new Vector2(-w * 0.5f - 1.6f, 0f));
             TdmRouteNodes.Add(center);
         }
 

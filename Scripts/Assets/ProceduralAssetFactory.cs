@@ -3672,7 +3672,7 @@
                 if (_spriteCache.TryGetValue(key, out var cached) && cached != null) return cached;
                 const int size = 128;
                 Color[] px = GenerateCrackTilePixels(size, stage);
-                return CreateTiledSpriteFromPixels(key, size, size, px, 48f);
+                return CreateTiledSpriteFromPixels(key, size, size, px, 112f);
             }
 
             private static Sprite GetOrCreateMaskedDamageCrack(int stage, Sprite maskSprite)
@@ -3791,18 +3791,24 @@
                     }
                 }
 
-                // Deterministic fracture clusters tiled seamlessly; cluster 0 is anchored near center for small props
-                int clusterCount = stage == 1 ? 4 : (stage == 2 ? 7 : 11);
+                // Deterministic fracture clusters tiled seamlessly; first 5 cover center + 4 quadrants so narrow walls/doors always show cracks
+                int clusterCount = stage == 1 ? 6 : (stage == 2 ? 9 : 13);
                 float baseWidth = stage == 1 ? 0.95f : (stage == 2 ? 1.25f : 1.55f);
-                float baseAlpha = stage == 1 ? 0.72f : (stage == 2 ? 0.86f : 0.96f);
+                float baseAlpha = stage == 1 ? 0.74f : (stage == 2 ? 0.88f : 0.96f);
 
                 for (int c = 0; c < clusterCount; c++)
                 {
-                    Vector2 hub = c == 0
-                        ? new Vector2(size * 0.50f, size * 0.52f)
-                        : new Vector2(
+                    Vector2 hub = c switch
+                    {
+                        0 => new Vector2(size * 0.50f, size * 0.52f),
+                        1 => new Vector2(size * (0.16f + TileHash(c, stage, 1291) * 0.10f), size * (0.18f + TileHash(c, stage, 1297) * 0.10f)),
+                        2 => new Vector2(size * (0.76f + TileHash(c, stage, 1291) * 0.10f), size * (0.74f + TileHash(c, stage, 1297) * 0.10f)),
+                        3 => new Vector2(size * (0.18f + TileHash(c, stage, 1291) * 0.10f), size * (0.76f + TileHash(c, stage, 1297) * 0.10f)),
+                        4 => new Vector2(size * (0.74f + TileHash(c, stage, 1291) * 0.10f), size * (0.16f + TileHash(c, stage, 1297) * 0.10f)),
+                        _ => new Vector2(
                             TileHash(c, 11 + stage * 3, 1301) * size,
-                            TileHash(c, 29 + stage * 5, 1307) * size);
+                            TileHash(c, 29 + stage * 5, 1307) * size)
+                    };
 
                     if (stage >= 2)
                         DrawChipPit(hub.x, hub.y, stage == 2 ? 2.1f : 3.2f, baseAlpha * 0.88f);

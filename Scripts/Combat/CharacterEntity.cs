@@ -246,8 +246,9 @@ namespace CircleRoyale
             if (GameManager.Instance != null && (GameManager.Instance.IsLobbyDemo || GameManager.Instance.IsShootingRange))
                 return;
 
+            LastFfaKillCoinsEarned = 0;
             if (IsHumanPlayer && GameManager.Instance != null && GameManager.Instance.IsFfaMode)
-                CosmeticShopSystem.AddCoins(2);
+                LastFfaKillCoinsEarned = CosmeticShopSystem.GrantFfaKillCoins(GameManager.Instance.SelectedDifficulty);
 
             if (isTdm)
             {
@@ -282,11 +283,12 @@ namespace CircleRoyale
         {
             if (!IsHumanPlayer) return;
             if (newKills > Kills) Kills = newKills;
+            LastFfaKillCoinsEarned = 0;
             if (GameManager.Instance != null && GameManager.Instance.IsFfaMode)
-                CosmeticShopSystem.AddCoins(2);
+                LastFfaKillCoinsEarned = CosmeticShopSystem.GrantFfaKillCoins(GameManager.Instance.SelectedDifficulty);
             SoundLibrary.Play2D("kill_confirm", 0.72f, 0.02f);
             GetComponent<PlayerController>()?.AddCameraShake(0.18f);
-            GameManager.Instance?.UI?.TriggerKillBanner(victimName, Kills);
+            GameManager.Instance?.UI?.TriggerKillBanner(victimName, Kills, LastFfaKillCoinsEarned);
 
             if (GameManager.Instance != null && GameManager.Instance.IsTdmMode)
             {
@@ -306,6 +308,7 @@ namespace CircleRoyale
             }
         }
 
+        public int LastFfaKillCoinsEarned { get; private set; }
         public InventorySystem Inventory { get; private set; }
         public BotController Bot { get; private set; }
         public bool IsReloading { get; private set; }
@@ -2994,7 +2997,7 @@ namespace CircleRoyale
             {
                 topAssist.OnScoredKill();
                 if (topAssist.IsHumanPlayer)
-                    GameManager.Instance?.UI?.TriggerKillBanner(PlayerName, topAssist.Kills);
+                    GameManager.Instance?.UI?.TriggerKillBanner(PlayerName, topAssist.Kills, topAssist.LastFfaKillCoinsEarned);
 #if UNITY_RELAY_ENABLED
                 else if (topAssist.IsRemoteHuman && NetworkSessionManager.Instance != null && NetworkSessionManager.Instance.Role == NetSessionRole.Host)
                     RelayMatchSync.Instance?.SendKillConfirmToClient(topAssist.NetworkOwnerClientId, PlayerName, topAssist.Kills, isAssist: true, topAssist.CurrentKillstreak);
@@ -3014,7 +3017,7 @@ namespace CircleRoyale
                 if (isLocalKill)
                 {
                     killer.GetComponent<PlayerController>()?.AddCameraShake(0.18f);
-                    GameManager.Instance?.UI?.TriggerKillBanner(PlayerName, killer.Kills);
+                    GameManager.Instance?.UI?.TriggerKillBanner(PlayerName, killer.Kills, killer.LastFfaKillCoinsEarned);
                 }
                 if (IsHumanPlayer)
                 {

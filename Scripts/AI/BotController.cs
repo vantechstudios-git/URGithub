@@ -1416,18 +1416,18 @@ namespace CircleRoyale
                     float r = Random.value;
                     if (r < 0.42f)
                     {
-                        _moveTarget = gm.MapGenerator.TdmCenter + Random.insideUnitCircle * 9.5f;
+                        _moveTarget = gm.MapGenerator.TdmCenter + Random.insideUnitCircle * 6.0f;
                     }
                     else if (r < 0.85f && gm.MapGenerator.TdmRouteNodes.Count > 0)
                     {
-                        _moveTarget = gm.MapGenerator.TdmRouteNodes[Random.Range(0, gm.MapGenerator.TdmRouteNodes.Count)] + Random.insideUnitCircle * 3.5f;
+                        _moveTarget = gm.MapGenerator.TdmRouteNodes[Random.Range(0, gm.MapGenerator.TdmRouteNodes.Count)] + Random.insideUnitCircle * 2.0f;
                     }
                     else if (gm.MapGenerator.TdmHomeSpawns.Count > 1)
                     {
                         int enemyTeam = Random.Range(0, gm.MapGenerator.TdmHomeSpawns.Count);
                         if (enemyTeam == _entity.TeamId)
                             enemyTeam = (enemyTeam + 1) % gm.MapGenerator.TdmHomeSpawns.Count;
-                        _moveTarget = gm.MapGenerator.TdmHomeSpawns[enemyTeam] + Random.insideUnitCircle * 5.0f;
+                        _moveTarget = gm.MapGenerator.TdmHomeSpawns[enemyTeam] + Random.insideUnitCircle * 3.2f;
                     }
                     _lootWaypointUntilTime = Time.time + Random.Range(3.0f, 5.5f);
                     return;

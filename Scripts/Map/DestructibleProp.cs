@@ -131,17 +131,6 @@ namespace CircleRoyale
             _crackSr.sortingLayerID = _sr.sortingLayerID;
             _crackSr.sortingOrder = _sr.sortingOrder + 1;
 
-            if (_sr.drawMode == SpriteDrawMode.Tiled || _sr.drawMode == SpriteDrawMode.Sliced)
-            {
-                _crackSr.drawMode = SpriteDrawMode.Tiled;
-                _crackSr.tileMode = SpriteTileMode.Continuous;
-                _crackSr.size = _sr.size;
-            }
-            else
-            {
-                _crackSr.drawMode = SpriteDrawMode.Simple;
-            }
-
             _crackSr.color = (_material == PropMaterial.Glass || _material == PropMaterial.Crystal)
                 ? new Color(0.92f, 0.99f, 1f, 0.96f)
                 : (_material == PropMaterial.Barrel ? new Color(1f, 0.92f, 0.85f, 0.92f) : Color.white);
@@ -151,9 +140,23 @@ namespace CircleRoyale
         {
             if (_crackSr == null || _sr == null) return;
             bool isTiledRect = _sr.drawMode == SpriteDrawMode.Tiled || _sr.drawMode == SpriteDrawMode.Sliced;
+
+            // IMPORTANT: Assign .sprite BEFORE setting .drawMode / .size, because changing .sprite
+            // resets SpriteRenderer.size to the newly assigned sprite's default bounds.size.
             _crackSr.sprite = isTiledRect
                 ? ProceduralAssetFactory.GetDamageCrackSprite(stage)
                 : ProceduralAssetFactory.GetMaskedDamageCrackSprite(stage, _sr.sprite);
+
+            if (isTiledRect)
+            {
+                _crackSr.drawMode = SpriteDrawMode.Tiled;
+                _crackSr.tileMode = SpriteTileMode.Continuous;
+                _crackSr.size = _sr.size;
+            }
+            else
+            {
+                _crackSr.drawMode = SpriteDrawMode.Simple;
+            }
         }
 
         private void Update()

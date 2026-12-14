@@ -10,7 +10,7 @@ namespace CircleRoyale
         public const int TotalMatchPlayers = 72;
         public const int FfaMatchPlayers = 24;
         public const int TdmMatchPlayers = 24;
-        public const int TdmKillTarget = 200;
+        public const int TdmKillTarget = 140;
 
         public struct SquadPing
         {
@@ -400,7 +400,7 @@ namespace CircleRoyale
             bool isArena = IsFfaMode || IsTdmMode;
             if (isArena)
             {
-                MapGenerator.mapSize = IsTdmMode ? 156f : 158f;
+                MapGenerator.mapSize = IsTdmMode ? (TdmTeamCount == 2 ? 104f : 122f) : 158f;
                 MapGenerator.rockCount = 34;
                 MapGenerator.treeCount = 72;
                 MapGenerator.extraWildChests = 0;
@@ -1488,6 +1488,12 @@ namespace CircleRoyale
             int clampedTeam = Mathf.Clamp(teamId, 0, _tdmActiveBaseIndex.Length - 1);
             int curBase = Mathf.Clamp(_tdmActiveBaseIndex[clampedTeam], 0, zones.Count - 1);
 
+            float allyCheckRadius = TdmTeamCount == 2 ? 15f : 18f;
+            float enemyNearRadius = TdmTeamCount == 2 ? 17f : 20f;
+            float flipTriggerMinDist = TdmTeamCount == 2 ? 13.5f : 16f;
+            float unsafeSpawnDist = TdmTeamCount == 2 ? 11.5f : 14f;
+            float safeOppBaseDist = TdmTeamCount == 2 ? 16f : 19f;
+
             void EvalZone(int zIdx, out float minEnemyDistSq, out int nearEnemies, out int nearAllies)
             {
                 Vector2 zCenter = zones[zIdx].center;
@@ -1501,12 +1507,12 @@ namespace CircleRoyale
                     float dSq = ((Vector2)other.transform.position - zCenter).sqrMagnitude;
                     if (other.TeamId == teamId)
                     {
-                        if (dSq < 22f * 22f) nearAllies++;
+                        if (dSq < allyCheckRadius * allyCheckRadius) nearAllies++;
                     }
                     else
                     {
                         if (dSq < minEnemyDistSq) minEnemyDistSq = dSq;
-                        if (dSq < 25f * 25f) nearEnemies++;
+                        if (dSq < enemyNearRadius * enemyNearRadius) nearEnemies++;
                     }
                 }
             }
@@ -1515,19 +1521,19 @@ namespace CircleRoyale
             int chosenZone = curBase;
 
             // Fixed team base holds until enemy pressure forces a tactical Spawn-Flip
-            if (curMinEnemySq < 19f * 19f || curNearEnemies >= 2)
+            if (curMinEnemySq < flipTriggerMinDist * flipTriggerMinDist || curNearEnemies >= 2)
             {
                 float bestScore = float.NegativeInfinity;
                 for (int z = 0; z < zones.Count; z++)
                 {
                     EvalZone(z, out float minESq, out int nearE, out int nearA);
-                    float score = Mathf.Min(minESq, 72f * 72f);
-                    if (minESq < 16f * 16f) score -= 5000f;
+                    float score = Mathf.Min(minESq, 54f * 54f);
+                    if (minESq < unsafeSpawnDist * unsafeSpawnDist) score -= 5000f;
                     if (nearE >= 2) score -= 2400f * nearE;
                     score += nearA * 180f;
 
                     // Classic East <-> West flip preference when main opposite base is clear
-                    if (TdmTeamCount == 2 && curBase < 2 && z == (1 - curBase) && nearE == 0 && minESq >= 22f * 22f)
+                    if (TdmTeamCount == 2 && curBase < 2 && z == (1 - curBase) && nearE == 0 && minESq >= safeOppBaseDist * safeOppBaseDist)
                         score += 650f;
 
                     // Avoid flipping directly on top of another team's actively held base
@@ -1706,7 +1712,7 @@ namespace CircleRoyale
             else
                 RankedSystem.ClearLastMatchReport();
 
-            CosmeticShopSystem.AwardMatchCoins(victory, kills, SelectedDifficulty == BotDifficulty.Ranked, placement, IsTdmMode);
+            CosmeticShopSystem.AwardMatchCoins(victory, kills, SelectedDifficulty, placement, IsTdmMode);
         }
 
         public void ActivateTdmKillstreak(CharacterEntity caller, TdmKillstreakType type, Vector2 targetPos, bool fromNetwork = false)
