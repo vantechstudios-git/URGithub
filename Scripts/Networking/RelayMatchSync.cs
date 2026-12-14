@@ -452,7 +452,7 @@ namespace CircleRoyale
             for (int start = 0; start < total; start += chunkSize)
             {
                 int count = Mathf.Min(chunkSize, total - start);
-                using var writer = new FastBufferWriter(32 + count * 29, Allocator.Temp);
+                using var writer = new FastBufferWriter(32 + count * 31, Allocator.Temp);
                 writer.WriteValueSafe(LagCompensationSystem.GetSyncTime());
                 writer.WriteValueSafe((ushort)start);
                 writer.WriteValueSafe((ushort)count);
@@ -485,6 +485,7 @@ namespace CircleRoyale
                             healIdx = (short)WeaponDatabase.Instance.GetHealIndex(c.ActiveHealId);
                     }
                     ushort kills = c != null ? (ushort)Mathf.Clamp(c.Kills, 0, 65535) : (ushort)0;
+                    ushort assists = c != null ? (ushort)Mathf.Clamp(c.Assists, 0, 65535) : (ushort)0;
 
                     writer.WriteValueSafe(pos);
                     writer.WriteValueSafe(aimAngle);
@@ -495,6 +496,7 @@ namespace CircleRoyale
                     writer.WriteValueSafe(wIdx);
                     writer.WriteValueSafe(healIdx);
                     writer.WriteValueSafe(kills);
+                    writer.WriteValueSafe(assists);
                 }
 
                 SendToAllRemoteClients(MsgSnapshots, writer, NetworkDelivery.Unreliable);
@@ -523,6 +525,7 @@ namespace CircleRoyale
                 reader.ReadValueSafe(out short wIdx);
                 reader.ReadValueSafe(out short healIdx);
                 reader.ReadValueSafe(out ushort kills);
+                reader.ReadValueSafe(out ushort assists);
 
                 int idx = start + i;
                 if (idx < all.Count)
@@ -543,11 +546,11 @@ namespace CircleRoyale
 
                     if (c == gm.LocalPlayer)
                     {
-                        c.ApplyNetworkVitals(hp, sh, ov, isDowned, null, kills, serverDamagePulse);
+                        c.ApplyNetworkVitals(hp, sh, ov, isDowned, null, kills, serverDamagePulse, assists);
                         continue;
                     }
 
-                    c.ApplyNetworkVitals(hp, sh, ov, isDowned, wId, kills, serverDamagePulse);
+                    c.ApplyNetworkVitals(hp, sh, ov, isDowned, wId, kills, serverDamagePulse, assists);
                     if (c.IsAlive)
                     {
                         if (((Vector2)c.transform.position - pos).sqrMagnitude < 14f * 14f)
@@ -1169,13 +1172,14 @@ namespace CircleRoyale
             gm.UI?.PushKillFeed(msg.ToString());
         }
 
-        public void SendMatchEndToClient(ulong targetClientId, bool victory, int placement, string killerName, int kills, float damage, float duration)
+        public void SendMatchEndToClient(ulong targetClientId, bool victory, int placement, string killerName, int kills, float damage, float duration, int assists = 0)
         {
             if (!IsServer || !IsConnected || targetClientId == NetworkManager.ServerClientId) return;
-            using var writer = new FastBufferWriter(112, Allocator.Temp);
+            using var writer = new FastBufferWriter(120, Allocator.Temp);
             writer.WriteValueSafe(victory ? (byte)1 : (byte)0);
             writer.WriteValueSafe(placement);
             writer.WriteValueSafe(kills);
+            writer.WriteValueSafe(assists);
             writer.WriteValueSafe(damage);
             writer.WriteValueSafe(duration);
             writer.WriteValueSafe(new FixedString64Bytes(SafeTruncate(killerName, 40)));
@@ -1188,10 +1192,11 @@ namespace CircleRoyale
             reader.ReadValueSafe(out byte winByte);
             reader.ReadValueSafe(out int placement);
             reader.ReadValueSafe(out int kills);
+            reader.ReadValueSafe(out int assists);
             reader.ReadValueSafe(out float damage);
             reader.ReadValueSafe(out float duration);
             reader.ReadValueSafe(out FixedString64Bytes killerFs);
-            GameManager.Instance?.ApplyNetworkMatchEnd(winByte != 0, placement, killerFs.ToString(), kills, damage, duration);
+            GameManager.Instance?.ApplyNetworkMatchEnd(winByte != 0, placement, killerFs.ToString(), kills, damage, duration, assists);
         }
 
         public void SendRespawnTimerToClient(ulong targetClientId, float seconds)

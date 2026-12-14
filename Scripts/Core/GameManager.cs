@@ -1194,18 +1194,19 @@ namespace CircleRoyale
             AliveCount = Mathf.Max(0, alive);
         }
 
-        public void ApplyNetworkMatchEnd(bool victory, int placement, string killerName, int kills, float damage, float duration)
+        public void ApplyNetworkMatchEnd(bool victory, int placement, string killerName, int kills, float damage, float duration, int assists = 0)
         {
             if (_localEndScreenShown || State == GameState.Lobby) return;
             _localEndScreenShown = true;
-            RecordCareerStats(victory, kills, placement);
+            int finalAssists = Mathf.Max(assists, LocalPlayer != null ? LocalPlayer.Assists : 0);
+            RecordCareerStats(victory, kills, placement, finalAssists);
             State = victory ? GameState.Victory : GameState.Defeat;
             StormZone.StopZone();
             FogOfWar?.SetFogActive(false);
             int sf = LocalPlayer != null ? LocalPlayer.ShotsFired : 0;
             int sh = LocalPlayer != null ? LocalPlayer.ShotsHit : 0;
             int co = LocalPlayer != null ? LocalPlayer.ChestsOpened : 0;
-            UI.ShowEndScreen(victory, placement, killerName, kills, damage, duration, sf, sh, co);
+            UI.ShowEndScreen(victory, placement, killerName, kills, damage, duration, sf, sh, co, finalAssists);
         }
 
         public void ApplyNetworkTdmScores(int[] scores)
@@ -1492,8 +1493,8 @@ namespace CircleRoyale
             if (IsFfaMode)
             {
                 string ffaMsg = killer != null && killer != victim
-                    ? $"{killer.PlayerName} hat {victim.PlayerName} eliminiert"
-                    : $"{victim.PlayerName} eliminiert";
+                    ? (stormDeath ? $"{killer.PlayerName} drängt {victim.PlayerName} in die Zone" : $"{killer.PlayerName} hat {victim.PlayerName} eliminiert")
+                    : (stormDeath ? $"{victim.PlayerName} ist im Sturm gefallen" : $"{victim.PlayerName} eliminiert");
                 UI.PushKillFeed(ffaMsg);
                 if (victim.IsHumanPlayer)
                     LocalRespawnSecondsLeft = 2.5f;
@@ -1515,7 +1516,7 @@ namespace CircleRoyale
                     TdmTeamKills[killer.TeamId]++;
 
                 string tdmMsg = killer != null && killer != victim
-                    ? $"{killer.PlayerName} [{GetTdmTeamName(killer.TeamId)}] eliminiert {victim.PlayerName}"
+                    ? (stormDeath ? $"{killer.PlayerName} [{GetTdmTeamName(killer.TeamId)}] drängt {victim.PlayerName} in die Zone" : $"{killer.PlayerName} [{GetTdmTeamName(killer.TeamId)}] eliminiert {victim.PlayerName}")
                     : $"{victim.PlayerName} eliminiert";
                 UI.PushKillFeed(tdmMsg);
 #if UNITY_RELAY_ENABLED
@@ -1556,9 +1557,13 @@ namespace CircleRoyale
             // In Duo/Trio/Squad: if at least one teammate is still alive, schedule 60s respawn!
             if (SelectedTeamMode != TeamMode.Solo && HasAliveTeammate(victim, excludeDowned: false))
             {
-                string msgRespawn = stormDeath || killer == null
-                    ? $"{victim.PlayerName} im Sturm gefallen (Respawn in 60s)"
-                    : $"{killer.PlayerName} hat {victim.PlayerName} gefinisht (Respawn in 60s)";
+                string msgRespawn = killer != null && killer != victim
+                    ? (stormDeath
+                        ? $"{killer.PlayerName} drängt {victim.PlayerName} in die Zone (Respawn in 60s)"
+                        : $"{killer.PlayerName} hat {victim.PlayerName} gefinisht (Respawn in 60s)")
+                    : (stormDeath
+                        ? $"{victim.PlayerName} im Sturm gefallen (Respawn in 60s)"
+                        : $"{victim.PlayerName} eliminiert (Respawn in 60s)");
                 UI.PushKillFeed(msgRespawn);
                 if (victim.IsHumanPlayer)
                     LocalRespawnSecondsLeft = 60f;
@@ -1577,9 +1582,13 @@ namespace CircleRoyale
             RecountAlive();
             int placement = SelectedTeamMode == TeamMode.Solo ? AliveCount + 1 : AliveTeamsCount + 1;
 
-            string msg = stormDeath || killer == null
-                ? $"{victim.PlayerName} ist im Sturm gefallen"
-                : $"{killer.PlayerName} hat {victim.PlayerName} eliminiert";
+            string msg = killer != null && killer != victim
+                ? (stormDeath
+                    ? $"{killer.PlayerName} drängt {victim.PlayerName} in die Zone"
+                    : $"{killer.PlayerName} hat {victim.PlayerName} eliminiert")
+                : (stormDeath
+                    ? $"{victim.PlayerName} ist im Sturm gefallen"
+                    : $"{victim.PlayerName} eliminiert");
             UI.PushKillFeed(msg);
 #if UNITY_RELAY_ENABLED
             bool isHost = NetSession != null && NetSession.Role == NetSessionRole.Host;
@@ -1589,16 +1598,18 @@ namespace CircleRoyale
             // Notify wiped remote human players of Defeat
             if (isHost)
             {
-                string killerLabel = stormDeath ? "" : (killer != null ? killer.PlayerName : "");
+                string killerLabel = killer != null && killer != victim
+                    ? (stormDeath ? $"{killer.PlayerName} (Zone)" : killer.PlayerName)
+                    : "";
                 if (victim.IsRemoteHuman)
                 {
-                    RelayMatchSync.Instance?.SendMatchEndToClient(victim.NetworkOwnerClientId, false, placement, killerLabel, victim.Kills, victim.DamageDealt, Time.time - _matchStartTime);
+                    RelayMatchSync.Instance?.SendMatchEndToClient(victim.NetworkOwnerClientId, false, placement, killerLabel, victim.Kills, victim.DamageDealt, Time.time - _matchStartTime, victim.Assists);
                 }
                 for (int i = 0; i < AllCombatants.Count; i++)
                 {
                     var mate = AllCombatants[i];
                     if (mate != null && mate != victim && mate.IsRemoteHuman && !mate.IsAlive && mate.IsSameTeam(victim) && !HasAliveTeammate(mate, excludeDowned: false))
-                        RelayMatchSync.Instance?.SendMatchEndToClient(mate.NetworkOwnerClientId, false, placement, killerLabel, mate.Kills, mate.DamageDealt, Time.time - _matchStartTime);
+                        RelayMatchSync.Instance?.SendMatchEndToClient(mate.NetworkOwnerClientId, false, placement, killerLabel, mate.Kills, mate.DamageDealt, Time.time - _matchStartTime, mate.Assists);
                 }
             }
 #endif
@@ -1608,13 +1619,17 @@ namespace CircleRoyale
             {
                 _localEndScreenShown = true;
                 int finalKills = LocalPlayer != null ? LocalPlayer.Kills : victim.Kills;
+                int finalAssists = LocalPlayer != null ? LocalPlayer.Assists : victim.Assists;
                 float finalDmg = LocalPlayer != null ? LocalPlayer.DamageDealt : victim.DamageDealt;
                 int sf = LocalPlayer != null ? LocalPlayer.ShotsFired : 0;
                 int sh = LocalPlayer != null ? LocalPlayer.ShotsHit : 0;
                 int co = LocalPlayer != null ? LocalPlayer.ChestsOpened : 0;
+                string localKillerName = killer != null && killer != victim
+                    ? (stormDeath ? $"{killer.PlayerName} (Zone)" : killer.PlayerName)
+                    : null;
                 SpectateTarget = GetFirstAliveTeammate(LocalPlayer) ?? killer;
-                RecordCareerStats(victory: false, kills: finalKills, placement: placement);
-                UI.ShowEndScreen(false, placement, stormDeath ? null : killer?.PlayerName, finalKills, finalDmg, Time.time - _matchStartTime, sf, sh, co);
+                RecordCareerStats(victory: false, kills: finalKills, placement: placement, assists: finalAssists);
+                UI.ShowEndScreen(false, placement, localKillerName, finalKills, finalDmg, Time.time - _matchStartTime, sf, sh, co, finalAssists);
 
                 // Keep Host simulation alive if remote human clients are still fighting!
                 if (!(NetSession != null && NetSession.Role == NetSessionRole.Host && HasAnyAliveRemoteHuman()))
@@ -1649,18 +1664,18 @@ namespace CircleRoyale
                     {
                         var c = AllCombatants[i];
                         if (c != null && c.IsRemoteHuman && c.TeamId == survivingTeam)
-                            RelayMatchSync.Instance?.SendMatchEndToClient(c.NetworkOwnerClientId, true, 1, "", c.Kills, c.DamageDealt, Time.time - _matchStartTime);
+                            RelayMatchSync.Instance?.SendMatchEndToClient(c.NetworkOwnerClientId, true, 1, "", c.Kills, c.DamageDealt, Time.time - _matchStartTime, c.Assists);
                     }
                 }
 #endif
                 if (LocalPlayer != null && LocalPlayer.TeamId == survivingTeam && !_localEndScreenShown)
                 {
                     _localEndScreenShown = true;
-                    RecordCareerStats(victory: true, kills: LocalPlayer.Kills, placement: 1);
+                    RecordCareerStats(victory: true, kills: LocalPlayer.Kills, placement: 1, assists: LocalPlayer.Assists);
                     State = GameState.Victory;
                     StormZone.StopZone();
                     FogOfWar?.SetFogActive(false);
-                    UI.ShowEndScreen(true, 1, null, LocalPlayer.Kills, LocalPlayer.DamageDealt, Time.time - _matchStartTime, LocalPlayer.ShotsFired, LocalPlayer.ShotsHit, LocalPlayer.ChestsOpened);
+                    UI.ShowEndScreen(true, 1, null, LocalPlayer.Kills, LocalPlayer.DamageDealt, Time.time - _matchStartTime, LocalPlayer.ShotsFired, LocalPlayer.ShotsHit, LocalPlayer.ChestsOpened, LocalPlayer.Assists);
                 }
                 else if (NetSession != null && NetSession.Role == NetSessionRole.Host && _localEndScreenShown)
                 {
@@ -1750,23 +1765,24 @@ namespace CircleRoyale
                     var c = AllCombatants[i];
                     if (c == null || !c.IsRemoteHuman) continue;
                     bool clientWin = c.TeamId == winningTeam;
-                    RelayMatchSync.Instance?.SendMatchEndToClient(c.NetworkOwnerClientId, clientWin, GetTeamPlacement(c.TeamId), winnerName, c.Kills, c.DamageDealt, duration);
+                    RelayMatchSync.Instance?.SendMatchEndToClient(c.NetworkOwnerClientId, clientWin, GetTeamPlacement(c.TeamId), winnerName, c.Kills, c.DamageDealt, duration, c.Assists);
                 }
             }
 #endif
             _localEndScreenShown = true;
             bool localWin = LocalPlayer != null && LocalPlayer.TeamId == winningTeam;
             int localKills = LocalPlayer != null ? LocalPlayer.Kills : 0;
+            int localAssists = LocalPlayer != null ? LocalPlayer.Assists : 0;
             float localDmg = LocalPlayer != null ? LocalPlayer.DamageDealt : 0f;
             int sf = LocalPlayer != null ? LocalPlayer.ShotsFired : 0;
             int sh = LocalPlayer != null ? LocalPlayer.ShotsHit : 0;
             int co = LocalPlayer != null ? LocalPlayer.ChestsOpened : 0;
             int localPlace = LocalPlayer != null ? GetTeamPlacement(LocalPlayer.TeamId) : 2;
-            RecordCareerStats(localWin, localKills, localPlace);
+            RecordCareerStats(localWin, localKills, localPlace, localAssists);
             State = localWin ? GameState.Victory : GameState.Defeat;
             StormZone.StopZone();
             FogOfWar?.SetFogActive(false);
-            UI.ShowEndScreen(localWin, localPlace, winnerName, localKills, localDmg, duration, sf, sh, co);
+            UI.ShowEndScreen(localWin, localPlace, winnerName, localKills, localDmg, duration, sf, sh, co, localAssists);
         }
 
         private System.Collections.IEnumerator FfaRespawnRoutine(CharacterEntity victim, float delay)
@@ -2009,10 +2025,11 @@ namespace CircleRoyale
                 Physics2D.SyncTransforms();
         }
 
-        private void RecordCareerStats(bool victory, int kills, int placement = 1)
+        private void RecordCareerStats(bool victory, int kills, int placement = 1, int assists = 0)
         {
             PlayerPrefs.SetInt("CR_Matches", PlayerPrefs.GetInt("CR_Matches", 0) + 1);
             PlayerPrefs.SetInt("CR_Kills", PlayerPrefs.GetInt("CR_Kills", 0) + kills);
+            PlayerPrefs.SetInt("CR_Assists", PlayerPrefs.GetInt("CR_Assists", 0) + Mathf.Max(0, assists));
             if (victory)
                 PlayerPrefs.SetInt("CR_Wins", PlayerPrefs.GetInt("CR_Wins", 0) + 1);
             PlayerPrefs.Save();
@@ -2022,7 +2039,7 @@ namespace CircleRoyale
             else
                 RankedSystem.ClearLastMatchReport();
 
-            CosmeticShopSystem.AwardMatchCoins(victory, kills, SelectedDifficulty, placement, IsTdmMode);
+            CosmeticShopSystem.AwardMatchCoins(victory, kills, SelectedDifficulty, placement, IsTdmMode, assists);
         }
 
         public void ActivateTdmKillstreak(CharacterEntity caller, TdmKillstreakType type, Vector2 targetPos, bool fromNetwork = false)

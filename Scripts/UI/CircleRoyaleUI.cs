@@ -58,6 +58,8 @@ namespace CircleRoyale
         private int _lastDispOvSec = -1;
         private int _lastDispAlive = -1;
         private int _lastDispKills = -1;
+        private int _lastDispAssists = -1;
+        private float _lastKillBannerTime = -99f;
         private int _lastDispZoneSec = -1;
         private int _lastDispZonePhase = -1;
         private bool _lastDispZoneRevealed;
@@ -660,7 +662,7 @@ namespace CircleRoyale
                 "• <i>Voller Controller-Support (Stick, Trigger, D-Pad & A/B/X/Y) automatisch aktiv.</i>\n\n" +
                 "<b><color=#FFD15C>SPIELMODI</color></b>\n" +
                 "• <b>Battle Royale (Solo / Duo / Trio / Squad):</b> 72 Kämpfer, Seilschacht-Abstieg, Sturmzone ab 30s, " +
-                "Kill-Augments, Knocked-System & automatischer Squad-Respawn solange ein Teammate lebt.\n" +
+                "Kill-Augments, Knocked-System, 20s-Zone-Kills & automatischer Squad-Respawn solange ein Teammate lebt.\n" +
                 "• <b>FFA Endlos:</b> Schnelle Alle-gegen-alle-Arena mit Sofort-Respawn, Bodenloot & Rangliste.\n" +
                 "• <b>Team-Deathmatch (2er & 4er):</b> Enge 3-Gänge- bzw. Mehr-Gänge-Arenen mit Base-Flips. Ziel: <b>140 Kills</b>.\n" +
                 "• <b>Zonenkontrolle (A / B / C):</b> 2 Teams kämpfen auf der 3-Gänge-Karte um drei Kontrollpunkte. " +
@@ -677,8 +679,8 @@ namespace CircleRoyale
                 "• <b>Item-Setup & Zerstörung:</b> Waffen/Seltenheiten in der Lobby konfigurierbar. Holzwände, " +
                 "Glasfenster, Bäume, Felsen & explosive Fässer zeigen Risse und zerbrechen unter Beschuss!\n\n" +
                 "<b><color=#C084FC>COINS, SHOP, KISTEN, WETTEN & RANKED</color></b>\n" +
-                "• <b>Coins pro Kill:</b> Entspannt 2 • Normal 4 • Mixed 5 • Schwitzer 6 • Pro 8 " +
-                "(TDM/Zonen 0.5x, FFA 0.25x, <b>Ranked +1 Bonus auf alles</b>) + Match- & Sieg-Boni.\n" +
+                "• <b>Coins pro Kill & Assist:</b> Entspannt 2 • Normal 4 • Mixed 5 • Schwitzer 6 • Pro 8 " +
+                "(TDM/Zonen 0.5x, FFA 0.25x, <b>Ranked +1 Bonus auf alles</b>) — <b>Assists = 50% Kill-Coins</b> (90s-Fenster bis weggehealt) + Match- & Sieg-Boni.\n" +
                 "• <b>Links (Shop / Kisten / Wetten):</b> Farben, Accessoires, Kill-FX, Trails, Fadenkreuze & Tracer, " +
                 "Mystery-Kisten mit Glücksrad, Münzwurf/Tresor-Gambling, 2x/3x Coin-Booster & Match-Wetten.\n" +
                 "• <b>Rechts (Stats / Ranked / Online):</b> Ränge von Holz bis Champion + Ring-Skins sowie " +
@@ -834,7 +836,7 @@ namespace CircleRoyale
             GameObject loadoutBox = CreateRoundedBox("LoadoutSummaryBg", _leftShopTabContent.transform, new Vector2(0f, -118f), new Vector2(274f, 68f), new Color(0.05f, 0.06f, 0.09f, 0.88f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.06f);
             _shopLoadoutSummaryText = CreateText("LoadoutSumTxt", loadoutBox.transform, Vector2.zero, new Vector2(260f, 60f), "", 10, FontStyle.Normal, new Color(0.78f, 0.84f, 0.90f), TextAnchor.MiddleCenter);
 
-            CreateText("CoinInfo", _leftShopTabContent.transform, new Vector2(0f, -180f), new Vector2(274f, 38f), "Coins: Match (+15) • Sieg (+45) • Ranked (+1 überall)\nKills (BR): 2/4/5/6/8 (TDM 0.5x • FFA 0.25x)", 10, FontStyle.Normal, new Color(0.62f, 0.68f, 0.76f), TextAnchor.MiddleCenter);
+            CreateText("CoinInfo", _leftShopTabContent.transform, new Vector2(0f, -180f), new Vector2(274f, 38f), "Coins: Match (+15) • Sieg (+45) • Assist (50% Kill) • Ranked (+1)\nKills (BR): 2/4/5/6/8 (TDM 0.5x • FFA 0.25x)", 10, FontStyle.Normal, new Color(0.62f, 0.68f, 0.76f), TextAnchor.MiddleCenter);
 
             // ---------------------------------------------------------------
             // TAB 1: KISTEN & GAMBLING
@@ -2705,7 +2707,7 @@ namespace CircleRoyale
             _endRankedRoot.SetActive(false);
 
             // 5 sleek rounded stat cards (3 top + 2 bottom)
-            _endKillsValText = CreateEndStatBox(card.transform, -162f, "ELIMINIERUNGEN", new Color(0.96f, 0.42f, 0.36f), -16f);
+            _endKillsValText = CreateEndStatBox(card.transform, -162f, "KILLS / ASSISTS", new Color(0.96f, 0.42f, 0.36f), -16f);
             _endDmgValText = CreateEndStatBox(card.transform, 0f, "SCHADEN", new Color(0.42f, 0.84f, 1.0f), -16f);
             _endTimeValText = CreateEndStatBox(card.transform, 162f, "ÜBERLEBENSZEIT", new Color(0.96f, 0.78f, 0.28f), -16f);
             _endAccValText = CreateEndStatBox(card.transform, -84f, "TREFFERQUOTE", new Color(0.46f, 0.92f, 0.56f), -100f, 70f);
@@ -2976,6 +2978,7 @@ namespace CircleRoyale
             _lastDispOvSec = -1;
             _lastDispAlive = -1;
             _lastDispKills = -1;
+            _lastDispAssists = -1;
             _lastDispZoneSec = -1;
             _lastDispZonePhase = -1;
             _lastInteractPrompt = null;
@@ -3165,6 +3168,7 @@ namespace CircleRoyale
         public void TriggerKillBanner(string victimName, int totalKills, int ffaCoinsEarned = 0)
         {
             if (_killBannerObj == null) return;
+            _lastKillBannerTime = Time.unscaledTime;
             _killBannerBg.color = new Color(0.10f, 0.11f, 0.15f, 0.94f);
             _killBannerTitleText.text = "ELIMINIERT!";
             _killBannerTitleText.color = new Color(1f, 0.82f, 0.24f);
@@ -3172,6 +3176,22 @@ namespace CircleRoyale
             _killBannerSubText.text = (isFfa && ffaCoinsEarned > 0)
                 ? $"{victimName}  •  {totalKills} Kills  •  +{ffaCoinsEarned} {(ffaCoinsEarned == 1 ? "Coin" : "Coins")}"
                 : $"{victimName}  •  {totalKills} Kills";
+            if (_killBannerCoroutine != null) StopCoroutine(_killBannerCoroutine);
+            _killBannerCoroutine = StartCoroutine(KillBannerPopRoutine());
+        }
+
+        public void TriggerAssistBanner(string victimName, int totalAssists, int ffaCoinsEarned = 0)
+        {
+            if (_killBannerObj == null) return;
+            if (Time.unscaledTime - _lastKillBannerTime < 0.85f) return;
+            _killBannerBg.color = new Color(0.08f, 0.14f, 0.20f, 0.94f);
+            _killBannerTitleText.text = "ASSIST!";
+            _killBannerTitleText.color = new Color(0.38f, 0.88f, 1.0f);
+            bool isFfa = GameManager.Instance != null && GameManager.Instance.IsFfaMode;
+            string assistWord = totalAssists == 1 ? "Assist" : "Assists";
+            _killBannerSubText.text = (isFfa && ffaCoinsEarned > 0)
+                ? $"{victimName}  •  {totalAssists} {assistWord}  •  +{ffaCoinsEarned} {(ffaCoinsEarned == 1 ? "Coin" : "Coins")}"
+                : $"{victimName}  •  {totalAssists} {assistWord}";
             if (_killBannerCoroutine != null) StopCoroutine(_killBannerCoroutine);
             _killBannerCoroutine = StartCoroutine(KillBannerPopRoutine());
         }
@@ -3226,7 +3246,7 @@ namespace CircleRoyale
             _killBannerCoroutine = null;
         }
 
-        public void ShowEndScreen(bool victory, int placement, string killerName, int kills, float dmgDealt, float survivalSeconds, int shotsFired = 0, int shotsHit = 0, int chestsOpened = 0)
+        public void ShowEndScreen(bool victory, int placement, string killerName, int kills, float dmgDealt, float survivalSeconds, int shotsFired = 0, int shotsHit = 0, int chestsOpened = 0, int assists = 0)
         {
             Cursor.visible = true;
             if (_orbitalMapPanel != null) CloseOrbitalStrikeMap();
@@ -3276,7 +3296,7 @@ namespace CircleRoyale
 
             int mins = Mathf.FloorToInt(survivalSeconds / 60f);
             int secs = Mathf.FloorToInt(survivalSeconds % 60f);
-            if (_endKillsValText != null) _endKillsValText.text = kills.ToString();
+            if (_endKillsValText != null) _endKillsValText.text = $"{kills} / {assists}";
             if (_endDmgValText != null) _endDmgValText.text = Mathf.RoundToInt(dmgDealt).ToString();
             if (_endTimeValText != null) _endTimeValText.text = $"{mins:00}:{secs:00}";
             if (_endAccValText != null)
@@ -3426,8 +3446,9 @@ namespace CircleRoyale
         {
             int wins = PlayerPrefs.GetInt("CR_Wins", 0);
             int kills = PlayerPrefs.GetInt("CR_Kills", 0);
+            int assists = PlayerPrefs.GetInt("CR_Assists", 0);
             int matches = PlayerPrefs.GetInt("CR_Matches", 0);
-            _careerStatsText.text = $"Karriere:   {wins} Siege   •   {kills} Kills   •   {matches} Matches";
+            _careerStatsText.text = $"Karriere:   {wins} Siege   •   {kills} Kills\n{assists} Assists   •   {matches} Matches";
         }
 
         private void Update()
@@ -3667,10 +3688,12 @@ namespace CircleRoyale
                     _aliveText.text = $"{dispAlive} Übrig";
                 }
                 int dispKills = _boundPlayer.Kills;
-                if (dispKills != _lastDispKills)
+                int dispAssists = _boundPlayer.Assists;
+                if (dispKills != _lastDispKills || dispAssists != _lastDispAssists)
                 {
                     _lastDispKills = dispKills;
-                    _killsText.text = $"{dispKills} Kills";
+                    _lastDispAssists = dispAssists;
+                    _killsText.text = dispAssists > 0 ? $"{dispKills} K • {dispAssists} A" : $"{dispKills} Kills";
                 }
 
                 // Zone Timer
@@ -3996,7 +4019,7 @@ namespace CircleRoyale
                         _ffaSb.Append($"\n{prefix}{GameManager.GetTdmTeamName(t)}: {gm.TdmTeamKills[t]} / {targetPts}");
                     }
                     if (_boundPlayer != null)
-                        _ffaSb.Append($"\n\nDeine Kills: {_boundPlayer.Kills}");
+                        _ffaSb.Append($"\n\nDeine Kills: {_boundPlayer.Kills} • Assists: {_boundPlayer.Assists}");
                     _ffaScoreBodyText.text = _ffaSb.ToString();
                     return;
                 }
@@ -4020,7 +4043,7 @@ namespace CircleRoyale
                     _ffaSb.Append($"{prefix}#{i + 1} {GameManager.GetTdmTeamName(t)}: {gm.TdmTeamKills[t]} / {targetPts}");
                 }
                 if (_boundPlayer != null)
-                    _ffaSb.Append($"\n\nDeine Kills: {_boundPlayer.Kills}");
+                    _ffaSb.Append($"\n\nDeine Kills: {_boundPlayer.Kills} • Assists: {_boundPlayer.Assists}");
                 _ffaScoreBodyText.text = _ffaSb.ToString();
                 return;
             }
@@ -4068,9 +4091,9 @@ namespace CircleRoyale
                 if (name.Length > 13) name = name.Substring(0, 12) + ".";
                 if (i > 0) _ffaSb.Append('\n');
                 if (isMe)
-                    _ffaSb.Append($"▶ #{i + 1} {name}: {c.Kills}");
+                    _ffaSb.Append($"▶ #{i + 1} {name}: {c.Kills}K/{c.Assists}A");
                 else
-                    _ffaSb.Append($"#{i + 1} {name}: {c.Kills}");
+                    _ffaSb.Append($"#{i + 1} {name}: {c.Kills}K/{c.Assists}A");
             }
             _ffaScoreBodyText.text = _ffaSb.ToString();
         }

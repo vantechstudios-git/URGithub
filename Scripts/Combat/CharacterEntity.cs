@@ -34,6 +34,7 @@ namespace CircleRoyale
         public const float MaxOvershield = 50f;
 
         public int Kills { get; set; }
+        public int Assists { get; set; }
         public float DamageDealt { get; set; }
         public int ShotsFired { get; set; }
         public int ShotsHit { get; set; }
@@ -212,23 +213,24 @@ namespace CircleRoyale
 
         public void ActivateCombatOverdrive(float duration = 16f)
         {
+            if (!IsAlive || IsDowned) return;
             _overdriveTimer = Mathf.Max(_overdriveTimer, duration);
             if (!IsClientSession)
             {
+                float prevH = Health;
+                float prevS = Shield;
                 Health = MaxHealth;
                 Shield = Mathf.Min(MaxShield, Shield + 50f);
                 Overshield = MaxOvershield;
-                OvershieldTimeLeft = Mathf.Max(OvershieldTimeLeft, 18f);
+                OvershieldTimeLeft = duration;
+                OnEffectiveHealedForAssists((Health - prevH) + (Shield - prevS));
             }
-            if (_isVisibleToLocalPlayer || IsHumanPlayer)
+            if ((_isVisibleToLocalPlayer || IsHumanPlayer) && !IsDropping)
             {
-                Projectile.SpawnImpactSparks(transform.position, Vector2.up, new Color(0.88f, 0.45f, 1f), 14);
-                EliminationRingAnim.Spawn(transform.position, new Color(0.88f, 0.45f, 1f), 0.4f, 2.4f, 0.35f);
+                Projectile.SpawnImpactSparks(transform.position, Vector2.up, new Color(0.84f, 0.44f, 1f), 14);
+                EliminationRingAnim.Spawn(transform.position, new Color(0.84f, 0.44f, 1f), 0.4f, 2.8f, 0.36f);
             }
-            if (IsHumanPlayer)
-                SoundLibrary.Play2D("heal_finish", 0.65f, 0.03f);
-            else
-                SoundLibrary.PlaySpatial("heal_finish", transform.position, 18f, 0.44f, 0.05f);
+            if (IsHumanPlayer) SoundLibrary.Play2D("heal_finish", 0.65f, 0.04f);
         }
 
         public void OnScoredKill()
@@ -237,10 +239,13 @@ namespace CircleRoyale
             bool isTdm = GameManager.Instance != null && GameManager.Instance.IsTdmMode;
             if (!isTdm)
             {
+                float prevH = Health;
+                float prevS = Shield;
                 int adr = GetAugmentRank(AugmentId.AdrenalineRush);
                 if (adr > 0) Health = Mathf.Min(MaxHealth, Health + 12f * adr);
                 int sip = GetAugmentRank(AugmentId.ShieldSiphon);
                 if (sip > 0) Shield = Mathf.Min(MaxShield, Shield + 10f * sip);
+                OnEffectiveHealedForAssists((Health - prevH) + (Shield - prevS));
             }
 
             if (GameManager.Instance != null && (GameManager.Instance.IsLobbyDemo || GameManager.Instance.IsShootingRange))
@@ -279,9 +284,31 @@ namespace CircleRoyale
             }
         }
 
+        public void OnScoredAssist()
+        {
+            Assists++;
+            LastFfaAssistCoinsEarned = 0;
+            if (GameManager.Instance != null && (GameManager.Instance.IsLobbyDemo || GameManager.Instance.IsShootingRange))
+                return;
+
+            if (IsHumanPlayer && GameManager.Instance != null && GameManager.Instance.IsFfaMode)
+                LastFfaAssistCoinsEarned = CosmeticShopSystem.GrantFfaAssistCoins(GameManager.Instance.SelectedDifficulty);
+        }
+
         public void ApplyClientKillConfirm(string victimName, int newKills, bool isAssist, int newStreak = -1)
         {
             if (!IsHumanPlayer) return;
+            if (isAssist)
+            {
+                if (newKills > Assists) Assists = newKills;
+                LastFfaAssistCoinsEarned = 0;
+                if (GameManager.Instance != null && GameManager.Instance.IsFfaMode)
+                    LastFfaAssistCoinsEarned = CosmeticShopSystem.GrantFfaAssistCoins(GameManager.Instance.SelectedDifficulty);
+                SoundLibrary.Play2D("pickup", 0.56f, 0.04f);
+                GameManager.Instance?.UI?.TriggerAssistBanner(victimName, Assists, LastFfaAssistCoinsEarned);
+                return;
+            }
+
             if (newKills > Kills) Kills = newKills;
             LastFfaKillCoinsEarned = 0;
             if (GameManager.Instance != null && GameManager.Instance.IsFfaMode)
@@ -309,6 +336,7 @@ namespace CircleRoyale
         }
 
         public int LastFfaKillCoinsEarned { get; private set; }
+        public int LastFfaAssistCoinsEarned { get; private set; }
         public InventorySystem Inventory { get; private set; }
         public BotController Bot { get; private set; }
         public bool IsReloading { get; private set; }
@@ -480,11 +508,18 @@ namespace CircleRoyale
             Overshield = 0f;
             OvershieldTimeLeft = 0f;
             Kills = 0;
+            Assists = 0;
+            LastFfaKillCoinsEarned = 0;
+            LastFfaAssistCoinsEarned = 0;
             DamageDealt = 0f;
             ShotsFired = 0;
             ShotsHit = 0;
             ChestsOpened = 0;
             LastKiller = null;
+            _lastDirectAttacker = null;
+            _lastDirectDamageTime = -99f;
+            _downedByAttacker = null;
+            _assistRecords.Clear();
             _bushOverlapCount = 0;
             _dashTimer = 0f;
             _dashCooldownTimer = 0f;
@@ -1444,7 +1479,11 @@ namespace CircleRoyale
 
             int regenRank = GetAugmentRank(AugmentId.CombatRegen);
             if (regenRank > 0 && !IsDowned && !IsClientSession && Time.time - _lastHurtHudTime > 6f && Health < MaxHealth)
+            {
+                float prevRegenH = Health;
                 Health = Mathf.Min(MaxHealth, Health + 1.5f * regenRank * Time.deltaTime);
+                OnEffectiveHealedForAssists(Health - prevRegenH);
+            }
 
             // Bleedout while downed
             if (IsDowned)
@@ -1457,7 +1496,8 @@ namespace CircleRoyale
                 }
                 if (!IsClientSession && DownedHealth <= 0f)
                 {
-                    Die(null, false);
+                    CharacterEntity bleedKiller = _downedByAttacker ?? GetRecentZoneKiller(ZoneKillWindowSeconds);
+                    Die(bleedKiller, false);
                     return;
                 }
             }
@@ -1638,7 +1678,9 @@ namespace CircleRoyale
         public void HealFromLifesteal(float amount)
         {
             if (!IsAlive || amount <= 0f) return;
+            float prevH = Health;
             Health = Mathf.Min(MaxHealth, Health + amount);
+            OnEffectiveHealedForAssists(Health - prevH);
         }
 
         public void RefreshEquippedVisual()
@@ -2686,6 +2728,8 @@ namespace CircleRoyale
         public void ApplyHealEffect(HealItemDefinition heal)
         {
             if (heal == null || !IsAlive) return;
+            float prevH = Health;
+            float prevS = Shield;
             if (heal.healthRestore > 0f)
                 Health = Mathf.Min(heal.maxHealthCap, Health + heal.healthRestore);
             if (heal.shieldRestore > 0f)
@@ -2695,6 +2739,7 @@ namespace CircleRoyale
                 Overshield = Mathf.Min(MaxOvershield, Mathf.Max(Overshield, heal.overshieldGrant));
                 OvershieldTimeLeft = heal.overshieldDuration;
             }
+            OnEffectiveHealedForAssists((Health - prevH) + (Shield - prevS));
         }
 
         public void CancelActiveAction()
@@ -2712,8 +2757,78 @@ namespace CircleRoyale
             ResetActionVisuals();
         }
 
-        private struct RecentDamageEntry { public CharacterEntity attacker; public float damage; public float time; }
-        private readonly List<RecentDamageEntry> _recentDamage = new List<RecentDamageEntry>();
+        private const float ZoneKillWindowSeconds = 20f;
+        private const float AssistWindowSeconds = 90f;
+
+        private class AssistDamageRecord
+        {
+            public CharacterEntity attacker;
+            public float unhealedDamage;
+            public float lastHitTime;
+        }
+
+        private readonly List<AssistDamageRecord> _assistRecords = new List<AssistDamageRecord>();
+        private CharacterEntity _lastDirectAttacker;
+        private float _lastDirectDamageTime = -99f;
+        private CharacterEntity _downedByAttacker;
+
+        private void RecordAssistDamage(CharacterEntity attacker, float dealtDamage)
+        {
+            if (attacker == null || attacker == this || dealtDamage <= 0.01f || IsSameTeam(attacker))
+                return;
+
+            float now = Time.time;
+            for (int i = _assistRecords.Count - 1; i >= 0; i--)
+            {
+                var r = _assistRecords[i];
+                if (r.attacker == null || (now - r.lastHitTime) > AssistWindowSeconds || r.unhealedDamage <= 0.01f)
+                    _assistRecords.RemoveAt(i);
+            }
+
+            for (int i = 0; i < _assistRecords.Count; i++)
+            {
+                if (_assistRecords[i].attacker == attacker)
+                {
+                    _assistRecords[i].unhealedDamage += dealtDamage;
+                    _assistRecords[i].lastHitTime = now;
+                    return;
+                }
+            }
+
+            _assistRecords.Add(new AssistDamageRecord
+            {
+                attacker = attacker,
+                unhealedDamage = dealtDamage,
+                lastHitTime = now
+            });
+        }
+
+        private void OnEffectiveHealedForAssists(float healedAmount)
+        {
+            if (IsClientSession || healedAmount <= 0.001f || _assistRecords.Count == 0)
+                return;
+
+            float now = Time.time;
+            for (int i = _assistRecords.Count - 1; i >= 0; i--)
+            {
+                var rec = _assistRecords[i];
+                if (rec.attacker == null || (now - rec.lastHitTime) > AssistWindowSeconds)
+                {
+                    _assistRecords.RemoveAt(i);
+                    continue;
+                }
+                rec.unhealedDamage -= healedAmount;
+                if (rec.unhealedDamage <= 0.01f)
+                    _assistRecords.RemoveAt(i);
+            }
+        }
+
+        private CharacterEntity GetRecentZoneKiller(float windowSeconds = ZoneKillWindowSeconds)
+        {
+            if (_lastDirectAttacker == null || _lastDirectAttacker == this || IsSameTeam(_lastDirectAttacker))
+                return null;
+            return (Time.time - _lastDirectDamageTime) <= windowSeconds ? _lastDirectAttacker : null;
+        }
 
         public void TakeDamage(float amount, CharacterEntity attacker, Vector2 knockback, bool isStormDamage)
         {
@@ -2728,7 +2843,15 @@ namespace CircleRoyale
             if (IsDowned)
             {
                 _knockbackVel += knockback * 0.5f;
+                float prevDownedHp = DownedHealth;
                 DownedHealth -= amount;
+                if (!isStormDamage && attacker != null && attacker != this)
+                {
+                    float dealtDowned = Mathf.Max(0f, Mathf.Min(prevDownedHp, amount));
+                    _lastDirectAttacker = attacker;
+                    _lastDirectDamageTime = Time.time;
+                    RecordAssistDamage(attacker, dealtDowned);
+                }
                 if (!IsDropping && (_isVisibleToLocalPlayer || IsHumanPlayer))
                 {
                     if (_hitFlashCoroutine != null) StopCoroutine(_hitFlashCoroutine);
@@ -2748,7 +2871,10 @@ namespace CircleRoyale
                 if (DownedHealth <= 0f)
                 {
                     DownedHealth = 0f;
-                    Die(attacker, isStormDamage);
+                    CharacterEntity downedKiller = isStormDamage
+                        ? (GetRecentZoneKiller(ZoneKillWindowSeconds) ?? _downedByAttacker)
+                        : ((attacker != null && attacker != this) ? attacker : _downedByAttacker);
+                    Die(downedKiller, isStormDamage);
                 }
                 return;
             }
@@ -2764,9 +2890,6 @@ namespace CircleRoyale
                 amount *= Mathf.Pow(0.95f, GetAugmentRank(AugmentId.IronSkin));
                 if (attacker != null && attacker != this)
                 {
-                    float now = Time.time;
-                    _recentDamage.RemoveAll(e => now - e.time > 10f || e.attacker == null);
-                    _recentDamage.Add(new RecentDamageEntry { attacker = attacker, damage = amount, time = now });
                     float hitDist = Vector2.Distance(attacker.transform.position, transform.position);
                     if (hitDist > 14f) amount *= 1f + 0.08f * attacker.GetAugmentRank(AugmentId.Headhunter);
                     if (hitDist < 7f) amount *= 1f + 0.08f * attacker.GetAugmentRank(AugmentId.CloseQuarters);
@@ -2779,6 +2902,7 @@ namespace CircleRoyale
             float shieldAbsorb = 0f;
             float healthDmg = amount;
             bool shieldBroke = false;
+            float prevHpBeforeHit = Health;
 
             if (isStormDamage)
             {
@@ -2801,6 +2925,12 @@ namespace CircleRoyale
 
                 if (attacker != null && attacker != this)
                 {
+                    float effectiveHealthDmg = Mathf.Max(0f, Mathf.Min(prevHpBeforeHit, healthDmg));
+                    float totalEffectiveDealt = overshieldAbsorb + shieldAbsorb + effectiveHealthDmg;
+                    _lastDirectAttacker = attacker;
+                    _lastDirectDamageTime = Time.time;
+                    RecordAssistDamage(attacker, totalEffectiveDealt);
+
                     attacker.DamageDealt += amount;
                     attacker.ShotsHit++;
                     if (!IsHumanPlayer)
@@ -2861,12 +2991,14 @@ namespace CircleRoyale
             {
                 if (GameManager.Instance != null && !GameManager.Instance.IsFfaMode && !GameManager.Instance.IsTdmMode && GameManager.Instance.SelectedTeamMode != TeamMode.Solo && GameManager.Instance.HasAliveTeammate(this, excludeDowned: true))
                 {
-                    EnterDownedState(attacker);
+                    CharacterEntity knockAttacker = isStormDamage ? GetRecentZoneKiller(ZoneKillWindowSeconds) : attacker;
+                    EnterDownedState(knockAttacker);
                 }
                 else
                 {
                     Health = 0f;
-                    Die(attacker, isStormDamage);
+                    CharacterEntity resolvedKiller = isStormDamage ? GetRecentZoneKiller(ZoneKillWindowSeconds) : attacker;
+                    Die(resolvedKiller, isStormDamage);
                 }
             }
         }
@@ -2877,6 +3009,7 @@ namespace CircleRoyale
             Health = 0f;
             DownedHealth = 100f;
             ReviveProgress = 0f;
+            _downedByAttacker = (attacker != null && attacker != this && !IsSameTeam(attacker)) ? attacker : null;
             _knockGraceUntil = Time.time + 0.85f;
             LastDamageEventTime = Time.unscaledTime;
             CancelActiveAction();
@@ -2893,7 +3026,10 @@ namespace CircleRoyale
             if (ReviveProgress >= 1f)
             {
                 IsDowned = false;
+                float prevH = Health;
                 Health = 35f;
+                OnEffectiveHealedForAssists(Mathf.Max(0f, Health - prevH));
+                _downedByAttacker = null;
                 DownedHealth = 100f;
                 ReviveProgress = 0f;
                 _knockGraceUntil = 0f;
@@ -2921,6 +3057,9 @@ namespace CircleRoyale
             DownedHealth = 100f;
             ReviveProgress = 0f;
             LastKiller = null;
+            _lastDirectAttacker = null;
+            _lastDirectDamageTime = -99f;
+            _downedByAttacker = null;
             LastDamageEventTime = -99f;
             _knockGraceUntil = 0f;
             _burnTimer = 0f;
@@ -2929,7 +3068,7 @@ namespace CircleRoyale
             _knockbackVel = Vector2.zero;
             _currentMoveVel = Vector2.zero;
             _hasServerVitals = false;
-            _recentDamage.Clear();
+            _assistRecords.Clear();
             _visibilityInitialized = false;
             ResetKillstreakOnDeath();
             transform.position = pos;
@@ -2982,6 +3121,10 @@ namespace CircleRoyale
         {
             if (!IsAlive) return;
             IsAlive = false;
+            if (killer == this || (killer != null && IsSameTeam(killer)))
+                killer = null;
+            if (killer == null && stormDeath)
+                killer = GetRecentZoneKiller(ZoneKillWindowSeconds);
             LastKiller = killer;
             ResetKillstreakOnDeath();
             CancelActiveAction();
@@ -2989,33 +3132,27 @@ namespace CircleRoyale
             if (killer != null && killer != this)
                 killer.OnScoredKill();
 
-            // Zusätzlicher Kill für den Haupt-Schadensverursacher der letzten 10s (>60% des Schadens)
+            // Assists: any other hostile attacker with unhealed damage within 90s
             float nowDie = Time.time;
-            float totalRecentDmg = 0f;
-            var dmgByAttacker = new Dictionary<CharacterEntity, float>();
-            for (int i = 0; i < _recentDamage.Count; i++)
+            for (int i = 0; i < _assistRecords.Count; i++)
             {
-                var entry = _recentDamage[i];
-                if (nowDie - entry.time > 10f || entry.attacker == null || entry.attacker == this) continue;
-                totalRecentDmg += entry.damage;
-                dmgByAttacker[entry.attacker] = (dmgByAttacker.TryGetValue(entry.attacker, out float cur) ? cur : 0f) + entry.damage;
-            }
-            CharacterEntity topAssist = null;
-            float topAssistDmg = 0f;
-            foreach (var kv in dmgByAttacker)
-            {
-                if (kv.Value > topAssistDmg) { topAssistDmg = kv.Value; topAssist = kv.Key; }
-            }
-            if (topAssist != null && topAssist != killer && topAssist.IsAlive && totalRecentDmg > 0f && (topAssistDmg / totalRecentDmg) > 0.60f)
-            {
-                topAssist.OnScoredKill();
-                if (topAssist.IsHumanPlayer)
-                    GameManager.Instance?.UI?.TriggerKillBanner(PlayerName, topAssist.Kills, topAssist.LastFfaKillCoinsEarned);
+                var rec = _assistRecords[i];
+                if (rec.attacker == null || rec.attacker == this || rec.attacker == killer) continue;
+                if (IsSameTeam(rec.attacker)) continue;
+                if (rec.unhealedDamage <= 0.01f || (nowDie - rec.lastHitTime) > AssistWindowSeconds) continue;
+
+                rec.attacker.OnScoredAssist();
+                if (rec.attacker.IsHumanPlayer)
+                    GameManager.Instance?.UI?.TriggerAssistBanner(PlayerName, rec.attacker.Assists, rec.attacker.LastFfaAssistCoinsEarned);
 #if UNITY_RELAY_ENABLED
-                else if (topAssist.IsRemoteHuman && NetworkSessionManager.Instance != null && NetworkSessionManager.Instance.Role == NetSessionRole.Host)
-                    RelayMatchSync.Instance?.SendKillConfirmToClient(topAssist.NetworkOwnerClientId, PlayerName, topAssist.Kills, isAssist: true, topAssist.CurrentKillstreak);
+                else if (rec.attacker.IsRemoteHuman && NetworkSessionManager.Instance != null && NetworkSessionManager.Instance.Role == NetSessionRole.Host)
+                    RelayMatchSync.Instance?.SendKillConfirmToClient(rec.attacker.NetworkOwnerClientId, PlayerName, rec.attacker.Assists, isAssist: true, -1);
 #endif
             }
+            _assistRecords.Clear();
+            _lastDirectAttacker = null;
+            _lastDirectDamageTime = -99f;
+            _downedByAttacker = null;
 
 #if UNITY_RELAY_ENABLED
             if (killer != null && killer != this && killer.IsRemoteHuman && NetworkSessionManager.Instance != null && NetworkSessionManager.Instance.Role == NetSessionRole.Host)
@@ -3035,7 +3172,10 @@ namespace CircleRoyale
                 if (IsHumanPlayer)
                 {
                     GetComponent<PlayerController>()?.AddCameraShake(0.42f);
-                    GameManager.Instance?.UI?.TriggerDeathBanner(stormDeath || killer == null ? "Sturm" : killer.PlayerName);
+                    string deathLabel = killer != null
+                        ? (stormDeath ? $"{killer.PlayerName} (Zone)" : killer.PlayerName)
+                        : "Sturm";
+                    GameManager.Instance?.UI?.TriggerDeathBanner(deathLabel);
                 }
             }
 
@@ -3344,9 +3484,10 @@ namespace CircleRoyale
             }
         }
 
-        public void ApplyNetworkVitals(float hp, float shield, float overshield, bool isDowned, string weaponId, int kills, bool serverDamagePulse = false)
+        public void ApplyNetworkVitals(float hp, float shield, float overshield, bool isDowned, string weaponId, int kills, bool serverDamagePulse = false, int assists = -1)
         {
             if (kills > Kills) Kills = kills;
+            if (assists > Assists) Assists = assists;
 
             if (hp < 0f)
             {

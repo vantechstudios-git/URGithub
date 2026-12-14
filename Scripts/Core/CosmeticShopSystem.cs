@@ -878,14 +878,28 @@ namespace CircleRoyale
             return grant;
         }
 
-        public static int AwardMatchCoins(bool victory, int kills, BotDifficulty difficulty, int placement = 1, bool isTdmMode = false)
+        public static int GrantFfaAssistCoins(BotDifficulty difficulty)
+        {
+            float rate = GetEffectiveKillCoinsPerKill(difficulty, isTdmMode: false, isFfaMode: true) * 0.5f;
+            _ffaCoinCarry += rate;
+            int grant = Mathf.FloorToInt(_ffaCoinCarry + 0.0001f);
+            if (grant > 0)
+            {
+                _ffaCoinCarry = Mathf.Max(0f, _ffaCoinCarry - grant);
+                AddCoins(grant);
+            }
+            return grant;
+        }
+
+        public static int AwardMatchCoins(bool victory, int kills, BotDifficulty difficulty, int placement = 1, bool isTdmMode = false, int assists = 0)
         {
             bool isRanked = difficulty == BotDifficulty.Ranked;
             int rankedFlatBonus = isRanked ? 1 : 0;
 
             int baseEarned = 15 + rankedFlatBonus; // Match played
             float perKill = GetEffectiveKillCoinsPerKill(difficulty, isTdmMode, isFfaMode: false);
-            baseEarned += Mathf.RoundToInt(Mathf.Max(0, kills) * perKill);
+            float killAssistCoins = Mathf.Max(0, kills) * perKill + Mathf.Max(0, assists) * (perKill * 0.5f);
+            baseEarned += Mathf.FloorToInt(killAssistCoins + 0.5f);
             if (victory)
             {
                 baseEarned += 45 + rankedFlatBonus;
