@@ -185,6 +185,17 @@ namespace CircleRoyale
         public static string GetWeaponSoundKey(WeaponDefinition def)
         {
             if (def == null) return "shoot_pistol";
+            if (def.isRelic)
+            {
+                return def.id switch
+                {
+                    "relic_blackhole" => "shoot_launcher",
+                    "relic_phoenixlmg" => "shoot_flame",
+                    "relic_tempest" => "shoot_tesla",
+                    "relic_voidkatana" => "melee_swing",
+                    _ => "shoot_laser"
+                };
+            }
             if (def.category == WeaponCategory.Flamethrower) return "shoot_flame";
             if (def.category == WeaponCategory.Placeable) return "place_shield";
             if (def.category == WeaponCategory.Grenade) return "throw_grenade";

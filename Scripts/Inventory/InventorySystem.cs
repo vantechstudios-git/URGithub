@@ -12,6 +12,7 @@ namespace CircleRoyale
         public ItemRarity rarity = ItemRarity.Common;
         public int ammoInMag;
         public int stackCount;
+        public float relicCharge;
 
         public bool IsEmpty => itemType == SlotItemType.Empty || string.IsNullOrEmpty(itemId);
 
@@ -22,6 +23,7 @@ namespace CircleRoyale
             rarity = ItemRarity.Common;
             ammoInMag = 0;
             stackCount = 0;
+            relicCharge = 0f;
         }
 
         public ItemSlot Clone()
@@ -32,7 +34,8 @@ namespace CircleRoyale
                 itemId = itemId,
                 rarity = rarity,
                 ammoInMag = ammoInMag,
-                stackCount = stackCount
+                stackCount = stackCount,
+                relicCharge = relicCharge
             };
         }
 
@@ -43,6 +46,7 @@ namespace CircleRoyale
             rarity = other.rarity;
             ammoInMag = other.ammoInMag;
             stackCount = other.stackCount;
+            relicCharge = other.relicCharge;
         }
     }
 
@@ -132,6 +136,9 @@ namespace CircleRoyale
         public bool TryAddWeapon(WeaponDefinition def, ItemRarity rarity, int ammoOrCount, bool allowSwapActive, Vector2 dropOrigin)
         {
             if (def == null) return false;
+            ItemRarity effectiveRarity = def.isRelic
+                ? ItemRarity.Relic
+                : (rarity == ItemRarity.Relic ? ItemCustomizationSystem.GetHighestEnabledRarity(includeRelic: false) : rarity);
 
             // Stack grenades & placeables if matching
             if (def.maxStackCount > 1)
@@ -149,6 +156,11 @@ namespace CircleRoyale
                 }
             }
 
+            int magInit = def.isRelic
+                ? Mathf.Clamp(ammoOrCount <= 0 ? 100 : ammoOrCount, 1, 100)
+                : (def.maxStackCount > 1 ? 1 : Mathf.Clamp(ammoOrCount, 0, def.magazineSize));
+            float chargeInit = def.isRelic ? magInit : 0f;
+
             // Empty slot
             for (int i = 0; i < SlotCount; i++)
             {
@@ -156,8 +168,9 @@ namespace CircleRoyale
                 {
                     slots[i].itemType = SlotItemType.Weapon;
                     slots[i].itemId = def.id;
-                    slots[i].rarity = rarity;
-                    slots[i].ammoInMag = def.maxStackCount > 1 ? 1 : Mathf.Clamp(ammoOrCount, 0, def.magazineSize);
+                    slots[i].rarity = effectiveRarity;
+                    slots[i].ammoInMag = magInit;
+                    slots[i].relicCharge = chargeInit;
                     slots[i].stackCount = def.maxStackCount > 1 ? Mathf.Clamp(ammoOrCount, 1, def.maxStackCount) : 1;
                     if (ActiveSlot.IsEmpty) activeSlotIndex = i;
                     OnInventoryChanged?.Invoke();
@@ -171,8 +184,9 @@ namespace CircleRoyale
                 DropSlot(activeSlotIndex, dropOrigin);
                 slots[activeSlotIndex].itemType = SlotItemType.Weapon;
                 slots[activeSlotIndex].itemId = def.id;
-                slots[activeSlotIndex].rarity = rarity;
-                slots[activeSlotIndex].ammoInMag = def.maxStackCount > 1 ? 1 : Mathf.Clamp(ammoOrCount, 0, def.magazineSize);
+                slots[activeSlotIndex].rarity = effectiveRarity;
+                slots[activeSlotIndex].ammoInMag = magInit;
+                slots[activeSlotIndex].relicCharge = chargeInit;
                 slots[activeSlotIndex].stackCount = def.maxStackCount > 1 ? Mathf.Clamp(ammoOrCount, 1, def.maxStackCount) : 1;
                 OnInventoryChanged?.Invoke();
                 return true;
@@ -208,6 +222,7 @@ namespace CircleRoyale
                     slots[i].rarity = heal.rarity;
                     slots[i].stackCount = Mathf.Min(count, heal.maxStackCount);
                     slots[i].ammoInMag = 0;
+                    slots[i].relicCharge = 0f;
                     OnInventoryChanged?.Invoke();
                     return true;
                 }
@@ -221,6 +236,7 @@ namespace CircleRoyale
                 slots[activeSlotIndex].rarity = heal.rarity;
                 slots[activeSlotIndex].stackCount = Mathf.Min(count, heal.maxStackCount);
                 slots[activeSlotIndex].ammoInMag = 0;
+                slots[activeSlotIndex].relicCharge = 0f;
                 OnInventoryChanged?.Invoke();
                 return true;
             }
@@ -262,12 +278,17 @@ namespace CircleRoyale
                 var def = WeaponDatabase.Instance.GetWeapon(slot.itemId);
                 if (def != null)
                 {
-                    int amount = def.maxStackCount > 1 ? slot.stackCount : slot.ammoInMag;
-                    PickupItem.SpawnWeapon(dropPos, def, slot.rarity, amount);
+                    int amount = def.isRelic
+                        ? Mathf.Clamp(slot.relicCharge > 0.01f ? Mathf.CeilToInt(slot.relicCharge) : slot.ammoInMag, 1, 100)
+                        : (def.maxStackCount > 1 ? slot.stackCount : slot.ammoInMag);
+                    ItemRarity dropRarity = def.isRelic
+                        ? ItemRarity.Relic
+                        : (slot.rarity == ItemRarity.Relic ? ItemRarity.Legendary : slot.rarity);
+                    PickupItem.SpawnWeapon(dropPos, def, dropRarity, amount);
                     Physics2D.SyncTransforms();
 #if UNITY_RELAY_ENABLED
                     if (CanBroadcastDrop())
-                        RelayMatchSync.Instance.ReportItemDropped(dropPos, (int)PickupKind.Weapon, def.id, (int)slot.rarity, amount, (int)AmmoType.None);
+                        RelayMatchSync.Instance.ReportItemDropped(dropPos, (int)PickupKind.Weapon, def.id, (int)dropRarity, amount, (int)AmmoType.None);
 #endif
                 }
             }

@@ -2579,8 +2579,8 @@ namespace CircleRoyale
                     if (s.itemId == "melee_knife") continue; // Knife is last-resort emergency only
                     var def = WeaponDatabase.Instance.GetWeapon(s.itemId);
                     if (def == null || def.category == WeaponCategory.Placeable) continue;
-                    if (def.ammoType != AmmoType.None && def.ammoType != AmmoType.Consumable &&
-                        s.ammoInMag <= 0 && _entity.Inventory.GetAmmoReserve(def.ammoType) <= 0)
+                    if (def.isRelic ? s.ammoInMag <= 0 : (def.ammoType != AmmoType.None && def.ammoType != AmmoType.Consumable &&
+                        s.ammoInMag <= 0 && _entity.Inventory.GetAmmoReserve(def.ammoType) <= 0))
                         continue;
                     return true;
                 }
@@ -2687,7 +2687,7 @@ namespace CircleRoyale
                 if (s.itemType != SlotItemType.Weapon) continue;
                 var def = WeaponDatabase.Instance.GetWeapon(s.itemId);
                 if (def == null || def.category == WeaponCategory.Placeable) continue;
-                if (def.ammoType != AmmoType.None && def.ammoType != AmmoType.Consumable && s.ammoInMag <= 0 && _entity.Inventory.GetAmmoReserve(def.ammoType) <= 0)
+                if (def.isRelic ? s.ammoInMag <= 0 : (def.ammoType != AmmoType.None && def.ammoType != AmmoType.Consumable && s.ammoInMag <= 0 && _entity.Inventory.GetAmmoReserve(def.ammoType) <= 0))
                     continue;
 
                 float rangeFit = (dist >= def.botPreferredMinRange && dist <= def.botPreferredMaxRange) ? 25f : -Mathf.Abs(dist - (def.botPreferredMinRange + def.botPreferredMaxRange) * 0.5f);
@@ -2757,7 +2757,7 @@ namespace CircleRoyale
             var s = _entity.Inventory.ActiveSlot;
             if (s.itemType != SlotItemType.Weapon) return;
             var def = WeaponDatabase.Instance.GetWeapon(s.itemId);
-            if (def == null || def.magazineSize <= 0 || def.ammoType == AmmoType.None || def.ammoType == AmmoType.Consumable) return;
+            if (def == null || def.isRelic || def.magazineSize <= 0 || def.ammoType == AmmoType.None || def.ammoType == AmmoType.Consumable) return;
             if (s.ammoInMag < Mathf.CeilToInt(def.magazineSize * 0.65f) && _entity.Inventory.GetAmmoReserve(def.ammoType) > 0)
             {
                 _entity.TryStartReload();

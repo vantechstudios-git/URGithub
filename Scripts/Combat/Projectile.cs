@@ -23,6 +23,10 @@ namespace CircleRoyale
         private bool _isVisualOnly;
         private bool _pierceWalls;
         private bool _isRelicShot;
+        private string _relicId;
+        private float _helicalSign;
+        private float _helicalPhase;
+        private bool _canSplitBounce = true;
         private float _initialSpeed;
         private float _dropoffStartRatio = 0.72f;
         private float _minDamageRatio = 0.82f;
@@ -66,9 +70,12 @@ namespace CircleRoyale
             CharacterEntity owner, Vector2 pos, Vector2 dir, float speed, float damage, float range,
             float knockback, float structureMult, Color color, float lengthScale = 1.0f, float widthScale = 1.0f,
             WeaponSpecialEffect special = WeaponSpecialEffect.None, float specialPower = 1f, int pierceCount = 0, bool isVisualOnly = false,
-            float dropoffStartRatio = 0.72f, float minDamageRatio = 0.82f, int tracerIndex = 0, bool pierceWalls = false, bool isRelicShot = false)
+            float dropoffStartRatio = 0.72f, float minDamageRatio = 0.82f, int tracerIndex = 0, bool pierceWalls = false, bool isRelicShot = false,
+            string relicId = null, float helicalSign = 0f, bool canSplitBounce = true)
         {
             bool isFlame = special == WeaponSpecialEffect.FlameStream;
+            bool isPhoenixOrb = relicId == "relic_phoenixlmg";
+            bool isTempestOrb = relicId == "relic_tempest";
 
             Color baseElementCol = color;
             Color tracerHeadCol = baseElementCol;
@@ -113,10 +120,14 @@ namespace CircleRoyale
             }
             else
             {
-                sr.sprite = ProceduralAssetFactory.BulletSprite;
-                sr.color = color;
+                sr.sprite = (isPhoenixOrb || isTempestOrb) ? ProceduralAssetFactory.SoftGlowSprite : ProceduralAssetFactory.BulletSprite;
+                sr.color = isPhoenixOrb ? new Color(1.0f, 0.76f, 0.22f, 0.98f) : color;
                 sr.sortingOrder = 15;
-                go.transform.localScale = new Vector3(0.72f * lengthScale, 0.55f * widthScale, 1f);
+                go.transform.localScale = isPhoenixOrb
+                    ? new Vector3(0.86f * widthScale, 0.86f * widthScale, 1f)
+                    : (isTempestOrb
+                        ? new Vector3(0.95f * lengthScale, 0.72f * widthScale, 1f)
+                        : new Vector3(0.72f * lengthScale, 0.55f * widthScale, 1f));
 
                 // Soft glowing halo around bullet (frames element core with tracer shimmer)
                 GameObject halo = new GameObject("BulletGlow");
@@ -199,7 +210,10 @@ namespace CircleRoyale
             p._isFlameStream = isFlame;
             p._isVisualOnly = isVisualOnly;
             p._pierceWalls = pierceWalls;
-            p._isRelicShot = isRelicShot;
+            p._isRelicShot = isRelicShot || !string.IsNullOrEmpty(relicId);
+            p._relicId = relicId;
+            p._helicalSign = helicalSign;
+            p._canSplitBounce = canSplitBounce;
             p._bouncesLeft = special == WeaponSpecialEffect.Ricochet ? Mathf.Max(1, Mathf.RoundToInt(specialPower)) : 0;
             p._piercesLeft = isFlame ? 3 : (special == WeaponSpecialEffect.PiercingLaser ? Mathf.Max(1, pierceCount) : 0);
             if (p._piercesLeft > 0 || pierceWalls) p._hitTargets = new HashSet<GameObject>();
@@ -211,21 +225,39 @@ namespace CircleRoyale
         public static void SpawnRocket(
             CharacterEntity owner, Vector2 pos, Vector2 dir, float speed, float damage, float range,
             float radius, float knockback, float structureMult, float selfDmg,
-            WeaponSpecialEffect special = WeaponSpecialEffect.None, float specialPower = 1f, Color accent = default, bool isVisualOnly = false)
+            WeaponSpecialEffect special = WeaponSpecialEffect.None, float specialPower = 1f, Color accent = default, bool isVisualOnly = false, bool isRelicShot = false)
         {
-            GameObject go = new GameObject("Rocket");
+            GameObject go = new GameObject(special == WeaponSpecialEffect.GravityVortex ? "SingularityOrb" : "Rocket");
             go.transform.position = pos;
             go.transform.rotation = Quaternion.Euler(0, 0, Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg);
 
             Color trailHead = accent.a > 0.1f ? accent : new Color(1f, 0.65f, 0.18f);
 
             var sr = go.AddComponent<SpriteRenderer>();
-            sr.sprite = ProceduralAssetFactory.RocketSprite;
-            sr.color = accent.a > 0.1f ? Color.Lerp(Color.white, accent, 0.55f) : Color.white;
-            sr.sortingOrder = 16;
             bool isSwarm = special == WeaponSpecialEffect.Homing;
             bool isGravity = special == WeaponSpecialEffect.GravityVortex;
-            go.transform.localScale = isSwarm ? new Vector3(0.68f, 0.68f, 1f) : (isGravity ? new Vector3(1.12f, 1.12f, 1f) : new Vector3(0.95f, 0.95f, 1f));
+            if (isGravity)
+            {
+                sr.sprite = ProceduralAssetFactory.CircleSprite;
+                sr.color = new Color(0.06f, 0.02f, 0.12f, 0.98f);
+                sr.sortingOrder = 17;
+                go.transform.localScale = new Vector3(0.74f, 0.74f, 1f);
+
+                GameObject accRing = new GameObject("SingularityHalo");
+                accRing.transform.SetParent(go.transform, false);
+                accRing.transform.localScale = new Vector3(2.3f, 2.3f, 1f);
+                var rsr = accRing.AddComponent<SpriteRenderer>();
+                rsr.sprite = ProceduralAssetFactory.RelicAuraSprite;
+                rsr.color = new Color(0.84f, 0.36f, 1.0f, 0.92f);
+                rsr.sortingOrder = 16;
+            }
+            else
+            {
+                sr.sprite = ProceduralAssetFactory.RocketSprite;
+                sr.color = accent.a > 0.1f ? Color.Lerp(Color.white, accent, 0.55f) : Color.white;
+                sr.sortingOrder = 16;
+                go.transform.localScale = isSwarm ? new Vector3(0.68f, 0.68f, 1f) : new Vector3(0.95f, 0.95f, 1f);
+            }
 
             var trail = go.AddComponent<TrailRenderer>();
             trail.material = GetTrailMaterial();
@@ -271,6 +303,7 @@ namespace CircleRoyale
             p._specialEffect = special;
             p._specialPower = specialPower;
             p._isVisualOnly = isVisualOnly;
+            p._isRelicShot = isRelicShot || isGravity;
         }
 
         public static void SpawnGrenade(
@@ -377,27 +410,40 @@ namespace CircleRoyale
                 }
             }
 
-            // Homing smart-bullet / swarm-rocket gentle steering
-            if (_specialEffect == WeaponSpecialEffect.Homing)
+            // Homing smart-bullet / swarm-rocket / phoenix-ember gentle steering
+            if (_specialEffect == WeaponSpecialEffect.Homing || _relicId == "relic_phoenixlmg")
             {
                 ApplyHomingSteering();
             }
-            else if (_specialEffect == WeaponSpecialEffect.GravityVortex && !_isVisualOnly)
+            else if (_specialEffect == WeaponSpecialEffect.GravityVortex)
             {
-                // Singularity rocket gently pulls nearby enemies inward while in flight
-                Collider2D[] near = Physics2D.OverlapCircleAll(transform.position, 4.6f);
-                for (int i = 0; i < near.Length; i++)
+                if (transform.childCount > 0)
+                    transform.GetChild(0).Rotate(0f, 0f, -380f * Time.deltaTime);
+
+                // Singularity orb pulls nearby enemies inward while in flight
+                if (!_isVisualOnly)
                 {
-                    var ce = near[i].GetComponent<CharacterEntity>();
-                    if (ce == null || !ce.IsAlive || ce == _owner || (_owner != null && _owner.IsSameTeam(ce))) continue;
-                    Vector2 pull = ((Vector2)transform.position - (Vector2)ce.transform.position).normalized;
-                    ce.transform.position += (Vector3)(pull * (2.8f * Time.deltaTime));
+                    Collider2D[] near = Physics2D.OverlapCircleAll(transform.position, 5.2f);
+                    for (int i = 0; i < near.Length; i++)
+                    {
+                        var ce = near[i].GetComponent<CharacterEntity>();
+                        if (ce == null || !ce.IsAlive || ce == _owner || (_owner != null && _owner.IsSameTeam(ce))) continue;
+                        Vector2 pull = ((Vector2)transform.position - (Vector2)ce.transform.position).normalized;
+                        ce.transform.position += (Vector3)(pull * (3.6f * Time.deltaTime));
+                    }
                 }
             }
 
             float step = _speed * Time.deltaTime;
             Vector2 prevPos = transform.position;
             Vector2 nextPos = prevPos + _direction * step;
+            if (_relicId == "relic_chronoar" && Mathf.Abs(_helicalSign) > 0.01f)
+            {
+                _helicalPhase += Time.deltaTime * 20f;
+                Vector2 perp = new Vector2(-_direction.y, _direction.x);
+                float latVel = Mathf.Cos(_helicalPhase) * 3.8f * _helicalSign;
+                nextPos += perp * (latVel * Time.deltaTime);
+            }
 
             if (!_filterInit)
             {
@@ -407,7 +453,10 @@ namespace CircleRoyale
                 _filterInit = true;
             }
 
-            int hitCount = Physics2D.Raycast(prevPos, _direction, _solidFilter, _hitBuffer, step + 0.14f);
+            Vector2 castDelta = nextPos - prevPos;
+            float castDist = castDelta.magnitude;
+            Vector2 castDir = castDist > 0.0001f ? (castDelta / castDist) : _direction;
+            int hitCount = Physics2D.Raycast(prevPos, castDir, _solidFilter, _hitBuffer, castDist + 0.14f);
             RaycastHit2D closestHit = default;
             float bestDist = float.MaxValue;
             for (int i = 0; i < hitCount; i++)
@@ -620,8 +669,20 @@ namespace CircleRoyale
             _direction = Vector2.Reflect(_direction, hitNormal.normalized).normalized;
             transform.position = hitPos + _direction * 0.12f;
             transform.rotation = Quaternion.Euler(0, 0, Mathf.Atan2(_direction.y, _direction.x) * Mathf.Rad2Deg);
-            _damage *= 1.08f; // Slight bankshot bonus!
-            SpawnImpactSparks(hitPos, hitNormal, new Color(1f, 0.92f, 0.35f), 5);
+            _damage *= _isRelicShot ? 1.22f : 1.08f; // Bankshot bonus (Relic Hydra-Prisma ramps sharply!)
+
+            if (_isRelicShot && _relicId == "relic_hydraprism" && _canSplitBounce && _bouncesLeft >= 1)
+            {
+                _canSplitBounce = false;
+                Vector2 splitDir = Quaternion.Euler(0f, 0f, 22f) * _direction;
+                Color prismCol = Color.Lerp(new Color(0.74f, 0.28f, 1.0f), new Color(1.0f, 0.88f, 0.22f), Random.value);
+                SpawnBullet(_owner, hitPos + splitDir * 0.16f, splitDir, _speed * 1.04f, _damage * 0.72f,
+                    Mathf.Max(4.5f, _maxRange - _traveled), _knockback * 0.8f, _structureMult, prismCol,
+                    0.95f, 1.15f, WeaponSpecialEffect.Ricochet, 1f, 0, _isVisualOnly, 1.0f, 1.0f, 0,
+                    pierceWalls: false, isRelicShot: true, relicId: _relicId, helicalSign: 0f, canSplitBounce: false);
+            }
+
+            SpawnImpactSparks(hitPos, hitNormal, _isRelicShot ? new Color(0.78f, 0.34f, 1.0f) : new Color(1f, 0.92f, 0.35f), 5);
             return true;
         }
 
@@ -634,7 +695,21 @@ namespace CircleRoyale
                     float dps = _specialEffect == WeaponSpecialEffect.FlameStream ? Mathf.Max(6f, _specialPower) : Mathf.Max(5f, _specialPower);
                     target.ApplyBurn(dps, 3.0f, _owner);
                     if (_isRelicShot && _owner != null && _owner.IsAlive)
-                        _owner.HealFromLifesteal(Mathf.Max(1.2f, effectiveDmg * 0.14f));
+                    {
+                        _owner.HealFromLifesteal(Mathf.Max(2.2f, effectiveDmg * 0.22f), overflowToShield: true);
+                        if (_relicId == "relic_phoenixlmg" && !_isVisualOnly && Random.value < 0.45f)
+                        {
+                            GameObject fire = new GameObject("PhoenixEmberPatch");
+                            fire.transform.position = hitPos;
+                            var fsr = fire.AddComponent<SpriteRenderer>();
+                            fsr.sprite = ProceduralAssetFactory.SoftGlowSprite;
+                            fsr.color = new Color(1.0f, 0.46f, 0.12f, 0.65f);
+                            fsr.sortingOrder = 6;
+                            fire.transform.localScale = new Vector3(4.6f, 4.6f, 1f);
+                            var fz = fire.AddComponent<FireHazardZone>();
+                            fz.Initialize(_owner, 2.3f, 7f, 2.1f);
+                        }
+                    }
                     SpawnImpactSparks(hitPos, -_direction, new Color(1f, 0.45f, 0.08f), 4);
                     break;
 
@@ -645,7 +720,7 @@ namespace CircleRoyale
 
                 case WeaponSpecialEffect.Lifesteal:
                     if (_owner != null && _owner.IsAlive)
-                        _owner.HealFromLifesteal(effectiveDmg * Mathf.Clamp(_specialPower, 0.12f, 0.50f));
+                        _owner.HealFromLifesteal(effectiveDmg * Mathf.Clamp(_specialPower, 0.12f, 0.50f), overflowToShield: _isRelicShot);
                     SpawnImpactSparks(hitPos, -_direction, new Color(0.95f, 0.16f, 0.32f), 4);
                     break;
 
@@ -657,15 +732,17 @@ namespace CircleRoyale
                     if (_owner != null && _owner.IsAlive)
                     {
                         _owner.ReduceDashCooldown(Mathf.Clamp(_specialPower, 0.2f, 1.5f));
-                        _owner.GrantChronoHaste(0.90f);
+                        _owner.GrantChronoHaste(0.95f);
                     }
-                    SpawnImpactSparks(hitPos, -_direction, new Color(1f, 0.90f, 0.28f), 5);
+                    if (_isRelicShot && !_isVisualOnly)
+                        target.ApplyChronoEchoHit(_owner);
+                    SpawnImpactSparks(hitPos, -_direction, new Color(0.78f, 0.42f, 1f), 5);
                     break;
 
                 case WeaponSpecialEffect.Ricochet:
                     if (_isRelicShot)
                     {
-                        target.ApplyFrostSlow(0.22f, 1.1f);
+                        target.ApplyFrostSlow(0.24f, 1.15f);
                         SpawnImpactSparks(hitPos, -_direction, new Color(0.70f, 0.28f, 1.0f), 4);
                     }
                     break;
@@ -674,16 +751,24 @@ namespace CircleRoyale
 
         private void TriggerChainLightning(CharacterEntity primaryTarget, Vector2 hitPos, float effectiveDmg)
         {
-            float jumpRadius = 6.5f;
+            if (_isRelicShot && primaryTarget != null && primaryTarget.IsAlive)
+                primaryTarget.ApplyFrostSlow(0.32f, 0.9f);
+
+            float jumpRadius = _isRelicShot ? 7.8f : 6.5f;
             Collider2D[] nearby = Physics2D.OverlapCircleAll(hitPos, jumpRadius);
-            int jumpsLeft = Mathf.Clamp(Mathf.RoundToInt(_specialPower), 1, 3);
+            int maxJumps = _isRelicShot ? 4 : 3;
+            int jumpsLeft = Mathf.Clamp(Mathf.RoundToInt(_specialPower), 1, maxJumps);
+            float dmgRatio = _isRelicShot ? 0.65f : 0.55f;
+            Color arcCol = _isRelicShot ? new Color(0.76f, 0.36f, 1.0f) : new Color(0.42f, 0.88f, 1f);
+
             for (int i = 0; i < nearby.Length && jumpsLeft > 0; i++)
             {
                 var sec = nearby[i].GetComponent<CharacterEntity>();
                 if (sec == null || !sec.IsAlive || sec == _owner || sec == primaryTarget || (_owner != null && _owner.IsSameTeam(sec))) continue;
 
-                sec.TakeDamage(effectiveDmg * 0.55f, _owner, Vector2.zero, isStormDamage: false);
-                SpawnLightningArc(hitPos, sec.transform.position, new Color(0.42f, 0.88f, 1f));
+                sec.TakeDamage(effectiveDmg * dmgRatio, _owner, Vector2.zero, isStormDamage: false);
+                if (_isRelicShot) sec.ApplyFrostSlow(0.32f, 0.9f);
+                SpawnLightningArc(hitPos, sec.transform.position, arcCol);
                 jumpsLeft--;
             }
         }
@@ -778,7 +863,7 @@ namespace CircleRoyale
                 SpawnFirePatch(center, _explosionRadius * 0.85f, _owner, Mathf.Max(8f, _specialPower));
 
             if (_specialEffect == WeaponSpecialEffect.GravityVortex && !_isVisualOnly)
-                SpawnGravityVortex(center, Mathf.Max(5.2f, _specialPower), _owner, 1.35f);
+                SpawnGravityVortex(center, Mathf.Max(6.4f, _specialPower), _owner, 2.2f);
 
             if (_specialEffect == WeaponSpecialEffect.ClusterBomb)
             {
@@ -1021,6 +1106,7 @@ namespace CircleRoyale
         private float _radius;
         private float _lifeLeft;
         private float _duration;
+        private float _pulseTimer;
         private SpriteRenderer _ringSr;
         private SpriteRenderer _coreSr;
 
@@ -1030,6 +1116,7 @@ namespace CircleRoyale
             _radius = Mathf.Max(2f, radius);
             _duration = Mathf.Max(0.3f, duration);
             _lifeLeft = _duration;
+            _pulseTimer = 0.28f;
 
             GameObject ring = new GameObject("VortexRing");
             ring.transform.SetParent(transform, false);
@@ -1060,10 +1147,10 @@ namespace CircleRoyale
             float alpha = Mathf.Clamp01(_lifeLeft / Mathf.Min(0.45f, _duration));
             if (_ringSr != null)
             {
-                _ringSr.transform.Rotate(0f, 0f, -240f * Time.deltaTime);
+                _ringSr.transform.Rotate(0f, 0f, -260f * Time.deltaTime);
                 float pulse = 0.85f + 0.15f * Mathf.Sin(Time.time * 16f);
                 _ringSr.transform.localScale = new Vector3(_radius * 1.35f * pulse, _radius * 1.35f * pulse, 1f);
-                _ringSr.color = new Color(0.78f, 0.34f, 1.0f, 0.72f * alpha);
+                _ringSr.color = new Color(0.78f, 0.34f, 1.0f, 0.74f * alpha);
             }
             if (_coreSr != null)
                 _coreSr.color = new Color(0.05f, 0.02f, 0.09f, 0.92f * alpha);
@@ -1071,6 +1158,14 @@ namespace CircleRoyale
             if (NetworkSessionManager.Instance != null && NetworkSessionManager.Instance.Role == NetSessionRole.Client &&
                 GameManager.Instance != null && !GameManager.Instance.IsLobbyDemo)
                 return;
+
+            _pulseTimer -= Time.deltaTime;
+            bool doCrushPulse = false;
+            if (_pulseTimer <= 0f)
+            {
+                _pulseTimer = 0.45f;
+                doCrushPulse = true;
+            }
 
             Collider2D[] cols = Physics2D.OverlapCircleAll(transform.position, _radius);
             for (int i = 0; i < cols.Length; i++)
@@ -1081,8 +1176,13 @@ namespace CircleRoyale
                 float dist = delta.magnitude;
                 if (dist > 0.25f)
                 {
-                    float strength = Mathf.Lerp(9.5f, 4.2f, Mathf.Clamp01(dist / _radius));
+                    float strength = Mathf.Lerp(10.8f, 4.8f, Mathf.Clamp01(dist / _radius));
                     ce.transform.position += (Vector3)(delta.normalized * (strength * Time.deltaTime));
+                }
+                if (doCrushPulse && dist <= _radius * 0.72f)
+                {
+                    ce.TakeDamage(8f, _owner, Vector2.zero, isStormDamage: false);
+                    Projectile.SpawnImpactSparks(ce.transform.position, delta.normalized, new Color(0.78f, 0.34f, 1.0f), 3);
                 }
             }
         }

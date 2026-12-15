@@ -46,8 +46,10 @@ namespace CircleRoyale
             var p = go.AddComponent<PickupItem>();
             p.kind = PickupKind.Weapon;
             p.itemId = def.id;
-            p.rarity = def.isRelic ? ItemRarity.Relic : rarity;
-            p.amount = ammoOrCount;
+            p.rarity = def.isRelic
+                ? ItemRarity.Relic
+                : (rarity == ItemRarity.Relic ? ItemCustomizationSystem.GetHighestEnabledRarity(includeRelic: false) : rarity);
+            p.amount = def.isRelic ? Mathf.Clamp(ammoOrCount <= 0 ? 100 : ammoOrCount, 1, 100) : ammoOrCount;
             p.BuildVisuals(ProceduralAssetFactory.GetDetailedWeaponSprite(def.category, def), RarityUtility.GetColor(p.rarity), def.isRelic ? 1.14f : 1.05f);
             return p;
         }
@@ -230,6 +232,8 @@ namespace CircleRoyale
             {
                 var def = WeaponDatabase.Instance.GetWeapon(itemId);
                 string n = def != null ? def.displayName : itemId;
+                if (def != null && def.isRelic)
+                    return $"[E] {n} ({RarityUtility.GetGermanName(ItemRarity.Relic)} • {Mathf.Clamp(amount, 1, 100)}%) aufheben";
                 return $"[E] {n} ({RarityUtility.GetGermanName(rarity)}) aufheben";
             }
             if (kind == PickupKind.Heal)

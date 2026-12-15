@@ -1066,6 +1066,104 @@ namespace CircleRoyale
                 SpawnRandomLooseAmmo(pos + new Vector2(0.2f, -0.9f));
         }
 
+        public void SpawnArenaRefreshLoot(bool isTdm, bool isDomination)
+        {
+            if (isTdm)
+            {
+                SpawnTdmPowerLootCluster(TdmCenter);
+
+                for (int i = 0; i < TdmSpawnZones.Count; i++)
+                {
+                    var zone = TdmSpawnZones[i];
+                    if (zone.defaultTeamId < 0) continue;
+                    Vector2 dirToCenter = (-zone.center).sqrMagnitude > 0.1f ? (-zone.center).normalized : Vector2.right;
+                    if (tdmTeamCount == 2)
+                    {
+                        SpawnTdmBalancedPickups(zone.center + new Vector2(dirToCenter.x * 4.5f, 3.6f), highTier: false);
+                        SpawnTdmBalancedPickups(zone.center + new Vector2(dirToCenter.x * 4.5f, -3.6f), highTier: false);
+                    }
+                    else
+                    {
+                        SpawnTdmBalancedPickups(zone.center + dirToCenter * 5.8f, highTier: false);
+                    }
+                }
+
+                if (TdmRouteNodes.Count > 0)
+                {
+                    var pool = new List<Vector2>();
+                    for (int i = 0; i < TdmRouteNodes.Count; i++)
+                    {
+                        if (TdmRouteNodes[i].sqrMagnitude > 2.0f)
+                            pool.Add(TdmRouteNodes[i]);
+                    }
+                    for (int i = pool.Count - 1; i > 0; i--)
+                    {
+                        int j = Random.Range(0, i + 1);
+                        (pool[i], pool[j]) = (pool[j], pool[i]);
+                    }
+                    int nodeDrops = Mathf.Min(pool.Count, tdmTeamCount == 4 ? 10 : 8);
+                    for (int i = 0; i < nodeDrops; i++)
+                        SpawnTdmBalancedPickups(pool[i] + Random.insideUnitCircle * 1.4f, highTier: i < 3 || isDomination);
+                }
+
+                for (int i = 0; i < 14; i++)
+                {
+                    Vector2 pos = FindClearPoint(1.0f);
+                    float roll = Random.value;
+                    if (roll < 0.56f) SpawnRandomLooseLoot(pos, true);
+                    else if (roll < 0.82f) SpawnRandomLooseHeal(pos);
+                    else SpawnRandomLooseAmmo(pos);
+                }
+                return;
+            }
+
+            // FFA Arena: fresh full-map loot rotation (shuffled pool of weapons + rare Relic chance + heals + ammo)
+            var allWeapons = WeaponDatabase.Instance.weapons;
+            var shuffled = new List<WeaponDefinition>(allWeapons.Count);
+            for (int i = 0; i < allWeapons.Count; i++)
+            {
+                var w = allWeapons[i];
+                if (w != null && w.id != "melee_knife" && ItemCustomizationSystem.IsWeaponEnabled(w.id))
+                    shuffled.Add(w);
+            }
+            for (int i = shuffled.Count - 1; i > 0; i--)
+            {
+                int j = Random.Range(0, i + 1);
+                (shuffled[i], shuffled[j]) = (shuffled[j], shuffled[i]);
+            }
+
+            int guaranteed = Mathf.Min(shuffled.Count, 28);
+            for (int i = 0; i < guaranteed; i++)
+            {
+                var w = shuffled[i];
+                ItemRarity rar;
+                if (w.isRelic)
+                {
+                    if (!ItemCustomizationSystem.IsRarityEnabled(ItemRarity.Relic) ||
+                        WeaponDatabase.Instance.IsRelicWeaponInMatch(w.id) ||
+                        Random.value > 0.30f)
+                        continue;
+                    rar = ItemRarity.Relic;
+                }
+                else
+                {
+                    rar = WeaponDatabase.RollRarity(Random.value < 0.45f, allowRelic: false);
+                }
+                Vector2 pos = FindClearPoint(1.05f);
+                int amt = w.maxStackCount > 1 ? Random.Range(1, w.maxStackCount + 1) : w.magazineSize;
+                PickupItem.SpawnWeapon(pos, w, rar, amt);
+            }
+
+            for (int i = 0; i < 52; i++)
+            {
+                Vector2 pos = FindClearPoint(1.1f);
+                float roll = Random.value;
+                if (roll < 0.62f) SpawnRandomLooseLoot(pos, true);
+                else if (roll < 0.85f) SpawnRandomLooseHeal(pos);
+                else SpawnRandomLooseAmmo(pos);
+            }
+        }
+
         private void CreateInteriorCaveWalls()
         {
             // Scatter organic cavern rock massifs that create corridors & chokepoints

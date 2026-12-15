@@ -139,9 +139,17 @@ namespace CircleRoyale
                 return true;
             }
 
-            // Guarantee at least 1 rarity remains active so spawned loot always has a valid rarity
-            if (CountEnabledRarities(localOnly: true) <= 1 && !_disabledRaritySet.Contains(r))
-                return false;
+            // Guarantee at least 1 non-Relic rarity remains active so standard weapons always have a non-Relic rarity
+            if (rarity != ItemRarity.Relic)
+            {
+                int enabledStandard = 0;
+                for (int i = 0; i < (int)ItemRarity.Relic; i++)
+                {
+                    if (IsRarityEnabledLocal((ItemRarity)i)) enabledStandard++;
+                }
+                if (enabledStandard <= 1 && !_disabledRaritySet.Contains(r))
+                    return false;
+            }
 
             if (_disabledRaritySet.Add(r))
             {
@@ -194,9 +202,10 @@ namespace CircleRoyale
             Save();
         }
 
-        public static ItemRarity GetLowestEnabledRarity()
+        public static ItemRarity GetLowestEnabledRarity(bool includeRelic = false)
         {
-            for (int i = 0; i <= (int)ItemRarity.Relic; i++)
+            int max = includeRelic ? (int)ItemRarity.Relic : (int)ItemRarity.Legendary;
+            for (int i = 0; i <= max; i++)
             {
                 ItemRarity r = (ItemRarity)i;
                 if (IsRarityEnabled(r)) return r;
@@ -204,7 +213,7 @@ namespace CircleRoyale
             return ItemRarity.Common;
         }
 
-        public static ItemRarity GetHighestEnabledRarity(bool includeRelic = true)
+        public static ItemRarity GetHighestEnabledRarity(bool includeRelic = false)
         {
             int start = includeRelic ? (int)ItemRarity.Relic : (int)ItemRarity.Legendary;
             for (int i = start; i >= 0; i--)
@@ -212,15 +221,14 @@ namespace CircleRoyale
                 ItemRarity r = (ItemRarity)i;
                 if (IsRarityEnabled(r)) return r;
             }
-            if (!includeRelic && IsRarityEnabled(ItemRarity.Relic))
-                return ItemRarity.Relic;
             return ItemRarity.Legendary;
         }
 
         public static ItemRarity ClampOrFallbackRarity(ItemRarity preferred, bool highTierFallback = false)
         {
+            if (preferred == ItemRarity.Relic) preferred = ItemRarity.Legendary;
             if (IsRarityEnabled(preferred)) return preferred;
-            return highTierFallback ? GetHighestEnabledRarity(includeRelic: false) : GetLowestEnabledRarity();
+            return highTierFallback ? GetHighestEnabledRarity(includeRelic: false) : GetLowestEnabledRarity(includeRelic: false);
         }
 
         public static void GetLocalMasks(List<WeaponDefinition> weapons, out ulong disabledLo, out ulong disabledHi, out byte disabledRarityMask)
@@ -351,8 +359,13 @@ namespace CircleRoyale
                 if (r >= 0 && r <= (int)ItemRarity.Relic) _disabledRaritySet.Add(r);
             }
 
-            // Ensure at least 1 rarity stays enabled if an external file disabled all 8
-            if (_disabledRaritySet.Count >= (int)ItemRarity.Relic + 1)
+            // Ensure at least 1 non-Relic rarity stays enabled
+            int stdEnabled = 0;
+            for (int i = 0; i < (int)ItemRarity.Relic; i++)
+            {
+                if (!_disabledRaritySet.Contains(i)) stdEnabled++;
+            }
+            if (stdEnabled == 0)
             {
                 _disabledRaritySet.Remove((int)ItemRarity.Common);
                 _data.disabledRarities.RemoveAll(x => x == (int)ItemRarity.Common);

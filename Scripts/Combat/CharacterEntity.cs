@@ -246,7 +246,7 @@ namespace CircleRoyale
                     var sl = Inventory.slots[s];
                     if (sl == null || sl.IsEmpty || sl.itemType != SlotItemType.Weapon) continue;
                     var wDef = WeaponDatabase.Instance != null ? WeaponDatabase.Instance.GetWeapon(sl.itemId) : null;
-                    if (wDef == null || wDef.ammoType == AmmoType.None || wDef.ammoType == AmmoType.Consumable) continue;
+                    if (wDef == null || wDef.isRelic || wDef.ammoType == AmmoType.None || wDef.ammoType == AmmoType.Consumable) continue;
                     int cap = GetEffectiveMagSize(wDef);
                     if (sl.ammoInMag < cap)
                     {
@@ -451,10 +451,14 @@ namespace CircleRoyale
         private float _frostSlowRatio;
         private float _overdriveTimer;
         private float _chronoHasteTimer;
+        private int _chronoEchoCount;
+        private float _chronoEchoLastTime = -99f;
+        private CharacterEntity _chronoEchoAttacker;
 
         public int GetEffectiveMagSize(WeaponDefinition def)
         {
             if (def == null) return 1;
+            if (def.isRelic) return 100;
             if (def.magazineSize <= 1) return def.magazineSize;
             int rank = GetAugmentRank(AugmentId.TitanGrip);
             return rank > 0 ? Mathf.CeilToInt(def.magazineSize * (1f + 0.16f * rank)) : def.magazineSize;
@@ -470,6 +474,29 @@ namespace CircleRoyale
         {
             if (!IsAlive || duration <= 0f) return;
             _chronoHasteTimer = Mathf.Max(_chronoHasteTimer, duration);
+        }
+
+        public void ApplyChronoEchoHit(CharacterEntity attacker)
+        {
+            if (!IsAlive || attacker == null || attacker == this || IsSameTeam(attacker)) return;
+            if (Time.time - _chronoEchoLastTime > 4.5f || _chronoEchoAttacker != attacker)
+                _chronoEchoCount = 0;
+
+            _chronoEchoAttacker = attacker;
+            _chronoEchoLastTime = Time.time;
+            _chronoEchoCount++;
+
+            if (_chronoEchoCount >= 3)
+            {
+                _chronoEchoCount = 0;
+                if (!IsClientSession)
+                    TakeDamage(22f, attacker, Vector2.zero, isStormDamage: false);
+                if (_isVisibleToLocalPlayer || IsHumanPlayer || attacker.IsHumanPlayer)
+                {
+                    EliminationRingAnim.Spawn(transform.position, new Color(0.76f, 0.34f, 1.0f), 0.3f, 2.4f, 0.28f);
+                    Projectile.SpawnImpactSparks(transform.position, Vector2.up, new Color(1.0f, 0.88f, 0.24f), 8);
+                }
+            }
         }
 
         // Stealth bush, Dash & Biome movement
@@ -1801,12 +1828,16 @@ namespace CircleRoyale
             _frostTimer = Mathf.Max(_frostTimer, duration);
         }
 
-        public void HealFromLifesteal(float amount)
+        public void HealFromLifesteal(float amount, bool overflowToShield = false)
         {
             if (!IsAlive || amount <= 0f) return;
             float prevH = Health;
+            float prevS = Shield;
             Health = Mathf.Min(MaxHealth, Health + amount);
-            OnEffectiveHealedForAssists(Health - prevH);
+            float used = Health - prevH;
+            if (overflowToShield && used < amount)
+                Shield = Mathf.Min(MaxShield, Shield + (amount - used));
+            OnEffectiveHealedForAssists((Health - prevH) + (Shield - prevS));
         }
 
         public void RefreshEquippedVisual()
@@ -2238,6 +2269,16 @@ namespace CircleRoyale
 
         private void FireWeapon(WeaponDefinition def, ItemSlot slot)
         {
+            if (def.isRelic && slot.ammoInMag <= 0)
+            {
+                if (IsHumanPlayer && Time.time - _lastEmptyClickTime > 0.28f)
+                {
+                    _lastEmptyClickTime = Time.time;
+                    SoundLibrary.Play2D("empty_click", 0.5f, 0.05f);
+                }
+                return;
+            }
+
             if (def.ammoType != AmmoType.None && def.ammoType != AmmoType.Consumable && slot.ammoInMag <= 0)
             {
                 if (Inventory.GetAmmoReserve(def.ammoType) > 0)
@@ -2257,13 +2298,54 @@ namespace CircleRoyale
             ExecuteSingleShot(def, slot);
         }
 
+        private void ConsumeRelicEnergy(WeaponDefinition def, ItemSlot slot)
+        {
+            if (def == null || !def.isRelic || slot == null || slot.IsEmpty) return;
+
+            if (GameManager.Instance != null && GameManager.Instance.IsShootingRange)
+            {
+                slot.relicCharge = 100f;
+                slot.ammoInMag = 100;
+                return;
+            }
+
+            if (slot.relicCharge <= 0.01f)
+                slot.relicCharge = Mathf.Clamp(slot.ammoInMag <= 0 ? 100 : slot.ammoInMag, 1, 100);
+
+            float drain = Mathf.Max(0.25f, def.relicDrainPercent);
+            slot.relicCharge = Mathf.Max(0f, slot.relicCharge - drain);
+
+            if (slot.relicCharge <= 0.01f)
+            {
+                string brokenName = def.displayName;
+                slot.Clear();
+                if (_isVisibleToLocalPlayer || IsHumanPlayer)
+                {
+                    EliminationRingAnim.Spawn(transform.position, new Color(0.76f, 0.34f, 1.0f), 0.35f, 2.4f, 0.32f);
+                    Projectile.SpawnImpactSparks(transform.position, AimDirection.normalized, new Color(1.0f, 0.72f, 0.16f), 10);
+                }
+                if (IsHumanPlayer)
+                {
+                    SoundLibrary.Play2D("shield_break", 0.65f, 0.06f);
+                    GameManager.Instance?.UI?.PushKillFeed($"{brokenName} aufgebraucht (0%)!");
+                }
+                Inventory.NotifyChanged();
+                RefreshEquippedVisual();
+            }
+            else
+            {
+                slot.ammoInMag = Mathf.Clamp(Mathf.CeilToInt(slot.relicCharge), 1, 100);
+                Inventory.NotifyChanged();
+            }
+        }
+
         private void ExecuteSingleShot(WeaponDefinition def, ItemSlot slot)
         {
             CancelActiveAction();
 
             if (def.fireMode == WeaponFireMode.MeleeSwing || def.category == WeaponCategory.Melee)
             {
-                PerformMeleeSwing(def);
+                PerformMeleeSwing(def, slot);
                 return;
             }
 
@@ -2296,7 +2378,11 @@ namespace CircleRoyale
                 return;
             }
 
-            if (def.ammoType != AmmoType.None)
+            if (def.isRelic)
+            {
+                if (slot.ammoInMag <= 0) return;
+            }
+            else if (def.ammoType != AmmoType.None)
             {
                 if (slot.ammoInMag <= 0)
                 {
@@ -2336,8 +2422,10 @@ namespace CircleRoyale
             // Bullet visual sizing & tint per ammo/category/creative accent
             bool isSlugShot = def.id == "shotgun_slug";
             bool isAkimboShot = def.id == "pistol_akimbo";
-            float lenScale = def.category == WeaponCategory.SniperRifle ? 1.55f : (isSlugShot ? 1.38f : (def.specialEffect == WeaponSpecialEffect.PiercingLaser ? 1.75f : (def.ammoType == AmmoType.Heavy ? 1.25f : (def.category == WeaponCategory.Shotgun ? 0.72f : 1.0f))));
-            float widScale = def.category == WeaponCategory.SniperRifle ? 1.22f : (isSlugShot ? 1.28f : (def.specialEffect == WeaponSpecialEffect.PiercingLaser ? 1.35f : (def.category == WeaponCategory.Shotgun ? 0.85f : 1.0f)));
+            bool isHydra = def.id == "relic_hydraprism";
+            bool isChrono = def.id == "relic_chronoar";
+            float lenScale = def.category == WeaponCategory.SniperRifle ? 1.55f : (isSlugShot ? 1.38f : (def.specialEffect == WeaponSpecialEffect.PiercingLaser ? 1.75f : (def.category == WeaponCategory.Shotgun ? (isHydra ? 1.05f : 0.72f) : 1.0f)));
+            float widScale = def.category == WeaponCategory.SniperRifle ? 1.22f : (isSlugShot ? 1.28f : (def.specialEffect == WeaponSpecialEffect.PiercingLaser ? 1.35f : (def.category == WeaponCategory.Shotgun ? (isHydra ? 1.15f : 0.85f) : 1.0f)));
             Color bulletCol = def.accentColor.a > 0.1f
                 ? def.accentColor
                 : def.ammoType switch
@@ -2355,17 +2443,21 @@ namespace CircleRoyale
             float speedMult = 1f + 0.15f * longBarrelRank;
             float rangeMult = 1f + 0.12f * longBarrelRank;
 
-            for (int i = 0; i < Mathf.Max(1, def.pelletsPerShot); i++)
+            int pellets = Mathf.Max(1, def.pelletsPerShot);
+            for (int i = 0; i < pellets; i++)
             {
-                float spread = Random.Range(-effectiveSpread, effectiveSpread);
+                float spread = isHydra && pellets > 1
+                    ? Mathf.Lerp(-16f, 16f, i / (float)(pellets - 1)) + Random.Range(-1.5f, 1.5f)
+                    : Random.Range(-effectiveSpread, effectiveSpread);
                 Vector2 dir = Quaternion.Euler(0, 0, spread) * AimDirection.normalized;
                 Vector2 spawnOrigin = isAkimboShot
                     ? muzzlePos + akimboRightPerp * (i == 0 ? 0.16f : -0.16f)
                     : muzzlePos;
+                float helicalSign = isChrono ? ((i % 2 == 0) ? 1f : -1f) : 0f;
 
                 if (def.category == WeaponCategory.RocketLauncher)
                 {
-                    Projectile.SpawnRocket(this, spawnOrigin, dir, def.projectileSpeed * speedMult, dmg * expMult, def.range * rangeMult, def.explosionRadius * expMult, kbForce, structMult, def.selfDamageFactor, def.specialEffect, def.specialPower, def.accentColor);
+                    Projectile.SpawnRocket(this, spawnOrigin, dir, def.projectileSpeed * speedMult, dmg * expMult, def.range * rangeMult, def.explosionRadius * expMult, kbForce, structMult, def.selfDamageFactor, def.specialEffect, def.specialPower, def.accentColor, isVisualOnly: false, isRelicShot: def.isRelic);
                 }
                 else if (def.category == WeaponCategory.GrenadeLauncher)
                 {
@@ -2373,7 +2465,7 @@ namespace CircleRoyale
                 }
                 else
                 {
-                    Projectile.SpawnBullet(this, spawnOrigin, dir, def.projectileSpeed * speedMult, dmg, def.range * rangeMult, kbForce, structMult, bulletCol, lenScale, widScale, def.specialEffect, def.specialPower, def.pierceCount, false, def.damageDropoffStartRatio, def.minDamageAtMaxRange, _tracerIndex, pierceWalls: def.pierceWalls, isRelicShot: def.isRelic);
+                    Projectile.SpawnBullet(this, spawnOrigin, dir, def.projectileSpeed * speedMult, dmg, def.range * rangeMult, kbForce, structMult, bulletCol, lenScale, widScale, def.specialEffect, def.specialPower, def.pierceCount, false, def.damageDropoffStartRatio, def.minDamageAtMaxRange, _tracerIndex, pierceWalls: def.pierceWalls, isRelicShot: def.isRelic, relicId: def.isRelic ? def.id : null, helicalSign: helicalSign);
                 }
             }
 
@@ -2383,9 +2475,11 @@ namespace CircleRoyale
 
             if (_isVisibleToLocalPlayer || IsHumanPlayer)
             {
+                if (def.id == "relic_tempest")
+                    Projectile.SpawnLightningArc(muzzlePos, muzzlePos + aimDir * 2.2f, new Color(0.84f, 0.45f, 1f));
                 if (def.noiseRadius > 10f)
                     SpawnMuzzleFlash(muzzlePos, def.ammoType == AmmoType.Heavy || def.category == WeaponCategory.Shotgun || def.category == WeaponCategory.Flamethrower ? 0.78f : 0.55f);
-                if (def.ammoType != AmmoType.Explosive && def.category != WeaponCategory.Flamethrower && def.specialEffect != WeaponSpecialEffect.PiercingLaser && def.specialEffect != WeaponSpecialEffect.ChainLightning)
+                if (!def.isRelic && def.ammoType != AmmoType.Explosive && def.category != WeaponCategory.Flamethrower && def.specialEffect != WeaponSpecialEffect.PiercingLaser && def.specialEffect != WeaponSpecialEffect.ChainLightning)
                     SpawnShellCasing();
             }
 
@@ -2420,7 +2514,11 @@ namespace CircleRoyale
             }
 #endif
 
-            if (slot.ammoInMag <= 0 && def.ammoType != AmmoType.None)
+            if (def.isRelic)
+            {
+                ConsumeRelicEnergy(def, slot);
+            }
+            else if (slot.ammoInMag <= 0 && def.ammoType != AmmoType.None)
             {
                 TryStartReload();
             }
@@ -2442,8 +2540,10 @@ namespace CircleRoyale
                 };
             bool isSlugShot = def.id == "shotgun_slug";
             bool isAkimboShot = def.id == "pistol_akimbo";
-            float lenScale = def.category == WeaponCategory.SniperRifle ? 1.55f : (isSlugShot ? 1.38f : (def.specialEffect == WeaponSpecialEffect.PiercingLaser ? 1.75f : (def.ammoType == AmmoType.Heavy ? 1.25f : (def.category == WeaponCategory.Shotgun ? 0.72f : 1.0f))));
-            float widScale = def.category == WeaponCategory.SniperRifle ? 1.22f : (isSlugShot ? 1.28f : (def.specialEffect == WeaponSpecialEffect.PiercingLaser ? 1.35f : (def.category == WeaponCategory.Shotgun ? 0.85f : 1.0f)));
+            bool isHydra = def.id == "relic_hydraprism";
+            bool isChrono = def.id == "relic_chronoar";
+            float lenScale = def.category == WeaponCategory.SniperRifle ? 1.55f : (isSlugShot ? 1.38f : (def.specialEffect == WeaponSpecialEffect.PiercingLaser ? 1.75f : (def.category == WeaponCategory.Shotgun ? (isHydra ? 1.05f : 0.72f) : 1.0f)));
+            float widScale = def.category == WeaponCategory.SniperRifle ? 1.22f : (isSlugShot ? 1.28f : (def.specialEffect == WeaponSpecialEffect.PiercingLaser ? 1.35f : (def.category == WeaponCategory.Shotgun ? (isHydra ? 1.15f : 0.85f) : 1.0f)));
             Vector2 akimboRightPerp = new Vector2(AimDirection.y, -AimDirection.x).normalized;
 
             if (isVisualOnly || _isVisibleToLocalPlayer)
@@ -2460,26 +2560,35 @@ namespace CircleRoyale
                 {
                     if (def.id == "relic_voidkatana")
                     {
-                        Projectile.SpawnBullet(this, muzzlePos, AimDirection.normalized, def.projectileSpeed, dmg * 0.85f, 11.5f, def.knockbackForce, def.structureDamageMultiplier, new Color(1.0f, 0.72f, 0.16f), 1.6f, 2.8f, def.specialEffect, def.specialPower, def.pierceCount, isVisualOnly, 1f, 1f, _tracerIndex, pierceWalls: true, isRelicShot: true);
+                        float[] waveAngles = { -16f, 0f, 16f };
+                        for (int w = 0; w < waveAngles.Length; w++)
+                        {
+                            Vector2 wDir = (Quaternion.Euler(0f, 0f, waveAngles[w]) * AimDirection.normalized).normalized;
+                            Projectile.SpawnBullet(this, muzzlePos, wDir, def.projectileSpeed, dmg * 0.65f, 12.0f, def.knockbackForce, def.structureDamageMultiplier, new Color(1.0f, 0.72f, 0.16f), 1.6f, 2.8f, def.specialEffect, def.specialPower, def.pierceCount, isVisualOnly, 1f, 1f, _tracerIndex, pierceWalls: true, isRelicShot: true, relicId: def.id);
+                        }
                     }
                     SoundLibrary.PlaySpatial("melee_swing", muzzlePos, 14f, 0.42f, 0.08f);
                     if (notifyBots) GameManager.Instance?.NotifyGunfire(transform.position, def.noiseRadius, this);
                     return;
                 }
 
-                for (int i = 0; i < Mathf.Max(1, def.pelletsPerShot); i++)
+                int pellets = Mathf.Max(1, def.pelletsPerShot);
+                for (int i = 0; i < pellets; i++)
                 {
-                    float spread = Random.Range(-def.spreadDegrees, def.spreadDegrees);
+                    float spread = isHydra && pellets > 1
+                        ? Mathf.Lerp(-16f, 16f, i / (float)(pellets - 1)) + Random.Range(-1.5f, 1.5f)
+                        : Random.Range(-def.spreadDegrees, def.spreadDegrees);
                     Vector2 dir = Quaternion.Euler(0, 0, spread) * AimDirection.normalized;
                     Vector2 spawnOrigin = isAkimboShot
                         ? muzzlePos + akimboRightPerp * (i == 0 ? 0.16f : -0.16f)
                         : muzzlePos;
+                    float helicalSign = isChrono ? ((i % 2 == 0) ? 1f : -1f) : 0f;
                     if (def.category == WeaponCategory.RocketLauncher)
-                        Projectile.SpawnRocket(this, spawnOrigin, dir, def.projectileSpeed, dmg, def.range, def.explosionRadius, def.knockbackForce, def.structureDamageMultiplier, def.selfDamageFactor, def.specialEffect, def.specialPower, def.accentColor, isVisualOnly);
+                        Projectile.SpawnRocket(this, spawnOrigin, dir, def.projectileSpeed, dmg, def.range, def.explosionRadius, def.knockbackForce, def.structureDamageMultiplier, def.selfDamageFactor, def.specialEffect, def.specialPower, def.accentColor, isVisualOnly, isRelicShot: def.isRelic);
                     else if (def.category == WeaponCategory.GrenadeLauncher)
                         Projectile.SpawnGrenade(this, spawnOrigin, dir, def.projectileSpeed, dmg, def.fuseTime, def.explosionRadius, def.knockbackForce, def.structureDamageMultiplier, def.selfDamageFactor, def.grenadeEffect, def.specialEffect, def.specialPower, isVisualOnly);
                     else
-                        Projectile.SpawnBullet(this, spawnOrigin, dir, def.projectileSpeed, dmg, def.range, def.knockbackForce, def.structureDamageMultiplier, bulletCol, lenScale, widScale, def.specialEffect, def.specialPower, def.pierceCount, isVisualOnly, def.damageDropoffStartRatio, def.minDamageAtMaxRange, _tracerIndex, pierceWalls: def.pierceWalls, isRelicShot: def.isRelic);
+                        Projectile.SpawnBullet(this, spawnOrigin, dir, def.projectileSpeed, dmg, def.range, def.knockbackForce, def.structureDamageMultiplier, bulletCol, lenScale, widScale, def.specialEffect, def.specialPower, def.pierceCount, isVisualOnly, def.damageDropoffStartRatio, def.minDamageAtMaxRange, _tracerIndex, pierceWalls: def.pierceWalls, isRelicShot: def.isRelic, relicId: def.isRelic ? def.id : null, helicalSign: helicalSign);
                 }
             }
 
@@ -2488,7 +2597,7 @@ namespace CircleRoyale
             {
                 if (def.noiseRadius > 10f)
                     SpawnMuzzleFlash(muzzlePos, def.ammoType == AmmoType.Heavy || def.category == WeaponCategory.Shotgun || def.category == WeaponCategory.Flamethrower ? 0.78f : 0.55f);
-                if (def.ammoType != AmmoType.Explosive && def.category != WeaponCategory.Flamethrower)
+                if (!def.isRelic && def.ammoType != AmmoType.Explosive && def.category != WeaponCategory.Flamethrower)
                     SpawnShellCasing();
             }
 
@@ -2543,17 +2652,25 @@ namespace CircleRoyale
             fx.lifetime = 0.42f;
         }
 
-        private void PerformMeleeSwing(WeaponDefinition def)
+        private void PerformMeleeSwing(WeaponDefinition def, ItemSlot slot)
         {
+            if (def.isRelic && slot != null && slot.ammoInMag <= 0)
+                return;
+
             bool isChainsaw = def.id == "melee_chainsaw";
             bool isVoidKatana = def.id == "relic_voidkatana";
-            float dmg = def.baseDamage * RarityUtility.GetDamageMultiplier(Inventory.ActiveSlot.rarity) * (1f + 0.05f * GetAugmentRank(AugmentId.HollowPoint));
+            ItemRarity usedRarity = slot != null ? slot.rarity : Inventory.ActiveSlot.rarity;
+            float dmg = def.baseDamage * RarityUtility.GetDamageMultiplier(usedRarity) * (1f + 0.05f * GetAugmentRank(AugmentId.HollowPoint));
             Vector2 origin = transform.position;
             Vector2 aim = AimDirection.normalized;
             _weaponRecoilOffset = isChainsaw ? Random.Range(-0.10f, -0.02f) : -0.22f;
 
             if (isVoidKatana)
-                _knockbackVel += aim * 8.5f;
+            {
+                _knockbackVel += aim * 10.5f;
+                if (_isVisibleToLocalPlayer || IsHumanPlayer)
+                    EliminationRingAnim.Spawn(origin, new Color(0.72f, 0.26f, 1.0f), 0.25f, 1.4f, 0.22f);
+            }
 
             // Slash / Saw VFX
             GameObject slash = new GameObject("MeleeSlash");
@@ -2596,7 +2713,11 @@ namespace CircleRoyale
                     else
 #endif
                     if (!IsClientSession)
+                    {
                         ce.TakeDamage(dmg, this, toTarget * def.knockbackForce, false);
+                        if (isVoidKatana)
+                            HealFromLifesteal(5f, overflowToShield: true);
+                    }
                 }
 
                 var sh = h.GetComponent<DeployableShield>();
@@ -2609,17 +2730,22 @@ namespace CircleRoyale
             if (isVoidKatana)
             {
                 Vector2 waveOrigin = origin + aim * 0.65f;
-                Projectile.SpawnBullet(this, waveOrigin, aim, def.projectileSpeed, dmg * 0.85f, 11.5f, def.knockbackForce, def.structureDamageMultiplier, new Color(1.0f, 0.72f, 0.16f), 1.6f, 2.8f, def.specialEffect, def.specialPower, def.pierceCount, false, 1f, 1f, _tracerIndex, pierceWalls: true, isRelicShot: true);
+                float[] waveAngles = { -16f, 0f, 16f };
+                for (int w = 0; w < waveAngles.Length; w++)
+                {
+                    Vector2 wDir = (Quaternion.Euler(0f, 0f, waveAngles[w]) * aim).normalized;
+                    Projectile.SpawnBullet(this, waveOrigin, wDir, def.projectileSpeed, dmg * 0.65f, 12.0f, def.knockbackForce, def.structureDamageMultiplier, new Color(1.0f, 0.72f, 0.16f), 1.6f, 2.8f, def.specialEffect, def.specialPower, def.pierceCount, false, 1f, 1f, _tracerIndex, pierceWalls: true, isRelicShot: true, relicId: def.id);
+                }
                 if (_isVisibleToLocalPlayer || IsHumanPlayer)
-                    Projectile.SpawnImpactSparks(waveOrigin, aim, new Color(0.84f, 0.32f, 1f), 6);
+                    Projectile.SpawnImpactSparks(waveOrigin, aim, new Color(0.84f, 0.32f, 1f), 8);
 #if UNITY_RELAY_ENABLED
                 if (RelayMatchSync.Instance != null && NetworkSessionManager.Instance != null && NetworkSessionManager.Instance.Role != NetSessionRole.Offline &&
                     GameManager.Instance != null && !GameManager.Instance.IsLobbyDemo)
                 {
                     if (IsClientSession && IsHumanPlayer)
-                        RelayMatchSync.Instance.SendClientFire(CombatantIndex, def.id, (int)Inventory.ActiveSlot.rarity, waveOrigin, aim);
+                        RelayMatchSync.Instance.SendClientFire(CombatantIndex, def.id, (int)usedRarity, waveOrigin, aim);
                     else if (NetworkSessionManager.Instance.Role == NetSessionRole.Host)
-                        RelayMatchSync.Instance.BroadcastHostShotVfx(CombatantIndex, def.id, (int)Inventory.ActiveSlot.rarity, waveOrigin, aim);
+                        RelayMatchSync.Instance.BroadcastHostShotVfx(CombatantIndex, def.id, (int)usedRarity, waveOrigin, aim);
                 }
 #endif
             }
@@ -2630,6 +2756,9 @@ namespace CircleRoyale
             string snd = isChainsaw ? "melee_chainsaw" : "melee_swing";
             if (IsHumanPlayer) SoundLibrary.Play2D(snd, isChainsaw ? 0.44f : 0.55f, 0.06f);
             else SoundLibrary.PlaySpatial(snd, transform.position, isChainsaw ? 18f : 12f, 0.38f, 0.08f);
+
+            if (def.isRelic && slot != null)
+                ConsumeRelicEnergy(def, slot);
         }
 
         public void PerformObstacleBreakAttack()
@@ -2640,7 +2769,7 @@ namespace CircleRoyale
             {
                 var def = WeaponDatabase.Instance.GetWeapon(slot.itemId);
                 if (def != null && def.category != WeaponCategory.Placeable && def.category != WeaponCategory.Grenade &&
-                    (def.ammoType == AmmoType.None || slot.ammoInMag > 0))
+                    ((def.ammoType == AmmoType.None && !def.isRelic) || slot.ammoInMag > 0))
                 {
                     HandleTrigger(true, true);
                     return;
@@ -2753,7 +2882,7 @@ namespace CircleRoyale
             if (slot.itemType != SlotItemType.Weapon) return;
 
             var def = WeaponDatabase.Instance.GetWeapon(slot.itemId);
-            if (def == null || def.ammoType == AmmoType.None || def.ammoType == AmmoType.Consumable) return;
+            if (def == null || def.isRelic || def.ammoType == AmmoType.None || def.ammoType == AmmoType.Consumable) return;
             int effectiveMag = GetEffectiveMagSize(def);
             if (slot.ammoInMag >= effectiveMag) return;
             if (Inventory.GetAmmoReserve(def.ammoType) <= 0) return;

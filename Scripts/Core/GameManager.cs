@@ -127,6 +127,7 @@ namespace CircleRoyale
         private float _matchStartTime;
         private float _nextSupplyDropTimer;
         private float _ffaLootCheckTimer;
+        private float _arenaLootRefreshTimer = 60f;
         private float _lastTdmFlipAnnounceTime = -99f;
         private readonly int[] _tdmActiveBaseIndex = { 0, 1, 2, 3 };
         private bool _localEndScreenShown;
@@ -495,6 +496,7 @@ namespace CircleRoyale
                         ? $"Team Deathmatch ({TdmTeamCount} Teams) • Ziel: {TdmKillTarget} Kills"
                         : "FFA Endlos • Alle gegen alle"));
                 _ffaLootCheckTimer = 2.0f;
+                _arenaLootRefreshTimer = 60f;
                 State = GameState.Playing;
                 _transitionCoroutine = null;
                 yield break;
@@ -608,6 +610,7 @@ namespace CircleRoyale
             SpectateTarget = null;
             LocalPlayer = null;
             _nextSupplyDropTimer = 50f;
+            _arenaLootRefreshTimer = 60f;
             _localEndScreenShown = false;
             LocalRespawnSecondsLeft = 0f;
             if (_matchRoot != null) Destroy(_matchRoot.gameObject);
@@ -903,6 +906,13 @@ namespace CircleRoyale
                     _ffaLootCheckTimer = 2.0f;
                     MaintainFfaGroundWeapons();
                 }
+
+                _arenaLootRefreshTimer -= Time.deltaTime;
+                if (_arenaLootRefreshTimer <= 0f)
+                {
+                    _arenaLootRefreshTimer = 60f;
+                    RefreshArenaGroundLoot();
+                }
                 return;
             }
 
@@ -1064,7 +1074,8 @@ namespace CircleRoyale
                 : WeaponDatabase.Instance.GetRandomWeapon(allowHighTier: true, allowMelee: true);
             if (startWeapon != null)
             {
-                player.Inventory.TryAddWeapon(startWeapon, ItemCustomizationSystem.GetHighestEnabledRarity(), startWeapon.magazineSize, false, pGo.transform.position);
+                ItemRarity startRar = startWeapon.isRelic ? ItemRarity.Relic : ItemCustomizationSystem.GetHighestEnabledRarity(includeRelic: false);
+                player.Inventory.TryAddWeapon(startWeapon, startRar, startWeapon.magazineSize, false, pGo.transform.position);
                 player.Inventory.AddAmmo(startWeapon.ammoType, 999);
             }
             foreach (AmmoType at in System.Enum.GetValues(typeof(AmmoType)))
@@ -2044,6 +2055,38 @@ namespace CircleRoyale
 
             if (spawnedAny)
                 Physics2D.SyncTransforms();
+        }
+
+        private void RefreshArenaGroundLoot()
+        {
+            if (State != GameState.Playing || IsLobbyDemo || IsShootingRange) return;
+            if (!IsFfaMode && !IsTdmMode) return;
+            if (MapGenerator == null) return;
+
+            var existing = FindObjectsByType<PickupItem>(FindObjectsSortMode.None);
+            for (int i = 0; i < existing.Length; i++)
+            {
+                if (existing[i] != null)
+                {
+                    PickupItem.ActivePickups.Remove(existing[i]);
+                    Destroy(existing[i].gameObject);
+                }
+            }
+            PickupItem.ActivePickups.Clear();
+
+            Physics2D.autoSyncTransforms = true;
+            MapGenerator.SpawnArenaRefreshLoot(IsTdmMode, IsDominationMode);
+            Physics2D.SyncTransforms();
+            Physics2D.autoSyncTransforms = false;
+
+            UI?.PushKillFeed("Neue Waffen & Items wurden auf der Karte verteilt!");
+            if (LocalPlayer != null && LocalPlayer.IsAlive)
+                SoundLibrary.Play2D("pickup", 0.35f, 0.04f);
+
+#if UNITY_RELAY_ENABLED
+            if (NetSession != null && NetSession.Role == NetSessionRole.Host)
+                RelayMatchSync.Instance?.BroadcastArenaLootRefresh();
+#endif
         }
 
         private void RecordCareerStats(bool victory, int kills, int placement = 1, int assists = 0)

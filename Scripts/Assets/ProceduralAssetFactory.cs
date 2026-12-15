@@ -529,27 +529,30 @@
                         }
                         else if (id == "relic_chronoar")
                         {
-                            // Chrono-Pulsar (Relic AR): sun-orange chrono carbine with purple/yellow flux core
+                            // Chrono-Astrolabium (Relic): Schwebender Sonnenring-Zepter ohne Waffen-Silhouette
                             customAccentHandled = true;
                             Color relicViolet = new Color(0.68f, 0.25f, 1.0f);
                             Color relicSunYel = new Color(1.0f, 0.90f, 0.24f);
-                            FillRect(tex, 7, 23, 24, 14, primaryLo);
-                            FillRect(tex, 10, 27, 16, 5, relicSunYel);
-                            FillRect(tex, 7, 21, 5, 16, grip);
-                            FillRect(tex, 31, 27, 45, 15, primary);
-                            FillRect(tex, 33, 39, 41, 3, relicSunYel);
-                            FillRect(tex, 36, 13, 10, 14, grip);
-                            Line(56f, 27f, 61f, 9f, 4.8f, steelDark);
-                            FillRect(tex, 56, 14, 6, 10, relicViolet);
-                            DrawFilledCircle(tex, 49, 34, 6, steelDark);
-                            DrawFilledCircle(tex, 49, 34, 4, relicViolet);
-                            DrawFilledCircle(tex, 49, 34, 2, relicSunYel);
-                            FillRect(tex, 44, 43, 19, 6, steelDark);
-                            FillRect(tex, 50, 44, 8, 4, relicSunYel);
-                            FillRect(tex, 76, 31, 34, 9, steelDark);
-                            FillRect(tex, 78, 34, 28, 3, relicSunYel);
-                            FillRect(tex, 108, 29, 13, 12, relicViolet);
-                            FillRect(tex, 113, 32, 9, 6, relicSunYel);
+                            Color goldHi = new Color(1.0f, 0.96f, 0.65f);
+                            // Ornate sun-bronze scepter shaft
+                            FillRect(tex, 10, 29, 44, 6, primaryLo);
+                            FillRect(tex, 12, 31, 40, 2, relicSunYel);
+                            DrawFilledCircle(tex, 12, 32, 6, relicSunYel);
+                            DrawFilledCircle(tex, 12, 32, 3, relicViolet);
+                            // Winged astrolabe cradle
+                            Line(44f, 32f, 62f, 52f, 3.8f, primary);
+                            Line(44f, 32f, 62f, 12f, 3.8f, primary);
+                            // Concentric floating astrolabe sun-rings
+                            Ring(74, 32, 16f, 21f, primary);
+                            Ring(74, 32, 18f, 20f, relicSunYel);
+                            Ring(74, 32, 10f, 13f, relicViolet);
+                            DrawFilledCircle(tex, 74, 32, 7, new Color(0.18f, 0.05f, 0.32f));
+                            DrawFilledCircle(tex, 74, 32, 5, relicViolet);
+                            DrawFilledCircle(tex, 74, 32, 2, goldHi);
+                            // Floating solar pointer prongs ahead of the ring
+                            Line(94f, 44f, 114f, 36f, 3.2f, relicSunYel);
+                            Line(94f, 20f, 114f, 28f, 3.2f, relicSunYel);
+                            DrawFilledCircle(tex, 117, 32, 4, goldHi);
                         }
                         else
                         {
@@ -728,23 +731,31 @@
                         }
                         else if (id == "relic_phoenixlmg")
                         {
-                            // Phönix-Asche MG (Relic LMG): sun-orange heavy chassis, solar-yellow heat vents & purple ember drum
+                            // Phönix-Feuerstab (Relic): Geflügelter Glut-Stab mit loderndem Sonnenkelch
                             customAccentHandled = true;
                             Color relicViolet = new Color(0.68f, 0.25f, 1.0f);
                             Color relicSunYel = new Color(1.0f, 0.90f, 0.24f);
-                            FillRect(tex, 7, 22, 23, 15, primaryLo);
-                            FillRect(tex, 7, 20, 5, 18, grip);
-                            FillRect(tex, 30, 26, 48, 17, primary);
-                            FillRect(tex, 33, 40, 42, 3, relicSunYel);
-                            FillRect(tex, 36, 12, 10, 14, grip);
-                            DrawFilledCircle(tex, 58, 16, 12, steelDark);
-                            Ring(58, 16, 6f, 10f, relicViolet);
-                            DrawFilledCircle(tex, 58, 16, 4, relicSunYel);
-                            FillRect(tex, 78, 28, 34, 13, steelDark);
-                            for (int vx = 81; vx <= 105; vx += 6) FillRect(tex, vx, 31, 3, 7, relicSunYel);
-                            FillRect(tex, 84, 41, 18, 4, primaryHi);
-                            FillRect(tex, 111, 29, 10, 11, relicViolet);
-                            FillRect(tex, 116, 32, 6, 5, relicSunYel);
+                            // Carved sun-bronze staff shaft & tail jewel
+                            FillRect(tex, 8, 29, 68, 6, primaryLo);
+                            FillRect(tex, 10, 31, 64, 2, relicSunYel);
+                            DrawFilledCircle(tex, 10, 32, 6, primary);
+                            DrawFilledCircle(tex, 10, 32, 3, relicSunYel);
+                            // Sweeping golden phoenix wings upper & lower
+                            Line(64f, 35f, 44f, 54f, 5.0f, primary);
+                            Line(44f, 54f, 84f, 56f, 3.6f, relicSunYel);
+                            Line(58f, 44f, 88f, 48f, 3.0f, primaryHi);
+                            Line(64f, 29f, 44f, 10f, 5.0f, primary);
+                            Line(44f, 10f, 84f, 8f, 3.6f, relicSunYel);
+                            Line(58f, 20f, 88f, 16f, 3.0f, primaryHi);
+                            // Blazing purple-gold ember chalice core at head
+                            DrawFilledCircle(tex, 88, 32, 13, primaryLo);
+                            DrawFilledCircle(tex, 88, 32, 10, relicViolet);
+                            DrawFilledCircle(tex, 88, 32, 6, primaryHi);
+                            DrawFilledCircle(tex, 88, 32, 3, relicSunYel);
+                            // Triple flame tongues surging forward
+                            Line(96f, 38f, 120f, 44f, 4.0f, primary);
+                            Line(98f, 32f, 124f, 32f, 4.5f, relicSunYel);
+                            Line(96f, 26f, 120f, 20f, 4.0f, primary);
                         }
                         else
                         {
@@ -933,25 +944,26 @@
                         }
                         else if (id == "relic_tempest")
                         {
-                            // Sturmkrone-Rail (Relic DMR): sun-orange precision railgun DMR with purple/yellow corona coils
+                            // Sturmkronen-Dreizack (Relic): Elektrisierender Gewitter-Dreizack mit Sturmkrone
                             customAccentHandled = true;
                             Color relicViolet = new Color(0.68f, 0.25f, 1.0f);
                             Color relicSunYel = new Color(1.0f, 0.90f, 0.24f);
-                            FillRect(tex, 6, 23, 24, 14, primaryLo);
-                            FillRect(tex, 30, 28, 39, 12, primary);
-                            FillRect(tex, 33, 38, 34, 2, relicSunYel);
-                            FillRect(tex, 36, 14, 10, 15, grip);
-                            FillRect(tex, 50, 16, 12, 12, steelDark);
-                            FillRect(tex, 52, 18, 8, 7, relicViolet);
-                            FillRect(tex, 34, 42, 33, 7, steelDark);
-                            FillRect(tex, 64, 41, 7, 9, relicSunYel);
-                            FillRect(tex, 69, 32, 48, 5, steelLight);
-                            for (int cx = 75; cx <= 105; cx += 10)
-                            {
-                                FillRect(tex, cx, 27, 4, 15, relicViolet);
-                                FillRect(tex, cx + 1, 30, 2, 9, relicSunYel);
-                            }
-                            FillRect(tex, 114, 29, 8, 11, relicSunYel);
+                            // Trident shaft & lightning butt-spike
+                            FillRect(tex, 10, 30, 62, 5, primaryLo);
+                            FillRect(tex, 12, 31, 58, 2, relicSunYel);
+                            Line(14f, 32f, 4f, 32f, 2.5f, relicViolet);
+                            // Storm-crown crossguard with glowing arc rings
+                            FillRect(tex, 68, 15, 7, 34, primary);
+                            FillRect(tex, 70, 17, 3, 30, relicSunYel);
+                            DrawFilledCircle(tex, 74, 32, 9, relicViolet);
+                            DrawFilledCircle(tex, 74, 32, 5, relicSunYel);
+                            // Triple crackling trident prongs
+                            Line(74f, 32f, 122f, 32f, 4.2f, relicSunYel); // central lightning spear
+                            Line(73f, 44f, 92f, 52f, 3.6f, primary);
+                            Line(92f, 52f, 116f, 47f, 3.2f, relicViolet);
+                            Line(73f, 20f, 92f, 12f, 3.6f, primary);
+                            Line(92f, 12f, 116f, 17f, 3.2f, relicViolet);
+                            DrawFilledCircle(tex, 121, 32, 3, Color.white);
                         }
                         else
                         {
@@ -1027,26 +1039,25 @@
                         }
                         else if (id == "relic_sunsniper")
                         {
-                            // Helios-Sonnenlanze (Relic Sniper): sun-orange long-lance sniper with glowing solar/violet twin beams
+                            // Helios-Sonnenspeer (Relic): Strahlender Lichtspeer mit schwebendem Sonnenkern
                             customAccentHandled = true;
                             Color relicViolet = new Color(0.68f, 0.25f, 1.0f);
                             Color relicSunYel = new Color(1.0f, 0.90f, 0.24f);
-                            FillRect(tex, 6, 22, 24, 15, primaryLo);
-                            ClearRect(tex, 13, 25, 11, 5);
-                            FillRect(tex, 6, 20, 4, 17, relicSunYel);
-                            FillRect(tex, 30, 27, 37, 13, primary);
-                            FillRect(tex, 36, 14, 10, 14, grip);
-                            FillRect(tex, 49, 15, 13, 12, steelDark);
-                            FillRect(tex, 52, 17, 7, 8, relicViolet);
-                            FillRect(tex, 35, 42, 34, 7, steelDark);
-                            FillRect(tex, 40, 41, 4, 10, relicSunYel);
-                            FillRect(tex, 57, 41, 4, 10, relicSunYel);
-                            FillRect(tex, 67, 41, 7, 9, relicViolet);
-                            // Long split solar lance rails
-                            FillRect(tex, 67, 37, 54, 5, primaryHi);
-                            FillRect(tex, 67, 28, 50, 4, relicViolet);
-                            FillRect(tex, 67, 32, 53, 5, relicSunYel);
-                            FillRect(tex, 116, 28, 7, 13, relicSunYel);
+                            // Spear shaft & golden counterweight pommel
+                            FillRect(tex, 8, 30, 44, 4, primaryLo);
+                            FillRect(tex, 10, 31, 40, 2, relicSunYel);
+                            DrawFilledCircle(tex, 9, 32, 5, primary);
+                            // Winged solar guard & suspended radiant core
+                            Line(44f, 32f, 56f, 52f, 3.6f, primary);
+                            Line(44f, 32f, 56f, 12f, 3.6f, primary);
+                            Ring(58, 32, 9f, 12f, relicViolet);
+                            DrawFilledCircle(tex, 58, 32, 7, relicSunYel);
+                            DrawFilledCircle(tex, 58, 32, 3, Color.white);
+                            // Twin elongated solar spear blades converging at tip
+                            Line(66f, 38f, 114f, 34f, 3.8f, primaryHi);
+                            Line(66f, 26f, 114f, 30f, 3.8f, primaryHi);
+                            Line(66f, 32f, 124f, 32f, 3.4f, relicSunYel);
+                            DrawFilledCircle(tex, 122, 32, 3, Color.white);
                         }
                         else
                         {
@@ -1174,21 +1185,24 @@
                         }
                         else if (id == "relic_hydraprism")
                         {
-                            // Hydra-Prisma (Relic Shotgun): sun-orange crystal scattergun with purple core & splayed golden prism brake
+                            // Hydra-Kristallprisma (Relic): Schwebender Sonnen-Kristallmonolith mit Splitter-Scherben
                             customAccentHandled = true;
                             Color relicViolet = new Color(0.68f, 0.25f, 1.0f);
                             Color relicSunYel = new Color(1.0f, 0.90f, 0.24f);
-                            FillRect(tex, 7, 23, 24, 14, primaryLo);
-                            FillRect(tex, 31, 27, 39, 14, primary);
-                            FillRect(tex, 36, 14, 9, 14, grip);
-                            DrawFilledCircle(tex, 52, 34, 6, steelDark);
-                            DrawFilledCircle(tex, 52, 34, 4, relicViolet);
-                            DrawFilledCircle(tex, 52, 34, 2, relicSunYel);
-                            FillRect(tex, 70, 35, 36, 5, relicSunYel);
-                            FillRect(tex, 70, 28, 36, 5, steelLight);
-                            FillRect(tex, 70, 24, 28, 4, steelDark);
-                            FillRect(tex, 105, 25, 13, 19, relicViolet);
-                            FillRect(tex, 109, 28, 7, 13, relicSunYel);
+                            // Floating crystalline aura diamond
+                            Line(28f, 32f, 54f, 52f, 5.5f, primaryLo);
+                            Line(28f, 32f, 54f, 12f, 5.5f, primaryLo);
+                            Line(54f, 52f, 82f, 32f, 5.5f, primary);
+                            Line(54f, 12f, 82f, 32f, 5.5f, primary);
+                            DrawFilledCircle(tex, 54, 32, 14, primary);
+                            DrawFilledCircle(tex, 54, 32, 9, relicViolet);
+                            DrawFilledCircle(tex, 54, 32, 5, relicSunYel);
+                            // Five floating orbiting crystal shards fanning forward
+                            Line(84f, 48f, 106f, 54f, 4.0f, relicViolet);
+                            Line(88f, 40f, 114f, 44f, 4.2f, relicSunYel);
+                            Line(90f, 32f, 120f, 32f, 4.6f, primaryHi);
+                            Line(88f, 24f, 114f, 20f, 4.2f, relicSunYel);
+                            Line(84f, 16f, 106f, 10f, 4.0f, relicViolet);
                         }
                         else
                         {
@@ -1305,20 +1319,25 @@
                         }
                         else if (id == "relic_blackhole")
                         {
-                            // Singularitäts-Werfer (Relic RocketLauncher): sun-orange gravity cannon with suspended dark-violet core
+                            // Singularitäts-Zepter (Relic): Schwebendes Schwarzes Loch zwischen Sonnenkrallen
                             customAccentHandled = true;
                             Color relicViolet = new Color(0.64f, 0.20f, 1.0f);
                             Color relicSunYel = new Color(1.0f, 0.90f, 0.24f);
-                            FillRect(tex, 9, 24, 13, 20, steelDark);
-                            FillRect(tex, 22, 26, 72, 16, primary);
-                            FillRect(tex, 25, 39, 66, 3, relicSunYel);
-                            FillRect(tex, 46, 15, 10, 11, grip);
-                            DrawFilledCircle(tex, 60, 34, 9, new Color(0.06f, 0.03f, 0.10f));
-                            Ring(60, 34, 6f, 9f, relicViolet);
-                            FillRect(tex, 94, 21, 14, 26, steelDark);
-                            FillRect(tex, 99, 24, 15, 20, relicViolet);
-                            DrawFilledCircle(tex, 113, 34, 7, new Color(0.06f, 0.03f, 0.10f));
-                            Ring(113, 34, 5f, 8f, relicSunYel);
+                            Color voidBlack = new Color(0.04f, 0.02f, 0.07f);
+                            // Ornate void-gold staff shaft
+                            FillRect(tex, 8, 29, 52, 6, primaryLo);
+                            FillRect(tex, 10, 31, 48, 2, relicViolet);
+                            DrawFilledCircle(tex, 10, 32, 5, relicSunYel);
+                            // Curved containment claws around floating singularity
+                            Line(56f, 34f, 76f, 54f, 4.5f, primary);
+                            Line(76f, 54f, 108f, 49f, 3.6f, relicSunYel);
+                            Line(56f, 30f, 76f, 10f, 4.5f, primary);
+                            Line(76f, 10f, 108f, 15f, 3.6f, relicSunYel);
+                            // Floating accretion rings + obsidian void core
+                            Ring(94, 32, 16f, 20f, relicViolet);
+                            Ring(94, 32, 12f, 15f, relicSunYel);
+                            DrawFilledCircle(tex, 94, 32, 10, voidBlack);
+                            DrawFilledCircle(tex, 94, 32, 2, relicViolet);
                         }
                         else
                         {
@@ -1402,23 +1421,30 @@
                         }
                         else if (id == "relic_voidkatana")
                         {
-                            // Sonnenfinsternis-Klinge (Relic Melee): sun-orange & eclipse-violet curved solar blade with radiant yellow edge
+                            // Sonnenfinsternis-Sichel (Relic): Geschwungene Mond-Sichel mit Finsternis-Sonne
                             customAccentHandled = true;
                             Color relicViolet = new Color(0.68f, 0.25f, 1.0f);
                             Color relicSunYel = new Color(1.0f, 0.90f, 0.24f);
-                            Line(12f, 17f, 36f, 24f, 4.2f, grip);
-                            for (int kx = 16; kx <= 32; kx += 5) FillRect(tex, kx, 16 + (kx - 14) / 4, 3, 5, primary);
-                            DrawFilledCircle(tex, 38, 24, 7, relicSunYel); // solar tsuba guard
-                            DrawFilledCircle(tex, 38, 24, 4, relicViolet);
-                            for (int i = 0; i < 78; i++)
+                            // Long curved scythe shaft
+                            Line(10f, 18f, 70f, 34f, 4.8f, primaryLo);
+                            Line(12f, 19f, 68f, 34f, 2.0f, relicSunYel);
+                            // Eclipse sun-disk core at scythe head
+                            DrawFilledCircle(tex, 72, 34, 10, primary);
+                            DrawFilledCircle(tex, 72, 34, 7, new Color(0.06f, 0.02f, 0.10f));
+                            Ring(72, 34, 7f, 10f, relicSunYel);
+                            // Sweeping crescent moon-blade arcing upward & downward
+                            for (int i = 0; i <= 54; i++)
                             {
-                                float t = i / 77f;
-                                float yBase = 21f + t * 19f + t * t * 7f;
-                                int yb = Mathf.RoundToInt(yBase);
-                                int thick = i > 65 ? Mathf.Max(2, 8 - (i - 65) / 2) : 7;
-                                FillRect(tex, 42 + i, yb, 3, thick, primary);
-                                FillRect(tex, 42 + i, yb + thick - 2, 3, 3, relicSunYel);
-                                if (i % 8 < 4) FillRect(tex, 42 + i, yb + 1, 3, 2, relicViolet);
+                                float t = i / 54f;
+                                float ang = Mathf.Lerp(-1.15f, 1.25f, t);
+                                float bx = 76f + Mathf.Cos(ang) * 32f;
+                                float by = 32f + Mathf.Sin(ang) * 26f;
+                                int ix = Mathf.RoundToInt(bx);
+                                int iy = Mathf.RoundToInt(by);
+                                int w = Mathf.RoundToInt(Mathf.Lerp(3f, 8f, Mathf.Sin(t * Mathf.PI)));
+                                FillRect(tex, ix - w / 2, iy - 2, w, 5, primary);
+                                FillRect(tex, ix + 1, iy - 1, Mathf.Max(2, w - 2), 3, relicSunYel);
+                                if (i % 5 < 2) FillRect(tex, ix - w / 2, iy - 2, 3, 4, relicViolet);
                             }
                         }
                         else if (id.Contains("katana"))

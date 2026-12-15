@@ -719,7 +719,8 @@ namespace CircleRoyale
                 "• <b>3:</b> UAV  |  <b>5:</b> Care-Package  |  <b>7:</b> Luftschlag  |  <b>9:</b> Overdrive  |  <b>12:</b> Orbital-Schlag\n\n" +
                 "<b><color=#7CF59A>WAFFEN & COINS</color></b>\n" +
                 "• <b>Seltenheiten:</b> Grau < Blau < Grün < Gelb < Rot < Lila < Schwarz-Weiß < Relikt.\n" +
-                "• <b>Reliktwaffen:</b> 7 einzigartige Waffen (maximal 1 Exemplar pro Relikt pro Runde).\n" +
+                "• <b>Reliktwaffen:</b> 7 einzigartige Artefakte (nur Relikt-Seltenheit, 1x pro Runde, %‑Energie bis 0%).\n" +
+                "• <b>Arena-Loot:</b> In TDM, Zonen (ABC) & FFA wechseln Boden-Waffen/Items alle 60s.\n" +
                 "• <b>Item-Setup:</b> Waffen & Seltenheiten lassen sich in der Lobby an/ausschalten.\n" +
                 "• <b>Coins:</b> Battle Royale <b>2x Coins</b> • TDM/Zonen/FFA <b>+15% Coins</b> • " +
                 "Assists 50% (90s bis weggehealt) • Match +15 • Sieg +45 (Basis).";
@@ -3202,9 +3203,18 @@ namespace CircleRoyale
 
         private void CycleRangeRarity()
         {
-            for (int step = 0; step < 8; step++)
+            var all = WeaponDatabase.Instance.weapons;
+            var curDef = (all != null && all.Count > 0) ? all[_rangeWeaponIdx % all.Count] : null;
+            if (curDef != null && curDef.isRelic)
             {
-                _rangeRarityIdx = (_rangeRarityIdx + 1) % 8;
+                _rangeRarityIdx = (int)ItemRarity.Relic;
+                ApplyRangeWeaponSelection();
+                return;
+            }
+
+            for (int step = 0; step < 7; step++)
+            {
+                _rangeRarityIdx = (_rangeRarityIdx + 1) % 7;
                 if (ItemCustomizationSystem.IsRarityEnabled((ItemRarity)_rangeRarityIdx))
                     break;
             }
@@ -3244,15 +3254,22 @@ namespace CircleRoyale
                     }
                 }
             }
-            if (!ItemCustomizationSystem.IsRarityEnabled((ItemRarity)_rangeRarityIdx))
-                _rangeRarityIdx = (int)ItemCustomizationSystem.GetHighestEnabledRarity();
+            if (def.isRelic)
+            {
+                _rangeRarityIdx = (int)ItemRarity.Relic;
+            }
+            else if ((ItemRarity)_rangeRarityIdx == ItemRarity.Relic || !ItemCustomizationSystem.IsRarityEnabled((ItemRarity)_rangeRarityIdx))
+            {
+                _rangeRarityIdx = (int)ItemCustomizationSystem.GetHighestEnabledRarity(includeRelic: false);
+            }
 
             var rar = (ItemRarity)_rangeRarityIdx;
             var slot0 = _boundPlayer.Inventory.slots[0];
             slot0.itemType = SlotItemType.Weapon;
             slot0.itemId = def.id;
             slot0.rarity = rar;
-            slot0.ammoInMag = Mathf.Max(1, def.magazineSize);
+            slot0.ammoInMag = def.isRelic ? 100 : Mathf.Max(1, def.magazineSize);
+            slot0.relicCharge = def.isRelic ? 100f : 0f;
             slot0.stackCount = 1;
             _boundPlayer.Inventory.SelectSlot(0);
             _boundPlayer.Inventory.NotifyChanged();
@@ -3778,7 +3795,12 @@ namespace CircleRoyale
             {
                 var rangeSlot = _boundPlayer.Inventory.ActiveSlot;
                 var wDef = !rangeSlot.IsEmpty && rangeSlot.itemType == SlotItemType.Weapon ? WeaponDatabase.Instance.GetWeapon(rangeSlot.itemId) : null;
-                if (wDef != null && wDef.ammoType != AmmoType.None && _boundPlayer.Inventory.GetAmmoReserve(wDef.ammoType) < 60)
+                if (wDef != null && wDef.isRelic)
+                {
+                    rangeSlot.ammoInMag = 100;
+                    rangeSlot.relicCharge = 100f;
+                }
+                else if (wDef != null && wDef.ammoType != AmmoType.None && _boundPlayer.Inventory.GetAmmoReserve(wDef.ammoType) < 60)
                     _boundPlayer.Inventory.AddAmmo(wDef.ammoType, 120);
             }
 
@@ -3910,7 +3932,9 @@ namespace CircleRoyale
                         _lastActiveReserve = res;
                         _lastActiveId = activeSlot.itemId;
                         if (_activeWeaponAmmoText != null)
-                            _activeWeaponAmmoText.text = def.maxStackCount > 1 ? $"x{cur}" : (res >= 0 ? $"{cur} / {res}" : "∞");
+                            _activeWeaponAmmoText.text = def.isRelic
+                                ? $"{Mathf.Clamp(cur, 0, 100)}%"
+                                : (def.maxStackCount > 1 ? $"x{cur}" : (res >= 0 ? $"{cur} / {res}" : "∞"));
                     }
                 }
             }
@@ -4051,7 +4075,9 @@ namespace CircleRoyale
                     _slotIcon[i].sprite = def != null ? ProceduralAssetFactory.GetDetailedWeaponSprite(def.category, def) : null;
                     _slotIcon[i].color = Color.white;
                     _slotNameText[i].text = def != null ? def.displayName : slot.itemId;
-                    if (def != null && def.maxStackCount > 1)
+                    if (def != null && def.isRelic)
+                        _slotAmmoText[i].text = $"{Mathf.Clamp(slot.ammoInMag, 0, 100)}%";
+                    else if (def != null && def.maxStackCount > 1)
                         _slotAmmoText[i].text = $"x{slot.stackCount}";
                     else if (def != null && def.ammoType != AmmoType.None)
                         _slotAmmoText[i].text = $"{slot.ammoInMag}/{inv.GetAmmoReserve(def.ammoType)}";
@@ -4093,7 +4119,8 @@ namespace CircleRoyale
                         if (_activeWeaponNameText != null) _activeWeaponNameText.text = def != null ? def.displayName : cur.itemId;
                         if (_activeWeaponAmmoText != null)
                         {
-                            if (def != null && def.maxStackCount > 1) _activeWeaponAmmoText.text = $"x{cur.stackCount}";
+                            if (def != null && def.isRelic) _activeWeaponAmmoText.text = $"{Mathf.Clamp(cur.ammoInMag, 0, 100)}%";
+                            else if (def != null && def.maxStackCount > 1) _activeWeaponAmmoText.text = $"x{cur.stackCount}";
                             else if (def != null && def.ammoType != AmmoType.None) _activeWeaponAmmoText.text = $"{cur.ammoInMag} / {inv.GetAmmoReserve(def.ammoType)}";
                             else _activeWeaponAmmoText.text = "∞";
                         }
@@ -4618,11 +4645,16 @@ namespace CircleRoyale
                     int pellets = Mathf.Max(1, def.pelletsPerShot);
                     float dps = dmg * pellets * def.fireRate;
                     string dmgStr = pellets > 1 ? $"{dmg:0.#}x{pellets} ({dmg * pellets:0.#})" : $"{dmg:0.#}";
-                    string specialStr = def.specialEffect != WeaponSpecialEffect.None ? $"\n• Spezial: {def.specialEffect}" : "";
+                    string specialStr = !string.IsNullOrEmpty(def.relicTraitSummary)
+                        ? $"\n• Relikt-Kraft: {def.relicTraitSummary}"
+                        : (def.specialEffect != WeaponSpecialEffect.None ? $"\n• Spezial: {def.specialEffect}" : "");
+                    string ammoLine = def.isRelic
+                        ? $"• Energie: {Mathf.Clamp(inspectSlot.ammoInMag, 0, 100)}% (-{def.relicDrainPercent:0.#}%/Einsatz)   • Reichweite: {def.range:0}m\n"
+                        : $"• Magazin: {_boundPlayer.GetEffectiveMagSize(def)}   • Reload: {def.reloadTime:0.#}s   • Reichweite: {def.range:0}m\n";
                     _invWeaponStatsText.text =
                         $"WAFFEN-DETAILS: {def.displayName} ({RarityUtility.GetGermanName(inspectSlot.rarity)})\n" +
                         $"• Schaden: {dmgStr}   • DPS: {dps:0.#}   • Rate: {def.fireRate:0.#}/s\n" +
-                        $"• Magazin: {_boundPlayer.GetEffectiveMagSize(def)}   • Reload: {def.reloadTime:0.#}s   • Reichweite: {def.range:0}m\n" +
+                        ammoLine +
                         $"• Streuung: {def.spreadDegrees:0.#}°   • Tempo: {Mathf.RoundToInt(def.moveSpeedMultiplier * 100f)}%{specialStr}";
                     return;
                 }
@@ -4683,7 +4715,7 @@ namespace CircleRoyale
                         ? 8f
                         : Mathf.Clamp(5.5f + def.spreadDegrees * 2.2f, 5.5f, 34f);
                     targetGap = baseGap * spreadMult + _crosshairRecoil;
-                    emptyMag = def.ammoType != AmmoType.None && def.ammoType != AmmoType.Consumable && slot.ammoInMag <= 0;
+                    emptyMag = (def.isRelic || (def.ammoType != AmmoType.None && def.ammoType != AmmoType.Consumable)) && slot.ammoInMag <= 0;
                 }
             }
 

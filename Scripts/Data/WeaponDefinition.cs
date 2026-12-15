@@ -44,6 +44,8 @@ namespace CircleRoyale
         public float fuseTime = 2.0f;
         public bool isRelic = false;
         public bool pierceWalls = false;
+        public float relicDrainPercent = 0f;
+        public string relicTraitSummary = "";
 
         [Header("Handling & Stealth")]
         public float moveSpeedMultiplier = 1.0f;

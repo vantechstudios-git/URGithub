@@ -44,6 +44,7 @@ namespace CircleRoyale
         private const string MsgTdmScores = "SR_TdmScores";
         private const string MsgKillstreakActivate = "SR_KsActivate";
         private const string MsgKillstreakEvent = "SR_KsEvent";
+        private const string MsgArenaLootRefresh = "SR_ArenaLoot";
 
         private float _snapshotTimer;
         private float _stormSyncTimer;
@@ -106,6 +107,7 @@ namespace CircleRoyale
             cmm.RegisterNamedMessageHandler(MsgTdmScores, OnTdmScoresMsg);
             cmm.RegisterNamedMessageHandler(MsgKillstreakActivate, OnKillstreakActivateMsg);
             cmm.RegisterNamedMessageHandler(MsgKillstreakEvent, OnKillstreakEventMsg);
+            cmm.RegisterNamedMessageHandler(MsgArenaLootRefresh, OnArenaLootRefreshMsg);
             _registeredCmm = cmm;
         }
 
@@ -142,6 +144,7 @@ namespace CircleRoyale
                 _registeredCmm.UnregisterNamedMessageHandler(MsgTdmScores);
                 _registeredCmm.UnregisterNamedMessageHandler(MsgKillstreakActivate);
                 _registeredCmm.UnregisterNamedMessageHandler(MsgKillstreakEvent);
+                _registeredCmm.UnregisterNamedMessageHandler(MsgArenaLootRefresh);
                 _registeredCmm = null;
             }
         }
@@ -1076,29 +1079,44 @@ namespace CircleRoyale
                 target.TakeDamage(damage, shooter, dirNorm * Mathf.Clamp(knockback, 0f, 12f), isStormDamage: false);
 
                 WeaponSpecialEffect effect = (WeaponSpecialEffect)specialEffectByte;
+                var shooterSlot = shooter.Inventory != null ? shooter.Inventory.ActiveSlot : null;
+                var shooterWep = (shooterSlot != null && shooterSlot.itemType == SlotItemType.Weapon) ? WeaponDatabase.Instance.GetWeapon(shooterSlot.itemId) : null;
+                bool isRelicShooter = shooterWep != null && shooterWep.isRelic;
                 switch (effect)
                 {
                     case WeaponSpecialEffect.Burn:
                     case WeaponSpecialEffect.FlameStream:
                         target.ApplyBurn(Mathf.Max(5f, specialPower), 3.0f, shooter);
+                        if (isRelicShooter && shooter.IsAlive)
+                            shooter.HealFromLifesteal(Mathf.Max(2.2f, damage * 0.22f), overflowToShield: true);
                         break;
                     case WeaponSpecialEffect.FrostSlow:
                         target.ApplyFrostSlow(Mathf.Clamp(specialPower, 0.20f, 0.55f), 1.8f);
                         break;
                     case WeaponSpecialEffect.Lifesteal:
                         if (shooter.IsAlive)
-                            shooter.HealFromLifesteal(damage * Mathf.Clamp(specialPower, 0.12f, 0.50f));
+                            shooter.HealFromLifesteal(damage * Mathf.Clamp(specialPower, 0.12f, 0.50f), overflowToShield: isRelicShooter);
+                        break;
+                    case WeaponSpecialEffect.ChronoSurge:
+                        shooter.ReduceDashCooldown(Mathf.Max(0.4f, specialPower));
+                        shooter.GrantChronoHaste(0.95f);
+                        target.ApplyChronoEchoHit(shooter);
                         break;
                     case WeaponSpecialEffect.ChainLightning:
-                        int jumpsLeft = Mathf.Clamp(Mathf.RoundToInt(specialPower), 1, 3);
+                        int jumpsLeft = Mathf.Clamp(Mathf.RoundToInt(specialPower), 1, 4);
+                        bool isStormCrown = specialPower >= 3.5f;
+                        float chainRadius = isStormCrown ? 7.8f : 6.5f;
+                        float chainDmgMult = isStormCrown ? 0.65f : 0.55f;
+                        Color arcCol = isStormCrown ? new Color(0.84f, 0.35f, 1.0f) : new Color(0.42f, 0.88f, 1f);
                         Vector2 hitPos = target.transform.position;
-                        Collider2D[] nearby = Physics2D.OverlapCircleAll(hitPos, 6.5f);
+                        Collider2D[] nearby = Physics2D.OverlapCircleAll(hitPos, chainRadius);
                         for (int i = 0; i < nearby.Length && jumpsLeft > 0; i++)
                         {
                             var sec = nearby[i].GetComponent<CharacterEntity>();
                             if (sec == null || !sec.IsAlive || sec == shooter || sec == target || shooter.IsSameTeam(sec)) continue;
-                            sec.TakeDamage(damage * 0.55f, shooter, Vector2.zero, isStormDamage: false);
-                            Projectile.SpawnLightningArc(hitPos, sec.transform.position, new Color(0.42f, 0.88f, 1f));
+                            sec.TakeDamage(damage * chainDmgMult, shooter, Vector2.zero, isStormDamage: false);
+                            if (isStormCrown) sec.ApplyFrostSlow(0.32f, 0.9f);
+                            Projectile.SpawnLightningArc(hitPos, sec.transform.position, arcCol);
                             jumpsLeft--;
                         }
                         break;
@@ -1458,6 +1476,109 @@ namespace CircleRoyale
             var caller = gm.AllCombatants[callerIdx];
             if (caller == null) return;
             gm.ApplyNetworkKillstreakEvent(caller, (TdmKillstreakType)Mathf.Clamp(streakByte, 0, 4), targets, param);
+        }
+
+        public void BroadcastArenaLootRefresh()
+        {
+            if (!IsServer || !IsConnected) return;
+            var allPickups = PickupItem.ActivePickups;
+            int total = allPickups.Count;
+            const int batchMax = 25;
+
+            if (total == 0)
+            {
+                using var emptyWriter = new FastBufferWriter(8, Allocator.Temp);
+                emptyWriter.WriteValueSafe((byte)1);
+                emptyWriter.WriteValueSafe((byte)0);
+                SendToAllRemoteClients(MsgArenaLootRefresh, emptyWriter, NetworkDelivery.Reliable);
+                return;
+            }
+
+            int offset = 0;
+            bool firstChunk = true;
+            while (offset < total)
+            {
+                int count = Mathf.Min(batchMax, total - offset);
+                using var writer = new FastBufferWriter(16 + count * 52, Allocator.Temp);
+                writer.WriteValueSafe(firstChunk ? (byte)1 : (byte)0);
+                writer.WriteValueSafe((byte)count);
+                for (int i = 0; i < count; i++)
+                {
+                    var p = allPickups[offset + i];
+                    if (p == null)
+                    {
+                        writer.WriteValueSafe(Vector2.zero);
+                        writer.WriteValueSafe((byte)PickupKind.Ammo);
+                        writer.WriteValueSafe((byte)0);
+                        writer.WriteValueSafe((byte)0);
+                        writer.WriteValueSafe(0);
+                        writer.WriteValueSafe(new FixedString32Bytes(""));
+                        continue;
+                    }
+                    writer.WriteValueSafe((Vector2)p.transform.position);
+                    writer.WriteValueSafe((byte)p.kind);
+                    writer.WriteValueSafe((byte)p.rarity);
+                    writer.WriteValueSafe((byte)p.ammoType);
+                    writer.WriteValueSafe(p.amount);
+                    writer.WriteValueSafe(new FixedString32Bytes(SafeTruncate(p.itemId, 24)));
+                }
+                SendToAllRemoteClients(MsgArenaLootRefresh, writer, NetworkDelivery.Reliable);
+                firstChunk = false;
+                offset += count;
+            }
+        }
+
+        private void OnArenaLootRefreshMsg(ulong senderClientId, FastBufferReader reader)
+        {
+            if (IsServer) return;
+            reader.ReadValueSafe(out byte clearByte);
+            reader.ReadValueSafe(out byte countByte);
+
+            if (clearByte != 0)
+            {
+                var existing = FindObjectsByType<PickupItem>(FindObjectsSortMode.None);
+                for (int i = 0; i < existing.Length; i++)
+                {
+                    if (existing[i] != null)
+                    {
+                        PickupItem.ActivePickups.Remove(existing[i]);
+                        Destroy(existing[i].gameObject);
+                    }
+                }
+                PickupItem.ActivePickups.Clear();
+                GameManager.Instance?.UI?.PushKillFeed("Neue Waffen & Items wurden auf der Karte verteilt!");
+                if (GameManager.Instance != null && GameManager.Instance.LocalPlayer != null && GameManager.Instance.LocalPlayer.IsAlive)
+                    SoundLibrary.Play2D("pickup", 0.35f, 0.04f);
+            }
+
+            for (int i = 0; i < countByte; i++)
+            {
+                reader.ReadValueSafe(out Vector2 pos);
+                reader.ReadValueSafe(out byte kindByte);
+                reader.ReadValueSafe(out byte rarityByte);
+                reader.ReadValueSafe(out byte ammoByte);
+                reader.ReadValueSafe(out int amount);
+                reader.ReadValueSafe(out FixedString32Bytes idFs);
+                if (amount <= 0) continue;
+
+                PickupKind kind = (PickupKind)kindByte;
+                string id = idFs.ToString();
+                if (kind == PickupKind.Weapon)
+                {
+                    var def = WeaponDatabase.Instance.GetWeapon(id);
+                    if (def != null) PickupItem.SpawnWeapon(pos, def, (ItemRarity)rarityByte, amount);
+                }
+                else if (kind == PickupKind.Heal)
+                {
+                    var heal = WeaponDatabase.Instance.GetHeal(id);
+                    if (heal != null) PickupItem.SpawnHeal(pos, heal, amount);
+                }
+                else if (kind == PickupKind.Ammo)
+                {
+                    PickupItem.SpawnAmmo(pos, (AmmoType)ammoByte, amount);
+                }
+            }
+            Physics2D.SyncTransforms();
         }
     }
 }
