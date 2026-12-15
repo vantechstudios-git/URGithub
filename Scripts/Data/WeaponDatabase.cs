@@ -135,9 +135,53 @@ namespace CircleRoyale
             return picked;
         }
 
+        private static readonly HashSet<string> _networkSyncedRelics = new HashSet<string>();
+        private static readonly HashSet<string> _networkSyncedHeldRelics = new HashSet<string>();
+
+        public static void ClearSyncedMatchRelics()
+        {
+            _networkSyncedRelics.Clear();
+            _networkSyncedHeldRelics.Clear();
+        }
+
+        public static void RegisterSyncedMatchRelic(string weaponId, bool heldByCombatant = false)
+        {
+            if (string.IsNullOrEmpty(weaponId)) return;
+            _networkSyncedRelics.Add(weaponId);
+            if (heldByCombatant) _networkSyncedHeldRelics.Add(weaponId);
+        }
+
+        public static void UnregisterSyncedMatchRelic(string weaponId)
+        {
+            if (string.IsNullOrEmpty(weaponId)) return;
+            _networkSyncedRelics.Remove(weaponId);
+            _networkSyncedHeldRelics.Remove(weaponId);
+        }
+
+        public static void SetSyncedMatchRelics(IEnumerable<string> allRelics, IEnumerable<string> heldRelics)
+        {
+            _networkSyncedRelics.Clear();
+            _networkSyncedHeldRelics.Clear();
+            if (allRelics != null)
+            {
+                foreach (var id in allRelics)
+                {
+                    if (!string.IsNullOrEmpty(id)) _networkSyncedRelics.Add(id);
+                }
+            }
+            if (heldRelics != null)
+            {
+                foreach (var id in heldRelics)
+                {
+                    if (!string.IsNullOrEmpty(id)) _networkSyncedHeldRelics.Add(id);
+                }
+            }
+        }
+
         public bool IsRelicWeaponInMatch(string weaponId)
         {
             if (string.IsNullOrEmpty(weaponId)) return false;
+            if (_networkSyncedRelics.Contains(weaponId)) return true;
 
             if (GameManager.Instance != null)
             {
@@ -145,7 +189,10 @@ namespace CircleRoyale
                 for (int i = 0; i < all.Count; i++)
                 {
                     var c = all[i];
-                    if (c == null || !c.IsAlive || c.Inventory == null) continue;
+                    if (c == null || !c.IsAlive) continue;
+                    if (!string.IsNullOrEmpty(c.LastRemoteWeaponId) && c.LastRemoteWeaponId == weaponId)
+                        return true;
+                    if (c.Inventory == null) continue;
                     var slots = c.Inventory.slots;
                     if (slots == null) continue;
                     for (int s = 0; s < slots.Length; s++)
@@ -164,6 +211,47 @@ namespace CircleRoyale
                 if (p == null) continue;
                 if (p.kind == PickupKind.Weapon && p.itemId == weaponId)
                     return true;
+            }
+            return false;
+        }
+
+        public bool IsRelicHeldByOtherCombatant(string weaponId, CharacterEntity excludeCombatant)
+        {
+            if (string.IsNullOrEmpty(weaponId)) return false;
+            bool callerHolds = false;
+            if (excludeCombatant != null && excludeCombatant.Inventory != null && excludeCombatant.Inventory.slots != null)
+            {
+                var slots = excludeCombatant.Inventory.slots;
+                for (int s = 0; s < slots.Length; s++)
+                {
+                    if (slots[s] != null && !slots[s].IsEmpty && slots[s].itemType == SlotItemType.Weapon && slots[s].itemId == weaponId)
+                    {
+                        callerHolds = true;
+                        break;
+                    }
+                }
+            }
+            if (callerHolds) return true;
+            if (_networkSyncedHeldRelics.Contains(weaponId)) return true;
+
+            if (GameManager.Instance != null)
+            {
+                var all = GameManager.Instance.AllCombatants;
+                for (int i = 0; i < all.Count; i++)
+                {
+                    var c = all[i];
+                    if (c == null || !c.IsAlive || c == excludeCombatant) continue;
+                    if (!string.IsNullOrEmpty(c.LastRemoteWeaponId) && c.LastRemoteWeaponId == weaponId)
+                        return true;
+                    if (c.Inventory == null || c.Inventory.slots == null) continue;
+                    var slots = c.Inventory.slots;
+                    for (int s = 0; s < slots.Length; s++)
+                    {
+                        var sl = slots[s];
+                        if (sl != null && !sl.IsEmpty && sl.itemType == SlotItemType.Weapon && sl.itemId == weaponId)
+                            return true;
+                    }
+                }
             }
             return false;
         }

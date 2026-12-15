@@ -10,9 +10,9 @@ namespace CircleRoyale
     /// </summary>
     public class LagCompensationSystem : MonoBehaviour
     {
-        public const float MaxRewindSeconds = 0.25f; // Safely covers 200ms+ ping spikes
-        private const float MaxSnapshotAge = 0.50f;
-        private const float HitboxTolerance = 0.68f;
+        public const float MaxRewindSeconds = 0.36f; // Covers 200ms+ RTT + interpolation buffer + jitter
+        private const float MaxSnapshotAge = 0.72f;
+        private const float HitboxTolerance = 0.78f;
 
         private struct PosSnapshot
         {
@@ -132,11 +132,11 @@ namespace CircleRoyale
                 return true;
             }
 
-            // Sanity check shooter origin against their own rewound position (tolerates 200ms movement delta)
+            // Sanity check shooter origin against their own rewound position (tolerates 200ms+ dash/sprint delta)
             if (activeDef == null || (activeDef.id != "relic_chakram" && activeDef.id != "relic_meteor"))
             {
                 Vector2 shooterRewound = GetRewoundPosition(shooter, clientShotServerTime);
-                if ((shooterRewound - clientShotOrigin).sqrMagnitude > 3.2f * 3.2f)
+                if ((shooterRewound - clientShotOrigin).sqrMagnitude > 4.2f * 4.2f)
                     clientShotOrigin = shooterRewound;
             }
 

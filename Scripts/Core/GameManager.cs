@@ -604,6 +604,10 @@ namespace CircleRoyale
             AllCombatants.Clear();
             ActiveSupplyDrops.Clear();
             ActiveSquadPings.Clear();
+            WeaponDatabase.ClearSyncedMatchRelics();
+#if UNITY_RELAY_ENABLED
+            RelayMatchSync.Instance?.ClearMatchSyncCaches();
+#endif
             System.Array.Clear(TdmTeamKills, 0, TdmTeamKills.Length);
             System.Array.Clear(TdmTeamUavUntil, 0, TdmTeamUavUntil.Length);
             System.Array.Clear(DominationZones, 0, DominationZones.Length);
@@ -1266,7 +1270,7 @@ namespace CircleRoyale
             if (!IsDominationMode || owners == null || progressPct == null) return;
             for (int i = 0; i < 3; i++)
             {
-                sbyte prevOwner = DominationZones[i].ownerTeam;
+                int prevOwner = DominationZones[i].ownerTeam;
                 DominationZones[i].ownerTeam = owners[i];
                 DominationZones[i].progress = Mathf.Clamp01(progressPct[i] / 100f);
                 DominationZones[i].contested = (contestedMask & (1 << i)) != 0;

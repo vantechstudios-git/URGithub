@@ -608,18 +608,16 @@ namespace CircleRoyale
             _promptTextMesh = promptBadge != null ? promptBadge.GetComponent<TextMesh>() : null;
             _lastPromptController = InputAdapter.IsUsingController;
             if (_promptTextMesh != null)
-                _promptTextMesh.text = _lastPromptController ? "[B]" : "[E]";
+                _promptTextMesh.text = InputAdapter.GetPromptTag(BindableAction.Interact);
         }
 
         private void Update()
         {
             if (IsOpen || _promptTextMesh == null) return;
-            bool isCtrl = InputAdapter.IsUsingController;
-            if (isCtrl != _lastPromptController)
-            {
-                _lastPromptController = isCtrl;
-                _promptTextMesh.text = isCtrl ? "[B]" : "[E]";
-            }
+            _lastPromptController = InputAdapter.IsUsingController;
+            string tag = InputAdapter.GetPromptTag(BindableAction.Interact);
+            if (_promptTextMesh.text != tag)
+                _promptTextMesh.text = tag;
         }
 
         public string GetPromptLabel() => IsOpen ? "[E] Tür schließen" : "[E] Tür öffnen";

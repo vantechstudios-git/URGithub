@@ -416,18 +416,33 @@ namespace CircleRoyale
                 return;
             }
 
-            // Flame stream expands & cools along flight
+            // Flame stream expands, flickers & sheds rising embers along flight
             if (_isFlameStream)
             {
                 float progress = Mathf.Clamp01(_traveled / Mathf.Max(0.5f, _maxRange));
                 _speed = Mathf.Lerp(_initialSpeed, _initialSpeed * 0.42f, progress);
-                float scale = Mathf.Lerp(0.65f, 2.05f, progress);
-                transform.localScale = new Vector3(scale, scale, 1f);
+                float flicker = 1f + 0.14f * Mathf.Sin(Time.time * 42f + GetInstanceID());
+                float scale = Mathf.Lerp(0.72f, 2.35f, progress) * flicker;
+                transform.localScale = new Vector3(scale, scale * 0.92f, 1f);
                 if (_sr != null)
                 {
-                    Color fc = Color.Lerp(_baseColor, new Color(0.92f, 0.22f, 0.05f), progress);
-                    fc.a = Mathf.Lerp(0.90f, 0.12f, progress * progress);
+                    Color hotCore = new Color(1.0f, 0.92f, 0.34f, 0.95f);
+                    Color midFlame = new Color(1.0f, 0.46f, 0.06f, 0.88f);
+                    Color tailFlame = new Color(0.88f, 0.16f, 0.03f, 0.25f);
+                    Color fc = progress < 0.38f
+                        ? Color.Lerp(hotCore, midFlame, progress / 0.38f)
+                        : Color.Lerp(midFlame, tailFlame, (progress - 0.38f) / 0.62f);
+                    fc.a = Mathf.Lerp(0.95f, 0.16f, progress * progress);
                     _sr.color = fc;
+                }
+                if (Random.value < 0.26f)
+                {
+                    var ember = QuickParticle.Rent((Vector2)transform.position + Random.insideUnitCircle * (0.28f * scale),
+                        Quaternion.identity, new Vector3(0.18f, 0.18f, 1f), ProceduralAssetFactory.SoftGlowSprite,
+                        Random.value < 0.45f ? new Color(1f, 0.86f, 0.24f, 0.9f) : new Color(1f, 0.40f, 0.06f, 0.85f), 19);
+                    ember.velocity = _direction * Random.Range(1.2f, 2.8f) + new Vector2(Random.Range(-1.1f, 1.1f), Random.Range(1.2f, 2.4f));
+                    ember.lifetime = Random.Range(0.14f, 0.28f);
+                    ember.drag = 4f;
                 }
             }
 
@@ -680,7 +695,7 @@ namespace CircleRoyale
                             bool pureShield = target.Shield > 0.5f || target.Overshield > 0.5f;
                             SoundLibrary.Play2D(pureShield ? "hit_shield" : "hit_flesh", 0.56f, 0.05f);
                             GameManager.Instance?.UI?.TriggerHitmarker(pureShield, false, false);
-                            FloatingDamagePopup.Spawn((Vector2)target.transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(effectiveDmg), pureShield ? new Color(0.95f, 0.38f, 0.78f) : Color.white, false);
+                            FloatingDamagePopup.SpawnForTarget(target, (Vector2)target.transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(effectiveDmg), pureShield ? new Color(0.95f, 0.38f, 0.78f) : Color.white, false);
                             SpawnImpactSparks(hitPos, -_direction, pureShield ? new Color(0.32f, 0.82f, 1f) : new Color(1f, 0.35f, 0.28f), 5);
                         }
                     }
@@ -693,7 +708,8 @@ namespace CircleRoyale
                     {
                         float dmgApplied = blockedByHandShield ? bleedDmg : effectiveDmg;
                         float kbScale = blockedByHandShield ? 0.45f : 1.0f;
-                        target.TakeDamage(dmgApplied, _owner, _direction * (_knockback * kbScale), isStormDamage: false);
+                        bool fireHit = _isFlameStream || _specialEffect == WeaponSpecialEffect.Burn || _specialEffect == WeaponSpecialEffect.FlameStream;
+                        target.TakeDamage(dmgApplied, _owner, _direction * (_knockback * kbScale), isStormDamage: false, isDotTick: false, isFireDamage: fireHit);
                         ApplySpecialOnCharacterHit(target, hitPos, dmgApplied);
                     }
                 }
@@ -806,11 +822,6 @@ namespace CircleRoyale
                         {
                             GameObject fire = new GameObject("PhoenixEmberPatch");
                             fire.transform.position = hitPos;
-                            var fsr = fire.AddComponent<SpriteRenderer>();
-                            fsr.sprite = ProceduralAssetFactory.SoftGlowSprite;
-                            fsr.color = new Color(1.0f, 0.46f, 0.12f, 0.65f);
-                            fsr.sortingOrder = 6;
-                            fire.transform.localScale = new Vector3(4.6f, 4.6f, 1f);
                             var fz = fire.AddComponent<FireHazardZone>();
                             fz.Initialize(_owner, 2.3f, 7f, 2.1f);
                         }
@@ -1029,7 +1040,7 @@ namespace CircleRoyale
                                     bool pureShield = ce.Shield > 0.5f || ce.Overshield > 0.5f;
                                     SoundLibrary.Play2D(pureShield ? "hit_shield" : "hit_flesh", 0.56f, 0.05f);
                                     GameManager.Instance?.UI?.TriggerHitmarker(pureShield, false, false);
-                                    FloatingDamagePopup.Spawn((Vector2)ce.transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(dmg), pureShield ? new Color(0.95f, 0.38f, 0.78f) : Color.white, false);
+                                    FloatingDamagePopup.SpawnForTarget(ce, (Vector2)ce.transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(dmg), pureShield ? new Color(0.95f, 0.38f, 0.78f) : Color.white, false);
                                 }
                             }
                         }
@@ -1042,7 +1053,7 @@ namespace CircleRoyale
                         {
                             float appliedDmg = blocked ? bleedDmg : dmg;
                             float kbScale = blocked ? 0.45f : 1.0f;
-                            ce.TakeDamage(appliedDmg, _owner, pushDir * (_knockback * falloff * kbScale), isStormDamage: false);
+                            ce.TakeDamage(appliedDmg, _owner, pushDir * (_knockback * falloff * kbScale), isStormDamage: false, isDotTick: false, isFireDamage: _specialEffect == WeaponSpecialEffect.Burn);
                             if (!blocked)
                             {
                                 if (_specialEffect == WeaponSpecialEffect.Burn)
@@ -1133,12 +1144,6 @@ namespace CircleRoyale
         {
             GameObject fire = new GameObject("MolotovFirePatch");
             fire.transform.position = pos;
-            var sr = fire.AddComponent<SpriteRenderer>();
-            sr.sprite = ProceduralAssetFactory.SoftGlowSprite;
-            sr.color = new Color(1f, 0.42f, 0.08f, 0.72f);
-            sr.sortingOrder = 6;
-            fire.transform.localScale = new Vector3(radius * 2f, radius * 2f, 1f);
-
             var zone = fire.AddComponent<FireHazardZone>();
             zone.Initialize(owner, radius, dps, 4.5f);
         }
@@ -1344,12 +1349,30 @@ namespace CircleRoyale
         public float Radius => _radius;
         public CharacterEntity Owner => _owner;
 
+        public bool ContainsPoint(Vector2 worldPos) =>
+            ((Vector2)transform.position - worldPos).sqrMagnitude <= _radius * _radius;
+
         private CharacterEntity _owner;
         private float _radius;
         private float _dps;
         private float _lifeLeft;
+        private float _totalDuration = 4.5f;
         private float _tickTimer;
-        private SpriteRenderer _sr;
+        private float _emberAccum;
+        private SpriteRenderer _scorchSr;
+        private SpriteRenderer _emberBedSr;
+
+        private struct FlameLick
+        {
+            public Transform root;
+            public SpriteRenderer outerSr;
+            public SpriteRenderer coreSr;
+            public Vector2 baseScale;
+            public float speed;
+            public float phase;
+            public float swayAmp;
+        }
+        private readonly List<FlameLick> _flames = new List<FlameLick>(9);
 
         private void OnEnable()
         {
@@ -1364,10 +1387,78 @@ namespace CircleRoyale
         public void Initialize(CharacterEntity owner, float radius, float dps, float duration)
         {
             _owner = owner;
-            _radius = radius;
+            _radius = Mathf.Max(0.8f, radius);
             _dps = dps;
-            _lifeLeft = duration;
-            _sr = GetComponent<SpriteRenderer>();
+            _totalDuration = Mathf.Max(0.4f, duration);
+            _lifeLeft = _totalDuration;
+            BuildVisuals();
+        }
+
+        private void BuildVisuals()
+        {
+            if (_scorchSr == null)
+            {
+                GameObject scorch = new GameObject("FireScorch");
+                scorch.transform.SetParent(transform, false);
+                scorch.transform.localScale = new Vector3(_radius * 2.15f, _radius * 2.15f, 1f);
+                _scorchSr = scorch.AddComponent<SpriteRenderer>();
+                _scorchSr.sprite = ProceduralAssetFactory.SoftGlowSprite;
+                _scorchSr.color = new Color(0.08f, 0.04f, 0.02f, 0.72f);
+                _scorchSr.sortingOrder = 3;
+            }
+
+            if (_emberBedSr == null)
+            {
+                GameObject bed = new GameObject("FireEmberBed");
+                bed.transform.SetParent(transform, false);
+                bed.transform.localScale = new Vector3(_radius * 1.95f, _radius * 1.95f, 1f);
+                _emberBedSr = bed.AddComponent<SpriteRenderer>();
+                _emberBedSr.sprite = ProceduralAssetFactory.SoftGlowSprite;
+                _emberBedSr.color = new Color(1.0f, 0.30f, 0.03f, 0.62f);
+                _emberBedSr.sortingOrder = 5;
+            }
+
+            _flames.Clear();
+            int count = Mathf.Clamp(Mathf.RoundToInt(_radius * 3.0f), 6, 10);
+            for (int i = 0; i < count; i++)
+            {
+                bool centerLick = i == 0;
+                float ang = centerLick ? 0f : ((i - 1) / (float)(count - 1)) * Mathf.PI * 2f + Random.Range(-0.22f, 0.22f);
+                float dist = centerLick ? 0f : Random.Range(0.28f, 0.68f) * _radius;
+                Vector2 localPos = new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * dist;
+
+                GameObject fGo = new GameObject($"Flame_{i}");
+                fGo.transform.SetParent(transform, false);
+                fGo.transform.localPosition = new Vector3(localPos.x, localPos.y, 0f);
+                float sz = centerLick ? _radius * 0.68f : Random.Range(_radius * 0.42f, _radius * 0.62f);
+                Vector2 baseScale = new Vector2(sz * 0.92f, sz * 1.48f);
+                fGo.transform.localScale = new Vector3(baseScale.x, baseScale.y, 1f);
+
+                var outerSr = fGo.AddComponent<SpriteRenderer>();
+                outerSr.sprite = ProceduralAssetFactory.SoftGlowSprite;
+                outerSr.color = new Color(1.0f, 0.36f, 0.04f, 0.88f);
+                outerSr.sortingOrder = 11;
+
+                GameObject cGo = new GameObject($"FlameCore_{i}");
+                cGo.transform.SetParent(fGo.transform, false);
+                cGo.transform.localPosition = new Vector3(0f, -0.06f, 0f);
+                cGo.transform.localScale = new Vector3(0.56f, 0.64f, 1f);
+                var coreSr = cGo.AddComponent<SpriteRenderer>();
+                coreSr.sprite = ProceduralAssetFactory.SoftGlowSprite;
+                coreSr.color = new Color(1.0f, 0.92f, 0.32f, 0.96f);
+                coreSr.sortingOrder = 12;
+
+                _flames.Add(new FlameLick
+                {
+                    root = fGo.transform,
+                    outerSr = outerSr,
+                    coreSr = coreSr,
+                    baseScale = baseScale,
+                    speed = Random.Range(9.5f, 15.5f),
+                    phase = Random.Range(0f, Mathf.PI * 2f),
+                    swayAmp = Random.Range(5f, 12f)
+                });
+            }
         }
 
         private void Update()
@@ -1379,10 +1470,63 @@ namespace CircleRoyale
                 return;
             }
 
-            if (_sr != null)
+            float fade = Mathf.Clamp01(_lifeLeft / Mathf.Min(1.35f, _totalDuration * 0.45f));
+            float tNow = Time.time;
+
+            if (_scorchSr != null)
+                _scorchSr.color = new Color(0.08f, 0.04f, 0.02f, 0.68f * Mathf.Clamp01(_lifeLeft / 0.85f));
+
+            if (_emberBedSr != null)
             {
-                float alpha = Mathf.Clamp01(_lifeLeft / 1.5f) * (0.58f + Mathf.Sin(Time.time * 14f) * 0.14f);
-                _sr.color = new Color(1f, 0.42f, 0.08f, alpha);
+                float bedPulse = 0.95f + 0.07f * Mathf.Sin(tNow * 11f + GetInstanceID());
+                _emberBedSr.transform.localScale = new Vector3(_radius * 1.95f * bedPulse, _radius * 1.95f * bedPulse, 1f);
+                _emberBedSr.color = new Color(1.0f, 0.32f + 0.08f * Mathf.Sin(tNow * 16f), 0.03f, (0.56f + 0.14f * Mathf.Sin(tNow * 14f)) * fade);
+            }
+
+            for (int i = 0; i < _flames.Count; i++)
+            {
+                var fl = _flames[i];
+                if (fl.root == null) continue;
+                float w1 = Mathf.Sin(tNow * fl.speed + fl.phase);
+                float w2 = Mathf.Sin(tNow * (fl.speed * 1.73f) + fl.phase * 1.7f);
+                float sx = fl.baseScale.x * (0.88f + 0.18f * w2) * Mathf.Lerp(0.65f, 1f, fade);
+                float sy = fl.baseScale.y * (0.86f + 0.28f * (0.5f + 0.5f * w1)) * Mathf.Lerp(0.45f, 1f, fade);
+                fl.root.localScale = new Vector3(sx, sy, 1f);
+                fl.root.localRotation = Quaternion.Euler(0f, 0f, w2 * fl.swayAmp);
+                if (fl.outerSr != null)
+                    fl.outerSr.color = Color.Lerp(new Color(1.0f, 0.26f, 0.02f, 0.86f * fade), new Color(1.0f, 0.54f, 0.08f, 0.92f * fade), 0.5f + 0.5f * w1);
+                if (fl.coreSr != null)
+                    fl.coreSr.color = Color.Lerp(new Color(1.0f, 0.80f, 0.18f, 0.92f * fade), new Color(1.0f, 0.98f, 0.58f, 0.98f * fade), 0.5f + 0.5f * w2);
+            }
+
+            _emberAccum += Time.deltaTime;
+            if (_emberAccum >= 0.09f)
+            {
+                _emberAccum = 0f;
+                var viewer = GameManager.Instance != null ? GameManager.Instance.LocalPlayer : null;
+                if (viewer == null || ((Vector2)viewer.transform.position - (Vector2)transform.position).sqrMagnitude <= 900f)
+                {
+                    Vector2 spPos = (Vector2)transform.position + Random.insideUnitCircle * (_radius * 0.72f);
+                    bool isSmoke = Random.value < 0.24f;
+                    if (isSmoke)
+                    {
+                        var sm = QuickParticle.Rent(spPos, Quaternion.identity, new Vector3(0.55f, 0.55f, 1f),
+                            ProceduralAssetFactory.SoftGlowSprite, new Color(0.14f, 0.12f, 0.11f, 0.36f * fade), 13);
+                        sm.velocity = new Vector2(Random.Range(-0.4f, 0.4f), Random.Range(1.4f, 2.6f));
+                        sm.lifetime = Random.Range(0.35f, 0.60f);
+                        sm.scaleRate = 0.65f;
+                        sm.drag = 2.2f;
+                    }
+                    else
+                    {
+                        Color ec = Random.value < 0.5f ? new Color(1f, 0.88f, 0.26f, 0.95f * fade) : new Color(1f, 0.44f, 0.08f, 0.90f * fade);
+                        var em = QuickParticle.Rent(spPos, Quaternion.identity, new Vector3(0.18f, 0.18f, 1f),
+                            ProceduralAssetFactory.SoftGlowSprite, ec, 18);
+                        em.velocity = new Vector2(Random.Range(-0.9f, 0.9f), Random.Range(2.2f, 4.4f));
+                        em.lifetime = Random.Range(0.24f, 0.46f);
+                        em.drag = 3f;
+                    }
+                }
             }
 
             _tickTimer -= Time.deltaTime;

@@ -10,6 +10,16 @@ namespace CircleRoyale
         Ammo
     }
 
+    public struct NetLootSpawnEntry
+    {
+        public Vector2 pos;
+        public byte kind;
+        public byte rarity;
+        public byte ammoType;
+        public int amount;
+        public string itemId;
+    }
+
     public class PickupItem : MonoBehaviour
     {
         public static readonly List<PickupItem> ActivePickups = new List<PickupItem>(64);
@@ -27,6 +37,7 @@ namespace CircleRoyale
         private float _baseGlowScale = 1.4f;
         private float _baseRingScale = 1.15f;
         private float _pulsePhase;
+        private bool _claimed;
 
         private void Awake()
         {
@@ -247,12 +258,13 @@ namespace CircleRoyale
 
         private void SyncClaimAndDestroy(CharacterEntity picker)
         {
+            _claimed = true;
 #if UNITY_RELAY_ENABLED
             if (RelayMatchSync.Instance != null && NetworkSessionManager.Instance != null &&
                 NetworkSessionManager.Instance.Role != NetSessionRole.Offline && GameManager.Instance != null && !GameManager.Instance.IsLobbyDemo)
             {
                 if (picker.IsHumanPlayer || NetworkSessionManager.Instance.Role == NetSessionRole.Host)
-                    RelayMatchSync.Instance.ReportPickupClaimed(transform.position, (int)kind, itemId ?? "");
+                    RelayMatchSync.Instance.ReportPickupClaimed(transform.position, (int)kind, itemId ?? "", picker.CombatantIndex);
             }
 #endif
             Destroy(gameObject);
@@ -260,7 +272,7 @@ namespace CircleRoyale
 
         public bool TryPickUp(CharacterEntity picker, bool allowSwapActive)
         {
-            if (picker == null || !picker.IsAlive) return false;
+            if (_claimed || picker == null || !picker.IsAlive) return false;
             var inv = picker.Inventory;
 
             int scavRank = picker.GetAugmentRank(AugmentId.Scavenger);
@@ -277,8 +289,24 @@ namespace CircleRoyale
             if (kind == PickupKind.Weapon)
             {
                 var def = WeaponDatabase.Instance.GetWeapon(itemId);
+                if (def != null && def.isRelic)
+                {
+                    if (WeaponDatabase.Instance.IsRelicHeldByOtherCombatant(def.id, picker))
+                        return false;
+#if UNITY_RELAY_ENABLED
+                    if (RelayMatchSync.Instance != null && NetworkSessionManager.Instance != null &&
+                        NetworkSessionManager.Instance.Role == NetSessionRole.Host &&
+                        GameManager.Instance != null && !GameManager.Instance.IsLobbyDemo)
+                    {
+                        if (!RelayMatchSync.Instance.TryClaimRelicOnHost(def, picker.CombatantIndex))
+                            return false;
+                    }
+#endif
+                }
                 if (inv.TryAddWeapon(def, rarity, amount, allowSwapActive, picker.transform.position))
                 {
+                    if (def != null && def.isRelic)
+                        WeaponDatabase.RegisterSyncedMatchRelic(def.id, heldByCombatant: true);
                     // Also grant a small starter ammo pack on weapon pickup if player has low reserve
                     if (def != null && def.ammoType != AmmoType.None && def.ammoType != AmmoType.Consumable)
                     {

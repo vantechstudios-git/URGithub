@@ -400,5 +400,20 @@ namespace CircleRoyale
         }
 
         public void NotifyChanged() => OnInventoryChanged?.Invoke();
+
+        public bool RemoveItemById(SlotItemType type, string id)
+        {
+            if (string.IsNullOrEmpty(id)) return false;
+            for (int i = 0; i < SlotCount; i++)
+            {
+                if (slots[i] != null && !slots[i].IsEmpty && slots[i].itemType == type && slots[i].itemId == id)
+                {
+                    slots[i].Clear();
+                    OnInventoryChanged?.Invoke();
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 }

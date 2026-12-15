@@ -44,10 +44,13 @@ namespace CircleRoyale
         public Vector2 AimDirection { get; set; } = Vector2.right;
         public float DesiredAimDistance { get; set; } = 12f;
 
+        public float LastDealtCombatDamageTime { get; private set; } = -99f;
+
         public void RecordHumanDamageDealt(float dmg)
         {
             DamageDealt += dmg;
             ShotsHit++;
+            LastDealtCombatDamageTime = Time.unscaledTime;
             if (IsHumanPlayer && dmg > 0f)
                 ProgressionQuestSystem.RecordDamageDealt(dmg);
         }
@@ -56,12 +59,66 @@ namespace CircleRoyale
         public readonly Dictionary<AugmentId, int> Augments = new Dictionary<AugmentId, int>();
         public readonly List<AugmentId> CurrentAugmentOffer = new List<AugmentId>();
         public int PendingAugmentChoices { get; private set; }
+        private float _combatProximityScanTimer;
+        private bool _cachedCombatThreat;
 
         public int GetAugmentRank(AugmentId id) => Augments.TryGetValue(id, out int r) ? r : 0;
 
         public void AddAugment(AugmentId id)
         {
             Augments[id] = GetAugmentRank(id) + 1;
+        }
+
+        public void EnsurePendingAugmentOffer()
+        {
+            if (PendingAugmentChoices > 0 && CurrentAugmentOffer.Count == 0)
+                CurrentAugmentOffer.AddRange(AugmentDatabase.RollOptions(5));
+        }
+
+        public bool IsInActiveCombat()
+        {
+            if (!IsAlive || IsDowned) return false;
+            var gm = GameManager.Instance;
+            if (gm != null && (gm.IsLobbyDemo || gm.IsShootingRange || gm.IsTdmMode))
+                return false;
+
+            float now = Time.unscaledTime;
+            if (now - LastDamageEventTime < 4.5f) return true;
+            if (now - LastDealtCombatDamageTime < 4.2f) return true;
+            if (now - LastFireUnscaledTime < 3.6f) return true;
+
+            if (now >= _combatProximityScanTimer)
+            {
+                _combatProximityScanTimer = now + 0.16f;
+                _cachedCombatThreat = false;
+                var all = gm != null ? gm.AllCombatants : null;
+                if (all != null)
+                {
+                    Vector2 myPos = transform.position;
+                    for (int i = 0; i < all.Count; i++)
+                    {
+                        var other = all[i];
+                        if (other == null || !other.IsAlive || other == this || IsSameTeam(other) || other.IsDropping) continue;
+                        float dSq = ((Vector2)other.transform.position - myPos).sqrMagnitude;
+                        if (dSq > 13.5f * 13.5f) continue;
+
+                        bool recentShotOrHit = (now - other.LastFireUnscaledTime < 2.2f) || (now - other.LastDamageEventTime < 2.2f);
+                        bool visibleHostile = other.IsVisibleToLocalPlayer && !other.IsHiddenInBush(myPos) &&
+                            !Physics2D.Linecast(myPos, other.transform.position, GameConstants.WallMask);
+                        if (recentShotOrHit || (visibleHostile && dSq <= 11.5f * 11.5f))
+                        {
+                            _cachedCombatThreat = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            return _cachedCombatThreat;
+        }
+
+        public bool CanShowAugmentPickerNow()
+        {
+            return IsAlive && !IsDowned && !IsDropping && !IsInActiveCombat();
         }
 
         public void ChooseAugmentOption(int index)
@@ -82,7 +139,10 @@ namespace CircleRoyale
             if (PendingAugmentChoices > 0)
             {
                 CurrentAugmentOffer.AddRange(AugmentDatabase.RollOptions(5));
-                GameManager.Instance?.UI?.ShowAugmentPicker(CurrentAugmentOffer, this);
+                if (CanShowAugmentPickerNow())
+                    GameManager.Instance?.UI?.ShowAugmentPicker(CurrentAugmentOffer, this);
+                else
+                    GameManager.Instance?.UI?.HideAugmentPicker();
             }
             else
             {
@@ -325,10 +385,9 @@ namespace CircleRoyale
                 {
                     PendingAugmentChoices++;
                     if (CurrentAugmentOffer.Count == 0)
-                    {
                         CurrentAugmentOffer.AddRange(AugmentDatabase.RollOptions(5));
+                    if (CanShowAugmentPickerNow())
                         GameManager.Instance?.UI?.ShowAugmentPicker(CurrentAugmentOffer, this);
-                    }
                 }
             }
         }
@@ -382,10 +441,9 @@ namespace CircleRoyale
             {
                 PendingAugmentChoices++;
                 if (CurrentAugmentOffer.Count == 0)
-                {
                     CurrentAugmentOffer.AddRange(AugmentDatabase.RollOptions(5));
+                if (CanShowAugmentPickerNow())
                     GameManager.Instance?.UI?.ShowAugmentPicker(CurrentAugmentOffer, this);
-                }
             }
         }
 
@@ -468,7 +526,29 @@ namespace CircleRoyale
         private float _burnDps;
         private float _burnTickAccum;
         private float _burnVfxAccum;
+        private float _burnSmokeAccum;
+        private bool _netBurning;
+        private GameObject _burnVfxRoot;
+        private readonly SpriteRenderer[] _burnFlameSrs = new SpriteRenderer[5];
         private CharacterEntity _burnAttacker;
+        public bool IsBurning => IsAlive && !IsDropping && (_burnTimer > 0f || _netBurning);
+        public void SetNetworkBurning(bool burning) { _netBurning = burning; }
+        public bool IsVisibleToLocalPlayer => _isVisibleToLocalPlayer;
+        public Vector2 CurrentVelocity
+        {
+            get
+            {
+                if (_rb != null)
+                {
+#if UNITY_6000_0_OR_NEWER
+                    return _rb.linearVelocity;
+#else
+                    return _rb.velocity;
+#endif
+                }
+                return _currentMoveVel;
+            }
+        }
         private float _frostTimer;
         private float _frostSlowRatio;
         private float _overdriveTimer;
@@ -525,6 +605,7 @@ namespace CircleRoyale
         private int _bushOverlapCount;
         public bool IsInBush => _bushOverlapCount > 0;
         public float LastFireTime { get; private set; } = -99f;
+        public float LastFireUnscaledTime { get; private set; } = -99f;
         public bool IsWeaponReadyToFire => Time.time >= _nextFireTime && Time.time >= _equipReadyTime && !IsReloading;
 
         private const float DashCooldown = 4.8f;
@@ -1599,26 +1680,29 @@ namespace CircleRoyale
                 }
             }
 
-            // Burn DoT tick & ember sparks
+            // Burn DoT tick & visible character flame VFX
             if (_burnTimer > 0f)
             {
                 _burnTimer -= Time.deltaTime;
                 _burnTickAccum += Time.deltaTime;
-                _burnVfxAccum += Time.deltaTime;
-                if (_burnVfxAccum >= 0.18f && (_isVisibleToLocalPlayer || IsHumanPlayer))
-                {
-                    _burnVfxAccum = 0f;
-                    Projectile.SpawnImpactSparks(transform.position + (Vector3)Random.insideUnitCircle * 0.25f, Vector2.up, new Color(1f, 0.45f, 0.10f), 2);
-                }
                 if (_burnTickAccum >= 0.45f)
                 {
                     _burnTickAccum -= 0.45f;
                     if (!IsClientSession)
                     {
-                        TakeDamage(_burnDps * 0.45f, _burnAttacker, Vector2.zero, isStormDamage: false, isDotTick: true);
+                        TakeDamage(_burnDps * 0.45f, _burnAttacker, Vector2.zero, isStormDamage: false, isDotTick: true, isFireDamage: true);
                         if (!IsAlive) return;
                     }
                 }
+            }
+
+            if (IsBurning && (_isVisibleToLocalPlayer || IsHumanPlayer))
+            {
+                UpdateBurnVisuals();
+            }
+            else if (_burnVfxRoot != null && _burnVfxRoot.activeSelf)
+            {
+                _burnVfxRoot.SetActive(false);
             }
 
             if (_chronoHasteTimer > 0f) _chronoHasteTimer = Mathf.Max(0f, _chronoHasteTimer - Time.deltaTime);
@@ -1860,6 +1944,105 @@ namespace CircleRoyale
             if (attacker != null) _burnAttacker = attacker;
         }
 
+        private void EnsureBurnVfx()
+        {
+            if (_burnVfxRoot != null) return;
+            _burnVfxRoot = new GameObject("BurnVfxRoot");
+            _burnVfxRoot.transform.SetParent(transform, false);
+
+            GameObject auraGo = new GameObject("BurnAura");
+            auraGo.transform.SetParent(_burnVfxRoot.transform, false);
+            auraGo.transform.localScale = new Vector3(1.75f, 1.75f, 1f);
+            var auraSr = auraGo.AddComponent<SpriteRenderer>();
+            auraSr.sprite = ProceduralAssetFactory.SoftGlowSprite;
+            auraSr.color = new Color(1.0f, 0.34f, 0.04f, 0.56f);
+            auraSr.sortingOrder = 16;
+            _burnFlameSrs[0] = auraSr;
+
+            Vector3[] offsets =
+            {
+                new Vector3(-0.24f, 0.10f, 0f),
+                new Vector3(0.24f, 0.06f, 0f),
+                new Vector3(0.0f, 0.24f, 0f),
+                new Vector3(0.02f, -0.06f, 0f)
+            };
+            Color[] colors =
+            {
+                new Color(1.0f, 0.36f, 0.04f, 0.88f),
+                new Color(1.0f, 0.48f, 0.06f, 0.86f),
+                new Color(1.0f, 0.82f, 0.18f, 0.94f),
+                new Color(1.0f, 0.62f, 0.10f, 0.82f)
+            };
+            for (int i = 0; i < 4; i++)
+            {
+                GameObject fg = new GameObject($"CharFlame_{i}");
+                fg.transform.SetParent(_burnVfxRoot.transform, false);
+                fg.transform.localPosition = offsets[i];
+                var fsr = fg.AddComponent<SpriteRenderer>();
+                fsr.sprite = ProceduralAssetFactory.SoftGlowSprite;
+                fsr.color = colors[i];
+                fsr.sortingOrder = i == 2 ? 19 : 18;
+                _burnFlameSrs[i + 1] = fsr;
+            }
+        }
+
+        private void UpdateBurnVisuals()
+        {
+            EnsureBurnVfx();
+            if (!_burnVfxRoot.activeSelf)
+                _burnVfxRoot.SetActive(true);
+
+            float t = Time.time;
+            if (_burnFlameSrs[0] != null)
+            {
+                float p0 = 1f + 0.14f * Mathf.Sin(t * 17f);
+                _burnFlameSrs[0].transform.localScale = new Vector3(1.75f * p0, 1.75f * p0, 1f);
+                _burnFlameSrs[0].color = new Color(1.0f, 0.34f + 0.10f * Mathf.Sin(t * 21f), 0.04f, 0.52f + 0.16f * Mathf.Sin(t * 15f));
+            }
+            for (int i = 1; i < _burnFlameSrs.Length; i++)
+            {
+                var fsr = _burnFlameSrs[i];
+                if (fsr == null) continue;
+                float phase = i * 1.67f;
+                float w1 = Mathf.Sin(t * (13f + i * 2.1f) + phase);
+                float w2 = Mathf.Cos(t * (19f + i * 1.7f) + phase);
+                float baseW = i == 3 ? 0.42f : 0.52f;
+                float baseH = i == 3 ? 0.92f : 1.05f;
+                fsr.transform.localScale = new Vector3(baseW * (0.86f + 0.22f * w2), baseH * (0.84f + 0.30f * (0.5f + 0.5f * w1)), 1f);
+                fsr.transform.localRotation = Quaternion.Euler(0f, 0f, w2 * 14f);
+                if (i == 3)
+                    fsr.color = Color.Lerp(new Color(1.0f, 0.78f, 0.14f, 0.92f), new Color(1.0f, 0.96f, 0.48f, 0.98f), 0.5f + 0.5f * w1);
+                else
+                    fsr.color = Color.Lerp(new Color(1.0f, 0.28f, 0.02f, 0.84f), new Color(1.0f, 0.56f, 0.08f, 0.92f), 0.5f + 0.5f * w1);
+            }
+
+            _burnVfxAccum += Time.deltaTime;
+            if (_burnVfxAccum >= 0.09f)
+            {
+                _burnVfxAccum = 0f;
+                Vector2 ePos = (Vector2)transform.position + Random.insideUnitCircle * 0.34f;
+                var em = QuickParticle.Rent(ePos, Quaternion.identity, new Vector3(0.20f, 0.20f, 1f),
+                    ProceduralAssetFactory.SoftGlowSprite,
+                    Random.value < 0.5f ? new Color(1f, 0.86f, 0.22f, 0.95f) : new Color(1f, 0.42f, 0.06f, 0.92f), 20);
+                em.velocity = new Vector2(Random.Range(-0.9f, 0.9f), Random.Range(2.0f, 4.0f));
+                em.lifetime = Random.Range(0.22f, 0.42f);
+                em.drag = 3.2f;
+            }
+
+            _burnSmokeAccum += Time.deltaTime;
+            if (_burnSmokeAccum >= 0.20f)
+            {
+                _burnSmokeAccum = 0f;
+                Vector2 sPos = (Vector2)transform.position + new Vector2(Random.Range(-0.22f, 0.22f), 0.28f);
+                var sm = QuickParticle.Rent(sPos, Quaternion.identity, new Vector3(0.46f, 0.46f, 1f),
+                    ProceduralAssetFactory.SoftGlowSprite, new Color(0.14f, 0.11f, 0.10f, 0.38f), 17);
+                sm.velocity = new Vector2(Random.Range(-0.35f, 0.35f), Random.Range(1.4f, 2.3f));
+                sm.lifetime = Random.Range(0.32f, 0.52f);
+                sm.scaleRate = 0.6f;
+                sm.drag = 2.5f;
+            }
+        }
+
         public void ApplyFrostSlow(float slowRatio, float duration)
         {
             if (!IsAlive) return;
@@ -1936,6 +2119,7 @@ namespace CircleRoyale
         }
 
         private string _lastRemoteWeaponId;
+        public string LastRemoteWeaponId => _lastRemoteWeaponId;
         private bool _netReloading;
         private float _netReloadTimer;
         private bool _netDroppedMag;
@@ -2377,6 +2561,17 @@ namespace CircleRoyale
             {
                 string brokenName = def.displayName;
                 slot.Clear();
+#if UNITY_RELAY_ENABLED
+                if (RelayMatchSync.Instance != null && NetworkSessionManager.Instance != null &&
+                    NetworkSessionManager.Instance.Role != NetSessionRole.Offline &&
+                    GameManager.Instance != null && !GameManager.Instance.IsLobbyDemo)
+                {
+                    if (IsClientSession && IsHumanPlayer)
+                        RelayMatchSync.Instance.ReportRelicDepleted(CombatantIndex, def.id);
+                    else if (!IsClientSession)
+                        RelayMatchSync.Instance.ReportRelicDepleted(CombatantIndex, def.id);
+                }
+#endif
                 if (_isVisibleToLocalPlayer || IsHumanPlayer)
                 {
                     EliminationRingAnim.Spawn(transform.position, new Color(0.76f, 0.34f, 1.0f), 0.35f, 2.4f, 0.32f);
@@ -2407,6 +2602,7 @@ namespace CircleRoyale
                 if (slot.ammoInMag <= 0) return;
                 ShotsFired++;
                 LastFireTime = Time.time;
+                LastFireUnscaledTime = Time.unscaledTime;
 
                 float rDmgMult = RarityUtility.GetDamageMultiplier(slot.rarity) * (1f + 0.05f * GetAugmentRank(AugmentId.HollowPoint));
                 float rStructMult = 1f + 0.25f * GetAugmentRank(AugmentId.Breacher);
@@ -2484,6 +2680,7 @@ namespace CircleRoyale
 
             ShotsFired++;
             LastFireTime = Time.time;
+            LastFireUnscaledTime = Time.unscaledTime;
 
             float dmg = def.baseDamage * RarityUtility.GetDamageMultiplier(slot.rarity) * (1f + 0.05f * GetAugmentRank(AugmentId.HollowPoint));
             float structMult = def.structureDamageMultiplier * (1f + 0.25f * GetAugmentRank(AugmentId.Breacher));
@@ -2762,6 +2959,8 @@ namespace CircleRoyale
             float meleeShieldBreakMult = 1f + 0.20f * heavyRank;
             Vector2 origin = transform.position;
             Vector2 aim = AimDirection.normalized;
+            LastFireTime = Time.time;
+            LastFireUnscaledTime = Time.unscaledTime;
             _weaponRecoilOffset = isShieldBash ? -0.30f : (isChainsaw ? Random.Range(-0.10f, -0.02f) : -0.22f);
 
             if (isVoidKatana)
@@ -2809,7 +3008,7 @@ namespace CircleRoyale
                             bool pureShield = ce.Shield > 0.5f || ce.Overshield > 0.5f;
                             SoundLibrary.Play2D(pureShield ? "hit_shield" : "hit_flesh", 0.56f, 0.05f);
                             GameManager.Instance?.UI?.TriggerHitmarker(pureShield, false, false);
-                            FloatingDamagePopup.Spawn((Vector2)ce.transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(dmg), pureShield ? new Color(0.95f, 0.38f, 0.78f) : Color.white, false);
+                            FloatingDamagePopup.SpawnForTarget(ce, (Vector2)ce.transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(dmg), pureShield ? new Color(0.95f, 0.38f, 0.78f) : Color.white, false);
                         }
                     }
                     else
@@ -2893,6 +3092,7 @@ namespace CircleRoyale
             _nextFireTime = Time.time + 0.40f;
             _weaponRecoilOffset = -0.18f;
             LastFireTime = Time.time;
+            LastFireUnscaledTime = Time.unscaledTime;
 
             Vector2 origin = transform.position;
             Vector2 aim = AimDirection.normalized;
@@ -2930,7 +3130,7 @@ namespace CircleRoyale
                         bool pureShield = ce.Shield > 0.5f || ce.Overshield > 0.5f;
                         SoundLibrary.Play2D(pureShield ? "hit_shield" : "hit_flesh", 0.56f, 0.05f);
                         GameManager.Instance?.UI?.TriggerHitmarker(pureShield, false, false);
-                        FloatingDamagePopup.Spawn((Vector2)ce.transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(dmg), pureShield ? new Color(0.95f, 0.38f, 0.78f) : Color.white, false);
+                        FloatingDamagePopup.SpawnForTarget(ce, (Vector2)ce.transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(dmg), pureShield ? new Color(0.95f, 0.38f, 0.78f) : Color.white, false);
                     }
                     else
 #endif
@@ -3391,7 +3591,7 @@ namespace CircleRoyale
             return true;
         }
 
-        public void TakeDamage(float amount, CharacterEntity attacker, Vector2 knockback, bool isStormDamage, bool isDotTick = false)
+        public void TakeDamage(float amount, CharacterEntity attacker, Vector2 knockback, bool isStormDamage, bool isDotTick = false, bool isFireDamage = false)
         {
             if (!IsAlive || amount <= 0f) return;
             if (IsClientSession) return; // Host is authoritative for HP/Shield/Death
@@ -3421,13 +3621,16 @@ namespace CircleRoyale
                         Projectile.SpawnImpactSparks(transform.position, -knockback, new Color(1f, 0.35f, 0.28f), 4);
                 }
                 if (IsHumanPlayer)
+                {
                     SoundLibrary.Play2D("hurt_player", isStormDamage ? 0.34f : 0.52f, 0.06f);
+                    GameManager.Instance?.UI?.TriggerPlayerDamageFeedback(amount, isStormDamage, false, isFireDamage || (isDotTick && _burnTimer > 0f));
+                }
                 if (!isStormDamage && attacker != null && attacker != this && attacker.IsHumanPlayer)
                 {
                     bool killDowned = DownedHealth <= 0f;
                     SoundLibrary.Play2D(killDowned ? "kill_confirm" : "hit_flesh", killDowned ? 0.72f : 0.56f, 0.04f);
                     GameManager.Instance?.UI?.TriggerHitmarker(false, false, killDowned);
-                    FloatingDamagePopup.Spawn((Vector2)transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(amount), killDowned ? new Color(1f, 0.32f, 0.24f) : Color.white, killDowned);
+                    FloatingDamagePopup.SpawnForTarget(this, (Vector2)transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(amount), killDowned ? new Color(1f, 0.32f, 0.24f) : Color.white, killDowned);
                 }
                 if (DownedHealth <= 0f)
                 {
@@ -3539,10 +3742,11 @@ namespace CircleRoyale
             // Local Player Hurt Feedback (UI Vignette, Camera Shake, Audio)
             if (IsHumanPlayer)
             {
-                SoundLibrary.Play2D("hurt_player", isStormDamage ? 0.34f : 0.62f, 0.06f);
-                float shake = isStormDamage ? 0.08f : Mathf.Clamp(amount * 0.008f, 0.12f, 0.42f);
+                bool fireHit = isFireDamage || (isDotTick && _burnTimer > 0f);
+                SoundLibrary.Play2D("hurt_player", isStormDamage ? 0.34f : (fireHit ? 0.44f : 0.62f), 0.06f);
+                float shake = (isStormDamage || fireHit) ? 0.08f : Mathf.Clamp(amount * 0.008f, 0.12f, 0.42f);
                 GetComponent<PlayerController>()?.AddCameraShake(shake);
-                GameManager.Instance?.UI?.TriggerPlayerDamageFeedback(amount, isStormDamage, anyShieldAbsorbed);
+                GameManager.Instance?.UI?.TriggerPlayerDamageFeedback(amount, isStormDamage, anyShieldAbsorbed, fireHit);
                 if (!isStormDamage && attacker != null && attacker != this)
                     GameManager.Instance?.UI?.TriggerDamageDirectionIndicator(attacker.transform.position);
             }
@@ -3560,7 +3764,7 @@ namespace CircleRoyale
                 Color numColor = killed
                     ? new Color(1f, 0.32f, 0.24f)
                     : (overshieldAbsorb > 0.01f ? new Color(0.86f, 0.52f, 1f) : (shieldBroke ? new Color(0.45f, 0.90f, 1f) : (pureShield ? new Color(0.35f, 0.76f, 1f) : Color.white)));
-                FloatingDamagePopup.Spawn((Vector2)transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(amount), numColor, killed || shieldBroke);
+                FloatingDamagePopup.SpawnForTarget(this, (Vector2)transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(amount), numColor, killed || shieldBroke);
             }
 
             if (killed)
@@ -3612,6 +3816,8 @@ namespace CircleRoyale
                 ReviveProgress = 0f;
                 _knockGraceUntil = 0f;
                 _burnTimer = 0f;
+                _netBurning = false;
+                if (_burnVfxRoot != null) _burnVfxRoot.SetActive(false);
                 _frostTimer = 0f;
                 _frostSlowRatio = 0f;
                 if (_outlineSr != null) _outlineSr.color = _baseOutlineColor;
@@ -3641,6 +3847,8 @@ namespace CircleRoyale
             LastDamageEventTime = -99f;
             _knockGraceUntil = 0f;
             _burnTimer = 0f;
+            _netBurning = false;
+            if (_burnVfxRoot != null) _burnVfxRoot.SetActive(false);
             _frostTimer = 0f;
             _frostSlowRatio = 0f;
             _knockbackVel = Vector2.zero;
@@ -3699,6 +3907,9 @@ namespace CircleRoyale
         {
             if (!IsAlive) return;
             IsAlive = false;
+            _burnTimer = 0f;
+            _netBurning = false;
+            if (_burnVfxRoot != null) _burnVfxRoot.SetActive(false);
             if (killer == this || (killer != null && IsSameTeam(killer)))
                 killer = null;
             if (killer == null && stormDeath)
@@ -4042,6 +4253,8 @@ namespace CircleRoyale
             }
             if (_weaponSr != null)
                 _weaponSr.enabled = visible && !IsDowned && (!Inventory.ActiveSlot.IsEmpty || _netHealing || !string.IsNullOrEmpty(_lastRemoteWeaponId));
+            if (_burnVfxRoot != null && !visible && !IsHumanPlayer)
+                _burnVfxRoot.SetActive(false);
 
             if (visible && _weaponPivot != null && AimDirection.sqrMagnitude > 0.001f)
             {
@@ -4087,6 +4300,9 @@ namespace CircleRoyale
                         GetComponent<PlayerController>()?.AddCameraShake(0.42f);
                     IsAlive = false;
                     IsDowned = false;
+                    _burnTimer = 0f;
+                    _netBurning = false;
+                    if (_burnVfxRoot != null) _burnVfxRoot.SetActive(false);
                     _netReloading = false;
                     _netHealing = false;
                     _hasServerVitals = false;
@@ -4178,9 +4394,10 @@ namespace CircleRoyale
                 _hitFlashCoroutine = StartCoroutine(HitFlashRoutine(shieldDmg && !hpDmg, false, ovDmg));
                 if (IsHumanPlayer)
                 {
-                    SoundLibrary.Play2D("hurt_player", 0.58f, 0.06f);
-                    GetComponent<PlayerController>()?.AddCameraShake(Mathf.Clamp(dmgAmount * 0.008f, 0.12f, 0.42f));
-                    GameManager.Instance?.UI?.TriggerPlayerDamageFeedback(dmgAmount, false, shieldDmg);
+                    bool fireHurt = IsBurning && (hpDmg || shDmg);
+                    SoundLibrary.Play2D("hurt_player", fireHurt ? 0.44f : 0.58f, 0.06f);
+                    GetComponent<PlayerController>()?.AddCameraShake(fireHurt ? 0.08f : Mathf.Clamp(dmgAmount * 0.008f, 0.12f, 0.42f));
+                    GameManager.Instance?.UI?.TriggerPlayerDamageFeedback(dmgAmount, false, shieldDmg, fireHurt);
                 }
             }
 
@@ -4218,6 +4435,22 @@ namespace CircleRoyale
         private const float Lifetime = 0.62f;
         private Vector3 _vel;
         private Color _baseColor;
+
+        public static void SpawnForTarget(CharacterEntity target, Vector2 pos, int damageValue, Color color, bool emphasized)
+        {
+            if (damageValue <= 0) return;
+            if (target != null && !target.IsHumanPlayer)
+            {
+                var gm = GameManager.Instance;
+                var viewer = gm != null ? gm.LocalPlayer : null;
+                if (viewer == null || !target.IsSameTeam(viewer))
+                {
+                    if (!target.IsVisibleToLocalPlayer) return;
+                    if (viewer != null && target.IsHiddenInBush(viewer.transform.position)) return;
+                }
+            }
+            Spawn(pos, damageValue, color, emphasized);
+        }
 
         public static void Spawn(Vector2 pos, int damageValue, Color color, bool emphasized)
         {

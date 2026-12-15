@@ -180,7 +180,7 @@ namespace CircleRoyale
                             bool pureShield = ce.Shield > 0.5f || ce.Overshield > 0.5f;
                             SoundLibrary.Play2D(pureShield ? "hit_shield" : "hit_flesh", 0.56f, 0.05f);
                             GameManager.Instance?.UI?.TriggerHitmarker(pureShield, false, false);
-                            FloatingDamagePopup.Spawn((Vector2)ce.transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(dmg), pureShield ? new Color(0.95f, 0.38f, 0.78f) : Color.white, false);
+                            FloatingDamagePopup.SpawnForTarget(ce, (Vector2)ce.transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(dmg), pureShield ? new Color(0.95f, 0.38f, 0.78f) : Color.white, false);
                             Projectile.SpawnImpactSparks(ce.transform.position, -dir, new Color(1f, 0.74f, 0.16f), 6);
                         }
                     }
@@ -191,7 +191,7 @@ namespace CircleRoyale
                         bool blocked = ce.TryBlockIncomingAttack(origin, dmg, false, owner, isVisualOnly: false, out float bleedDmg);
                         if (!blocked || bleedDmg > 0.5f)
                         {
-                            ce.TakeDamage(blocked ? bleedDmg : dmg, owner, dir * (knockback * (blocked ? 0.45f : 1f)), isStormDamage: false);
+                            ce.TakeDamage(blocked ? bleedDmg : dmg, owner, dir * (knockback * (blocked ? 0.45f : 1f)), isStormDamage: false, isDotTick: false, isFireDamage: !blocked);
                             if (!blocked)
                                 ce.ApplyBurn(9f, 2.5f, owner);
                         }
@@ -564,7 +564,7 @@ namespace CircleRoyale
                                 bool pureShield = ce.Shield > 0.5f || ce.Overshield > 0.5f;
                                 SoundLibrary.Play2D(pureShield ? "hit_shield" : "hit_flesh", 0.56f, 0.05f);
                                 GameManager.Instance?.UI?.TriggerHitmarker(pureShield, false, false);
-                                FloatingDamagePopup.Spawn((Vector2)ce.transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(_dmg), pureShield ? new Color(0.95f, 0.38f, 0.78f) : Color.white, false);
+                                FloatingDamagePopup.SpawnForTarget(ce, (Vector2)ce.transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(_dmg), pureShield ? new Color(0.95f, 0.38f, 0.78f) : Color.white, false);
                             }
                         }
                         else
@@ -785,7 +785,7 @@ namespace CircleRoyale
                                 bool pureShield = ce.Shield > 0.5f || ce.Overshield > 0.5f;
                                 SoundLibrary.Play2D(pureShield ? "hit_shield" : "hit_flesh", 0.56f, 0.05f);
                                 GameManager.Instance?.UI?.TriggerHitmarker(pureShield, false, false);
-                                FloatingDamagePopup.Spawn((Vector2)ce.transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(effDmg), pureShield ? new Color(0.95f, 0.38f, 0.78f) : Color.white, false);
+                                FloatingDamagePopup.SpawnForTarget(ce, (Vector2)ce.transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(effDmg), pureShield ? new Color(0.95f, 0.38f, 0.78f) : Color.white, false);
                             }
                         }
                         else
@@ -795,7 +795,7 @@ namespace CircleRoyale
                             bool blocked = ce.TryBlockIncomingAttack(_targetPos, effDmg, isExplosion: true, _owner, isVisualOnly: false, out float bleedDmg);
                             if (!blocked || bleedDmg > 0.5f)
                             {
-                                ce.TakeDamage(blocked ? bleedDmg : effDmg, _owner, push * (_knockback * (blocked ? 0.45f : 1f)), isStormDamage: false);
+                                ce.TakeDamage(blocked ? bleedDmg : effDmg, _owner, push * (_knockback * (blocked ? 0.45f : 1f)), isStormDamage: false, isDotTick: false, isFireDamage: !blocked);
                                 if (!blocked)
                                     ce.ApplyBurn(10f, 3.0f, _owner);
                             }
@@ -963,7 +963,7 @@ namespace CircleRoyale
                             bool pureShield = ce.Shield > 0.5f || ce.Overshield > 0.5f;
                             SoundLibrary.Play2D(pureShield ? "hit_shield" : "hit_flesh", 0.56f, 0.05f);
                             GameManager.Instance?.UI?.TriggerHitmarker(pureShield, false, false);
-                            FloatingDamagePopup.Spawn((Vector2)ce.transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(_dmg), pureShield ? new Color(0.95f, 0.38f, 0.78f) : Color.white, false);
+                            FloatingDamagePopup.SpawnForTarget(ce, (Vector2)ce.transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(_dmg), pureShield ? new Color(0.95f, 0.38f, 0.78f) : Color.white, false);
                         }
                     }
                     else

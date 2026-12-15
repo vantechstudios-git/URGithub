@@ -296,11 +296,6 @@ namespace CircleRoyale
 
                 _controllerAimDir = RotateDirectionTowards(_controllerAimDir, effectiveStickDir, baseTurnDegPerSec * Time.deltaTime);
             }
-            else if (!precisionHeld && !fireHeld && Time.time - _lastStickAimTime > 0.65f && moveInput.sqrMagnitude > 0.16f)
-            {
-                // Natural movement follow only when thumbstick has been idle and player is moving
-                _controllerAimDir = RotateDirectionTowards(_controllerAimDir, moveInput.normalized, 360f * Mathf.Lerp(0.75f, 1.25f, (ctrlSens - 0.3f) / 2.2f) * Time.deltaTime);
-            }
 
             // 2) Rotational Sticky Tracking when LT/Fire engaged (or trailing an enemy)
             if (assistTarget != null && (precisionHeld || fireHeld))
@@ -580,8 +575,9 @@ namespace CircleRoyale
 
         private static string FormatInteractPrompt(string raw)
         {
-            if (string.IsNullOrEmpty(raw) || !InputAdapter.IsUsingController) return raw;
-            return raw.Replace("[E halten]", "[B halten]").Replace("[E]", "[B]");
+            if (string.IsNullOrEmpty(raw)) return raw;
+            string lbl = InputAdapter.GetBindingLabel(BindableAction.Interact, InputAdapter.IsUsingController);
+            return raw.Replace("[E halten]", $"[{lbl} halten]").Replace("[E]", $"[{lbl}]");
         }
 
         private void TryInteract()

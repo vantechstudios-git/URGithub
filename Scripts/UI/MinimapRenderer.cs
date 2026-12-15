@@ -379,7 +379,7 @@ namespace CircleRoyale
                 }
                 int gx = WorldToPix(_pings[i].worldPos.x);
                 int gy = WorldToPix(_pings[i].worldPos.y);
-                DrawDot(gx, gy, 2, new Color32(255, 78, 52, 255));
+                DrawDot(gx, gy, 2, new Color32(255, 162, 24, 255));
             }
 
             // Weapon Upgrade Stations (gold-bordered cyan workbench marker)

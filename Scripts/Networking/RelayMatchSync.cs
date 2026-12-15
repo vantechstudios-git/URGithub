@@ -45,14 +45,41 @@ namespace CircleRoyale
         private const string MsgKillstreakActivate = "SR_KsActivate";
         private const string MsgKillstreakEvent = "SR_KsEvent";
         private const string MsgArenaLootRefresh = "SR_ArenaLoot";
+        private const string MsgChestLoot = "SR_ChestLoot";
+        private const string MsgRelicRegistry = "SR_RelicReg";
+        private const string MsgRevokeItem = "SR_RevokeItem";
+        private const string MsgRelicDepleted = "SR_RelicDepl";
 
         private float _snapshotTimer;
         private float _stormSyncTimer;
         private float _clientSendTimer;
+        private float _relicSyncTimer;
         private CustomMessagingManager _registeredCmm;
+
+        private struct RemoteNetState
+        {
+            public Vector2 pos;
+            public Vector2 vel;
+            public Vector2 aim;
+            public float recvUnscaledTime;
+            public bool initialized;
+        }
+
+        private readonly Dictionary<int, RemoteNetState> _remoteNetStates = new Dictionary<int, RemoteNetState>(80);
+        private readonly Dictionary<string, int> _hostRelicHolders = new Dictionary<string, int>(16);
+        private readonly HashSet<string> _hostFloorRelics = new HashSet<string>();
 
         private bool IsServer => NetworkManager.Singleton != null && NetworkManager.Singleton.IsServer;
         private bool IsConnected => NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening;
+
+        public void ClearMatchSyncCaches()
+        {
+            _remoteNetStates.Clear();
+            _hostRelicHolders.Clear();
+            _hostFloorRelics.Clear();
+            _relicSyncTimer = 0f;
+            WeaponDatabase.ClearSyncedMatchRelics();
+        }
 
         private void Awake()
         {
@@ -108,11 +135,16 @@ namespace CircleRoyale
             cmm.RegisterNamedMessageHandler(MsgKillstreakActivate, OnKillstreakActivateMsg);
             cmm.RegisterNamedMessageHandler(MsgKillstreakEvent, OnKillstreakEventMsg);
             cmm.RegisterNamedMessageHandler(MsgArenaLootRefresh, OnArenaLootRefreshMsg);
+            cmm.RegisterNamedMessageHandler(MsgChestLoot, OnChestLootMsg);
+            cmm.RegisterNamedMessageHandler(MsgRelicRegistry, OnRelicRegistryMsg);
+            cmm.RegisterNamedMessageHandler(MsgRevokeItem, OnRevokeItemMsg);
+            cmm.RegisterNamedMessageHandler(MsgRelicDepleted, OnRelicDepletedMsg);
             _registeredCmm = cmm;
         }
 
         public void ResetSessionState()
         {
+            ClearMatchSyncCaches();
             if (_registeredCmm != null)
             {
                 _registeredCmm.UnregisterNamedMessageHandler(MsgLobbyInfo);
@@ -145,6 +177,10 @@ namespace CircleRoyale
                 _registeredCmm.UnregisterNamedMessageHandler(MsgKillstreakActivate);
                 _registeredCmm.UnregisterNamedMessageHandler(MsgKillstreakEvent);
                 _registeredCmm.UnregisterNamedMessageHandler(MsgArenaLootRefresh);
+                _registeredCmm.UnregisterNamedMessageHandler(MsgChestLoot);
+                _registeredCmm.UnregisterNamedMessageHandler(MsgRelicRegistry);
+                _registeredCmm.UnregisterNamedMessageHandler(MsgRevokeItem);
+                _registeredCmm.UnregisterNamedMessageHandler(MsgRelicDepleted);
                 _registeredCmm = null;
             }
         }
@@ -157,12 +193,14 @@ namespace CircleRoyale
             var gm = GameManager.Instance;
             if (gm == null || gm.State != GameState.Playing || gm.IsLobbyDemo) return;
 
+            UpdateRemoteDeadReckoning(gm);
+
             if (IsServer)
             {
                 _snapshotTimer -= Time.deltaTime;
                 if (_snapshotTimer <= 0f)
                 {
-                    _snapshotTimer = 0.05f; // 20 Hz chunked host -> clients sync
+                    _snapshotTimer = 0.033f; // 30 Hz chunked host -> clients sync
                     BroadcastCombatantSnapshots();
                 }
 
@@ -172,23 +210,67 @@ namespace CircleRoyale
                     _stormSyncTimer = 0.25f; // 4 Hz storm sync
                     BroadcastStormState();
                 }
+
+                _relicSyncTimer -= Time.deltaTime;
+                if (_relicSyncTimer <= 0f)
+                {
+                    _relicSyncTimer = 0.50f; // 2 Hz authoritative Relic match registry sync
+                    ReconcileAndBroadcastRelicRegistry();
+                }
             }
             else if (gm.LocalPlayer != null && gm.LocalPlayer.IsAlive)
             {
                 _clientSendTimer -= Time.deltaTime;
                 if (_clientSendTimer <= 0f)
                 {
-                    _clientSendTimer = 0.05f; // 20 Hz client -> host state sync
+                    _clientSendTimer = 0.033f; // 30 Hz client -> host state sync
                     var lp = gm.LocalPlayer;
                     int idx = lp.CombatantIndex >= 0 ? lp.CombatantIndex : gm.AllCombatants.IndexOf(lp);
                     if (idx >= 0)
                     {
                         var slot = lp.Inventory.ActiveSlot;
                         int weaponIdx = slot.itemType == SlotItemType.Weapon ? WeaponDatabase.Instance.GetWeaponIndex(slot.itemId) : -1;
-                        byte actionFlags = (byte)((lp.IsReloading ? 2 : 0) | (lp.IsHealing ? 4 : 0) | (lp.IsSprinting ? 8 : 0) | (lp.IsDashing ? 16 : 0));
+                        byte actionFlags = (byte)((lp.IsReloading ? 2 : 0) | (lp.IsHealing ? 4 : 0) | (lp.IsSprinting ? 8 : 0) | (lp.IsDashing ? 16 : 0) | (lp.IsBurning ? 64 : 0));
                         short healIdx = lp.IsHealing ? (short)WeaponDatabase.Instance.GetHealIndex(lp.ActiveHealId) : (short)-1;
-                        SendClientStateToServer(idx, lp.transform.position, lp.AimDirection, weaponIdx, actionFlags, healIdx);
+                        SendClientStateToServer(idx, lp.transform.position, lp.CurrentVelocity, lp.AimDirection, weaponIdx, actionFlags, healIdx);
                     }
+                }
+            }
+        }
+
+        private void UpdateRemoteDeadReckoning(GameManager gm)
+        {
+            var all = gm.AllCombatants;
+            if (all == null || all.Count == 0) return;
+
+            float dt = Time.deltaTime;
+            float nowUnscaled = Time.unscaledTime;
+            float maxExtrap = IsServer ? 0.11f : 0.14f;
+            float posSmooth = 1f - Mathf.Exp(-(IsServer ? 24f : 20f) * dt);
+            float aimSmooth = 1f - Mathf.Exp(-24f * dt);
+
+            for (int i = 0; i < all.Count; i++)
+            {
+                var c = all[i];
+                if (c == null || !c.IsAlive || c == gm.LocalPlayer) continue;
+                if (IsServer && !c.IsRemoteHuman) continue;
+                if (!_remoteNetStates.TryGetValue(i, out var st) || !st.initialized) continue;
+
+                float age = Mathf.Clamp(nowUnscaled - st.recvUnscaledTime, 0f, maxExtrap);
+                Vector2 targetPos = c.IsDropping ? st.pos : (st.pos + st.vel * age);
+                Vector2 curPos = c.transform.position;
+                float distSq = (targetPos - curPos).sqrMagnitude;
+
+                if (distSq > 7.5f * 7.5f)
+                    c.transform.position = targetPos;
+                else
+                    c.transform.position = Vector2.Lerp(curPos, targetPos, posSmooth);
+
+                if (st.aim.sqrMagnitude > 0.001f)
+                {
+                    Vector2 blendedAim = Vector2.Lerp(c.AimDirection, st.aim, aimSmooth);
+                    if (blendedAim.sqrMagnitude > 0.001f)
+                        c.AimDirection = blendedAim.normalized;
                 }
             }
         }
@@ -377,12 +459,13 @@ namespace CircleRoyale
 
         // ────────────────────── CLIENT <-> HOST STATE SNAPSHOTS ──────────────────────
 
-        private void SendClientStateToServer(int combatantIdx, Vector2 pos, Vector2 aim, int weaponIdx, byte actionFlags = 0, short healIdx = -1)
+        private void SendClientStateToServer(int combatantIdx, Vector2 pos, Vector2 vel, Vector2 aim, int weaponIdx, byte actionFlags = 0, short healIdx = -1)
         {
             var inv = GameManager.Instance?.LocalPlayer?.Inventory;
-            using var writer = new FastBufferWriter(48, Allocator.Temp);
+            using var writer = new FastBufferWriter(56, Allocator.Temp);
             writer.WriteValueSafe(combatantIdx);
             writer.WriteValueSafe(pos);
+            writer.WriteValueSafe(vel);
             writer.WriteValueSafe(aim);
             writer.WriteValueSafe((short)weaponIdx);
             writer.WriteValueSafe(actionFlags);
@@ -400,6 +483,7 @@ namespace CircleRoyale
             if (!IsServer) return;
             reader.ReadValueSafe(out int combatantIdx);
             reader.ReadValueSafe(out Vector2 pos);
+            reader.ReadValueSafe(out Vector2 vel);
             reader.ReadValueSafe(out Vector2 aim);
             reader.ReadValueSafe(out short weaponIdx);
             reader.ReadValueSafe(out byte actionFlags);
@@ -415,11 +499,18 @@ namespace CircleRoyale
             var c = gm.AllCombatants[combatantIdx];
             if (c == null || c == gm.LocalPlayer || !c.IsRemoteHuman || c.NetworkOwnerClientId != senderClientId) return;
 
-            if (((Vector2)c.transform.position - pos).sqrMagnitude < 16f * 16f)
-                c.transform.position = Vector2.Lerp(c.transform.position, pos, 0.78f);
-            else
+            Vector2 clampedVel = Vector2.ClampMagnitude(vel, 22f);
+            bool firstState = !_remoteNetStates.TryGetValue(combatantIdx, out var existing) || !existing.initialized;
+            _remoteNetStates[combatantIdx] = new RemoteNetState
+            {
+                pos = pos,
+                vel = clampedVel,
+                aim = aim.sqrMagnitude > 0.001f ? aim.normalized : c.AimDirection,
+                recvUnscaledTime = Time.unscaledTime,
+                initialized = true
+            };
+            if (firstState || ((Vector2)c.transform.position - pos).sqrMagnitude > 7.5f * 7.5f)
                 c.transform.position = pos;
-            c.AimDirection = aim;
 
             if (c.Inventory != null)
             {
@@ -450,20 +541,28 @@ namespace CircleRoyale
             int total = Mathf.Min(all.Count, 76);
             if (total == 0) return;
 
-            // Chunk into <= 24 combatants per packet (~672 bytes) to stay safely under UDP MTU
-            const int chunkSize = 24;
+            // Chunk into <= 18 combatants per packet (~738 bytes) to stay safely under UDP MTU
+            const int chunkSize = 18;
             for (int start = 0; start < total; start += chunkSize)
             {
                 int count = Mathf.Min(chunkSize, total - start);
-                using var writer = new FastBufferWriter(32 + count * 31, Allocator.Temp);
+                using var writer = new FastBufferWriter(32 + count * 41, Allocator.Temp);
                 writer.WriteValueSafe(LagCompensationSystem.GetSyncTime());
                 writer.WriteValueSafe((ushort)start);
                 writer.WriteValueSafe((ushort)count);
 
                 for (int i = 0; i < count; i++)
                 {
-                    var c = all[start + i];
+                    int cIdx = start + i;
+                    var c = all[cIdx];
                     Vector2 pos = c != null ? (Vector2)c.transform.position : Vector2.zero;
+                    Vector2 vel = Vector2.zero;
+                    if (c != null && c.IsAlive && !c.IsDropping)
+                    {
+                        vel = c.IsRemoteHuman && _remoteNetStates.TryGetValue(cIdx, out var rns) && rns.initialized
+                            ? rns.vel
+                            : c.CurrentVelocity;
+                    }
                     Vector2 aim = c != null ? c.AimDirection : Vector2.right;
                     float aimAngle = Mathf.Atan2(aim.y, aim.x);
                     float hp = (c != null && c.IsAlive) ? (c.IsDowned ? c.DownedHealth : c.Health) : -1f;
@@ -481,9 +580,12 @@ namespace CircleRoyale
                             (c.IsHealing ? 4 : 0) |
                             (c.IsSprinting ? 8 : 0) |
                             (c.IsDashing ? 16 : 0) |
-                            (dmgPulse ? 32 : 0));
+                            (dmgPulse ? 32 : 0) |
+                            (c.IsBurning ? 64 : 0));
                         if (c.Inventory != null && c.Inventory.ActiveSlot.itemType == SlotItemType.Weapon)
                             wIdx = (short)WeaponDatabase.Instance.GetWeaponIndex(c.Inventory.ActiveSlot.itemId);
+                        else if (c.IsRemoteHuman && !string.IsNullOrEmpty(c.LastRemoteWeaponId))
+                            wIdx = (short)WeaponDatabase.Instance.GetWeaponIndex(c.LastRemoteWeaponId);
                         if (c.IsHealing && !string.IsNullOrEmpty(c.ActiveHealId))
                             healIdx = (short)WeaponDatabase.Instance.GetHealIndex(c.ActiveHealId);
                     }
@@ -491,6 +593,7 @@ namespace CircleRoyale
                     ushort assists = c != null ? (ushort)Mathf.Clamp(c.Assists, 0, 65535) : (ushort)0;
 
                     writer.WriteValueSafe(pos);
+                    writer.WriteValueSafe(vel);
                     writer.WriteValueSafe(aimAngle);
                     writer.WriteValueSafe(hp);
                     writer.WriteValueSafe(shQ);
@@ -516,10 +619,12 @@ namespace CircleRoyale
             reader.ReadValueSafe(out ushort start);
             reader.ReadValueSafe(out ushort count);
             var all = gm.AllCombatants;
+            float nowUnscaled = Time.unscaledTime;
 
             for (int i = 0; i < count; i++)
             {
                 reader.ReadValueSafe(out Vector2 pos);
+                reader.ReadValueSafe(out Vector2 vel);
                 reader.ReadValueSafe(out float aimAngle);
                 reader.ReadValueSafe(out float hp);
                 reader.ReadValueSafe(out ushort shQ);
@@ -543,9 +648,12 @@ namespace CircleRoyale
                     bool isSprinting = (flags & 8) != 0;
                     bool isDashing = (flags & 16) != 0;
                     bool serverDamagePulse = (flags & 32) != 0;
+                    bool isBurning = (flags & 64) != 0;
                     var wDef = WeaponDatabase.Instance.GetWeaponByIndex(wIdx);
                     string wId = wDef != null ? wDef.id : null;
                     string healId = isHealing ? WeaponDatabase.Instance.GetHealByIndex(healIdx)?.id : null;
+
+                    c.SetNetworkBurning(isBurning);
 
                     if (c == gm.LocalPlayer)
                     {
@@ -553,14 +661,25 @@ namespace CircleRoyale
                         continue;
                     }
 
+                    bool wasAlive = c.IsAlive;
                     c.ApplyNetworkVitals(hp, sh, ov, isDowned, wId, kills, serverDamagePulse, assists);
                     if (c.IsAlive)
                     {
-                        if (((Vector2)c.transform.position - pos).sqrMagnitude < 14f * 14f)
-                            c.transform.position = Vector2.Lerp(c.transform.position, pos, 0.45f);
-                        else
+                        Vector2 aimVec = new Vector2(Mathf.Cos(aimAngle), Mathf.Sin(aimAngle));
+                        bool first = !_remoteNetStates.TryGetValue(idx, out var prev) || !prev.initialized || !wasAlive;
+                        _remoteNetStates[idx] = new RemoteNetState
+                        {
+                            pos = pos,
+                            vel = Vector2.ClampMagnitude(vel, 22f),
+                            aim = aimVec,
+                            recvUnscaledTime = nowUnscaled,
+                            initialized = true
+                        };
+                        if (first || ((Vector2)c.transform.position - pos).sqrMagnitude > 7.5f * 7.5f)
+                        {
                             c.transform.position = pos;
-                        c.AimDirection = new Vector2(Mathf.Cos(aimAngle), Mathf.Sin(aimAngle));
+                            c.AimDirection = aimVec;
+                        }
                         c.SetNetworkActionState(isReloading, isHealing, healId, isSprinting, isDashing);
                     }
                 }
@@ -601,35 +720,287 @@ namespace CircleRoyale
 
         // ────────────────────── CHESTS, PICKUPS & SUPPLY DROPS ──────────────────────
 
+        public void RegisterHostRelicOnFloor(string weaponId)
+        {
+            if (!IsServer || string.IsNullOrEmpty(weaponId)) return;
+            _hostFloorRelics.Add(weaponId);
+            WeaponDatabase.RegisterSyncedMatchRelic(weaponId, heldByCombatant: false);
+            ReconcileAndBroadcastRelicRegistry();
+        }
+
+        public bool TryClaimRelicOnHost(WeaponDefinition def, int claimerCombatantIdx)
+        {
+            if (def == null || !def.isRelic) return true;
+            if (_hostRelicHolders.TryGetValue(def.id, out int existingHolder) && existingHolder >= 0 && existingHolder != claimerCombatantIdx)
+                return false;
+            _hostRelicHolders[def.id] = claimerCombatantIdx;
+            _hostFloorRelics.Remove(def.id);
+            WeaponDatabase.RegisterSyncedMatchRelic(def.id, heldByCombatant: true);
+            ReconcileAndBroadcastRelicRegistry();
+            return true;
+        }
+
+        public void ReportRelicDepleted(int combatantIdx, string weaponId)
+        {
+            if (string.IsNullOrEmpty(weaponId)) return;
+            if (IsServer)
+            {
+                _hostRelicHolders.Remove(weaponId);
+                _hostFloorRelics.Remove(weaponId);
+                WeaponDatabase.UnregisterSyncedMatchRelic(weaponId);
+                ReconcileAndBroadcastRelicRegistry();
+                return;
+            }
+            if (!IsConnected) return;
+            short wIdx = (short)WeaponDatabase.Instance.GetWeaponIndex(weaponId);
+            if (wIdx < 0) return;
+            using var writer = new FastBufferWriter(8, Allocator.Temp);
+            writer.WriteValueSafe((short)combatantIdx);
+            writer.WriteValueSafe(wIdx);
+            NetworkManager.Singleton.CustomMessagingManager.SendNamedMessage(MsgRelicDepleted, NetworkManager.ServerClientId, writer, NetworkDelivery.Reliable);
+        }
+
+        private void OnRelicDepletedMsg(ulong senderClientId, FastBufferReader reader)
+        {
+            if (!IsServer) return;
+            reader.ReadValueSafe(out short combatantIdx);
+            reader.ReadValueSafe(out short wIdx);
+            var def = WeaponDatabase.Instance.GetWeaponByIndex(wIdx);
+            if (def == null || !def.isRelic) return;
+            if (_hostRelicHolders.TryGetValue(def.id, out int curHolder) && curHolder != combatantIdx)
+            {
+                var gm = GameManager.Instance;
+                var senderC = gm != null && combatantIdx >= 0 && combatantIdx < gm.AllCombatants.Count ? gm.AllCombatants[combatantIdx] : null;
+                if (senderC == null || senderC.NetworkOwnerClientId != senderClientId) return;
+            }
+            _hostRelicHolders.Remove(def.id);
+            _hostFloorRelics.Remove(def.id);
+            WeaponDatabase.UnregisterSyncedMatchRelic(def.id);
+            ReconcileAndBroadcastRelicRegistry();
+        }
+
+        private void ReconcileAndBroadcastRelicRegistry()
+        {
+            if (!IsServer || !IsConnected) return;
+            var gm = GameManager.Instance;
+            var allC = gm != null ? gm.AllCombatants : null;
+
+            // Prune stale holders (dead combatants or Host-local units who dropped/lost it)
+            if (allC != null && _hostRelicHolders.Count > 0)
+            {
+                var toRemove = new List<string>(4);
+                foreach (var kv in _hostRelicHolders)
+                {
+                    int cIdx = kv.Value;
+                    if (cIdx < 0 || cIdx >= allC.Count || allC[cIdx] == null || !allC[cIdx].IsAlive)
+                    {
+                        toRemove.Add(kv.Key);
+                        continue;
+                    }
+                    var holder = allC[cIdx];
+                    if (!holder.IsRemoteHuman && holder.Inventory != null && holder.Inventory.slots != null)
+                    {
+                        bool stillHas = false;
+                        for (int s = 0; s < holder.Inventory.slots.Length; s++)
+                        {
+                            var sl = holder.Inventory.slots[s];
+                            if (sl != null && !sl.IsEmpty && sl.itemType == SlotItemType.Weapon && sl.itemId == kv.Key)
+                            {
+                                stillHas = true;
+                                break;
+                            }
+                        }
+                        if (!stillHas) toRemove.Add(kv.Key);
+                    }
+                }
+                for (int i = 0; i < toRemove.Count; i++)
+                    _hostRelicHolders.Remove(toRemove[i]);
+            }
+
+            // Refresh floor Relics from authoritative ActivePickups
+            _hostFloorRelics.Clear();
+            var pickups = PickupItem.ActivePickups;
+            for (int i = 0; i < pickups.Count; i++)
+            {
+                var p = pickups[i];
+                if (p == null || p.kind != PickupKind.Weapon || string.IsNullOrEmpty(p.itemId)) continue;
+                var wd = WeaponDatabase.Instance.GetWeapon(p.itemId);
+                if (wd != null && wd.isRelic)
+                    _hostFloorRelics.Add(wd.id);
+            }
+
+            // Also include any Relic held by Host player or Bots
+            if (allC != null)
+            {
+                for (int i = 0; i < allC.Count; i++)
+                {
+                    var c = allC[i];
+                    if (c == null || !c.IsAlive || c.Inventory == null || c.Inventory.slots == null) continue;
+                    for (int s = 0; s < c.Inventory.slots.Length; s++)
+                    {
+                        var sl = c.Inventory.slots[s];
+                        if (sl == null || sl.IsEmpty || sl.itemType != SlotItemType.Weapon) continue;
+                        var wd = WeaponDatabase.Instance.GetWeapon(sl.itemId);
+                        if (wd != null && wd.isRelic)
+                            _hostRelicHolders[wd.id] = i;
+                    }
+                }
+            }
+
+            var allSet = new HashSet<string>(_hostFloorRelics);
+            var heldList = new List<string>(_hostRelicHolders.Count);
+            foreach (var kv in _hostRelicHolders)
+            {
+                allSet.Add(kv.Key);
+                heldList.Add(kv.Key);
+            }
+            var allList = new List<string>(allSet);
+            WeaponDatabase.SetSyncedMatchRelics(allList, heldList);
+
+            using var writer = new FastBufferWriter(16 + (allList.Count + heldList.Count) * 2, Allocator.Temp);
+            byte aCnt = (byte)Mathf.Min(allList.Count, 32);
+            byte hCnt = (byte)Mathf.Min(heldList.Count, 32);
+            writer.WriteValueSafe(aCnt);
+            for (int i = 0; i < aCnt; i++)
+                writer.WriteValueSafe((short)WeaponDatabase.Instance.GetWeaponIndex(allList[i]));
+            writer.WriteValueSafe(hCnt);
+            for (int i = 0; i < hCnt; i++)
+                writer.WriteValueSafe((short)WeaponDatabase.Instance.GetWeaponIndex(heldList[i]));
+            SendToAllRemoteClients(MsgRelicRegistry, writer, NetworkDelivery.Reliable);
+        }
+
+        private void OnRelicRegistryMsg(ulong senderClientId, FastBufferReader reader)
+        {
+            if (IsServer) return;
+            reader.ReadValueSafe(out byte aCnt);
+            var allList = new List<string>(aCnt);
+            for (int i = 0; i < aCnt; i++)
+            {
+                reader.ReadValueSafe(out short wIdx);
+                var wd = WeaponDatabase.Instance.GetWeaponByIndex(wIdx);
+                if (wd != null) allList.Add(wd.id);
+            }
+            reader.ReadValueSafe(out byte hCnt);
+            var heldList = new List<string>(hCnt);
+            for (int i = 0; i < hCnt; i++)
+            {
+                reader.ReadValueSafe(out short wIdx);
+                var wd = WeaponDatabase.Instance.GetWeaponByIndex(wIdx);
+                if (wd != null) heldList.Add(wd.id);
+            }
+            WeaponDatabase.SetSyncedMatchRelics(allList, heldList);
+        }
+
         public void ReportClientChestOpenServerRpc(Vector2 chestPos)
         {
-            if (!IsConnected) return;
+            if (!IsConnected || IsServer) return;
             using var writer = new FastBufferWriter(12, Allocator.Temp);
             writer.WriteValueSafe(chestPos);
-            if (IsServer)
-                SendToAllRemoteClients(MsgChestOpen, writer, NetworkDelivery.Reliable);
-            else
-                NetworkManager.Singleton.CustomMessagingManager.SendNamedMessage(MsgChestOpen, NetworkManager.ServerClientId, writer, NetworkDelivery.Reliable);
+            NetworkManager.Singleton.CustomMessagingManager.SendNamedMessage(MsgChestOpen, NetworkManager.ServerClientId, writer, NetworkDelivery.Reliable);
         }
 
         private void OnChestOpenMsg(ulong senderClientId, FastBufferReader reader)
         {
+            if (!IsServer) return;
             reader.ReadValueSafe(out Vector2 chestPos);
             var chests = FindObjectsByType<LootChest>(FindObjectsSortMode.None);
+            LootChest matched = null;
+            float bestDistSq = 2.2f * 2.2f;
             for (int i = 0; i < chests.Length; i++)
             {
-                if (chests[i] != null && !chests[i].IsOpened && ((Vector2)chests[i].transform.position - chestPos).sqrMagnitude < 1.2f)
+                if (chests[i] == null) continue;
+                float dSq = ((Vector2)chests[i].transform.position - chestPos).sqrMagnitude;
+                if (dSq < bestDistSq)
                 {
-                    chests[i].Open(null);
-                    break;
+                    bestDistSq = dSq;
+                    matched = chests[i];
                 }
             }
-            if (IsServer)
+            if (matched != null && !matched.IsOpened)
             {
-                using var writer = new FastBufferWriter(12, Allocator.Temp);
-                writer.WriteValueSafe(chestPos);
-                SendToAllRemoteClients(MsgChestOpen, writer, NetworkDelivery.Reliable, excludeClientId: senderClientId);
+                matched.Open(null); // Spawns authoritative loot on Host + calls BroadcastChestLootSpawn
             }
+            else
+            {
+                // Already opened on Host: ensure peers show open visual without double-rolling loot
+                BroadcastChestLootSpawn(chestPos, null);
+            }
+        }
+
+        public void BroadcastChestLootSpawn(Vector2 chestPos, List<NetLootSpawnEntry> entries)
+        {
+            if (!IsServer || !IsConnected) return;
+            byte cnt = (byte)(entries != null ? Mathf.Min(entries.Count, 12) : 0);
+            using var writer = new FastBufferWriter(20 + cnt * 52, Allocator.Temp);
+            writer.WriteValueSafe(chestPos);
+            writer.WriteValueSafe(cnt);
+            for (int i = 0; i < cnt; i++)
+            {
+                var e = entries[i];
+                writer.WriteValueSafe(e.pos);
+                writer.WriteValueSafe(e.kind);
+                writer.WriteValueSafe(e.rarity);
+                writer.WriteValueSafe(e.ammoType);
+                writer.WriteValueSafe(e.amount);
+                writer.WriteValueSafe(new FixedString32Bytes(SafeTruncate(e.itemId, 24)));
+            }
+            SendToAllRemoteClients(MsgChestLoot, writer, NetworkDelivery.Reliable);
+        }
+
+        private void OnChestLootMsg(ulong senderClientId, FastBufferReader reader)
+        {
+            if (IsServer) return;
+            reader.ReadValueSafe(out Vector2 chestPos);
+            reader.ReadValueSafe(out byte cnt);
+
+            var chests = FindObjectsByType<LootChest>(FindObjectsSortMode.None);
+            LootChest matched = null;
+            float bestDistSq = 2.2f * 2.2f;
+            for (int i = 0; i < chests.Length; i++)
+            {
+                if (chests[i] == null) continue;
+                float dSq = ((Vector2)chests[i].transform.position - chestPos).sqrMagnitude;
+                if (dSq < bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    matched = chests[i];
+                }
+            }
+            if (matched != null)
+                matched.ApplyNetworkChestOpenVisual();
+
+            for (int i = 0; i < cnt; i++)
+            {
+                reader.ReadValueSafe(out Vector2 pos);
+                reader.ReadValueSafe(out byte kindByte);
+                reader.ReadValueSafe(out byte rarityByte);
+                reader.ReadValueSafe(out byte ammoByte);
+                reader.ReadValueSafe(out int amount);
+                reader.ReadValueSafe(out FixedString32Bytes idFs);
+                string id = idFs.ToString();
+
+                PickupKind kind = (PickupKind)kindByte;
+                if (kind == PickupKind.Weapon)
+                {
+                    var def = WeaponDatabase.Instance.GetWeapon(id);
+                    if (def != null)
+                    {
+                        PickupItem.SpawnWeapon(pos, def, (ItemRarity)rarityByte, amount);
+                        if (def.isRelic)
+                            WeaponDatabase.RegisterSyncedMatchRelic(def.id, heldByCombatant: false);
+                    }
+                }
+                else if (kind == PickupKind.Heal)
+                {
+                    var heal = WeaponDatabase.Instance.GetHeal(id);
+                    if (heal != null) PickupItem.SpawnHeal(pos, heal, amount);
+                }
+                else if (kind == PickupKind.Ammo)
+                {
+                    PickupItem.SpawnAmmo(pos, (AmmoType)ammoByte, amount);
+                }
+            }
+            Physics2D.SyncTransforms();
         }
 
         private static string SafeTruncate(string value, int maxChars)
@@ -638,29 +1009,66 @@ namespace CircleRoyale
             return value.Length <= maxChars ? value : value.Substring(0, maxChars);
         }
 
-        public void ReportPickupClaimed(Vector2 pickupPos, int kindInt, string itemId)
+        public void ReportPickupClaimed(Vector2 pickupPos, int kindInt, string itemId, int pickerCombatantIdx = -1)
         {
             if (!IsConnected) return;
-            using var writer = new FastBufferWriter(56, Allocator.Temp);
+            using var writer = new FastBufferWriter(60, Allocator.Temp);
             writer.WriteValueSafe(pickupPos);
             writer.WriteValueSafe((byte)kindInt);
+            writer.WriteValueSafe((short)pickerCombatantIdx);
             writer.WriteValueSafe(new FixedString32Bytes(SafeTruncate(itemId, 24)));
             if (IsServer)
+            {
                 SendToAllRemoteClients(MsgPickupClaim, writer, NetworkDelivery.Reliable);
+                if (kindInt == (int)PickupKind.Weapon && WeaponDatabase.Instance.GetWeapon(itemId)?.isRelic == true)
+                    ReconcileAndBroadcastRelicRegistry();
+            }
             else
+            {
                 NetworkManager.Singleton.CustomMessagingManager.SendNamedMessage(MsgPickupClaim, NetworkManager.ServerClientId, writer, NetworkDelivery.Reliable);
+            }
+        }
+
+        private void SendRevokeItemToClient(ulong targetClientId, byte kindByte, string itemId)
+        {
+            if (!IsServer || !IsConnected || targetClientId == NetworkManager.ServerClientId) return;
+            using var writer = new FastBufferWriter(48, Allocator.Temp);
+            writer.WriteValueSafe(kindByte);
+            writer.WriteValueSafe(new FixedString32Bytes(SafeTruncate(itemId, 24)));
+            NetworkManager.Singleton.CustomMessagingManager.SendNamedMessage(MsgRevokeItem, targetClientId, writer, NetworkDelivery.Reliable);
+        }
+
+        private void OnRevokeItemMsg(ulong senderClientId, FastBufferReader reader)
+        {
+            if (IsServer) return;
+            reader.ReadValueSafe(out byte kindByte);
+            reader.ReadValueSafe(out FixedString32Bytes fsId);
+            string id = fsId.ToString();
+
+            var lp = GameManager.Instance != null ? GameManager.Instance.LocalPlayer : null;
+            if (lp != null && lp.Inventory != null)
+            {
+                SlotItemType st = (PickupKind)kindByte == PickupKind.Heal ? SlotItemType.Heal : SlotItemType.Weapon;
+                if (lp.Inventory.RemoveItemById(st, id))
+                {
+                    lp.RefreshEquippedVisual();
+                    SoundLibrary.Play2D("empty_click", 0.55f, 0.04f);
+                    GameManager.Instance?.UI?.PushKillFeed("Item wurde bereits aufgenommen!");
+                }
+            }
         }
 
         private void OnPickupClaimMsg(ulong senderClientId, FastBufferReader reader)
         {
             reader.ReadValueSafe(out Vector2 pickupPos);
             reader.ReadValueSafe(out byte kindByte);
+            reader.ReadValueSafe(out short pickerIdx);
             reader.ReadValueSafe(out FixedString32Bytes fsId);
             string id = fsId.ToString();
 
             var pickups = FindObjectsByType<PickupItem>(FindObjectsSortMode.None);
             PickupItem best = null;
-            float bestDistSq = 2.2f * 2.2f;
+            float bestDistSq = 2.6f * 2.6f;
             for (int i = 0; i < pickups.Length; i++)
             {
                 var p = pickups[i];
@@ -673,15 +1081,74 @@ namespace CircleRoyale
                     best = p;
                 }
             }
-            if (best != null) Destroy(best.gameObject);
 
             if (IsServer)
             {
-                using var writer = new FastBufferWriter(48, Allocator.Temp);
+                var gm = GameManager.Instance;
+                int verifiedIdx = -1;
+                if (gm != null)
+                {
+                    if (pickerIdx >= 0 && pickerIdx < gm.AllCombatants.Count && gm.AllCombatants[pickerIdx] != null &&
+                        gm.AllCombatants[pickerIdx].IsRemoteHuman && gm.AllCombatants[pickerIdx].NetworkOwnerClientId == senderClientId)
+                    {
+                        verifiedIdx = pickerIdx;
+                    }
+                    else
+                    {
+                        for (int i = 0; i < gm.AllCombatants.Count; i++)
+                        {
+                            var c = gm.AllCombatants[i];
+                            if (c != null && c.IsRemoteHuman && c.NetworkOwnerClientId == senderClientId)
+                            {
+                                verifiedIdx = i;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                // If another player already claimed this pickup (best == null), revoke contested weapon/heal on late Client
+                if (best == null)
+                {
+                    if ((PickupKind)kindByte == PickupKind.Weapon || (PickupKind)kindByte == PickupKind.Heal)
+                        SendRevokeItemToClient(senderClientId, kindByte, id);
+                    return;
+                }
+
+                bool isRelicClaim = false;
+                if ((PickupKind)kindByte == PickupKind.Weapon)
+                {
+                    var wDef = WeaponDatabase.Instance.GetWeapon(id);
+                    if (wDef != null && wDef.isRelic)
+                    {
+                        isRelicClaim = true;
+                        if (verifiedIdx >= 0 && !TryClaimRelicOnHost(wDef, verifiedIdx))
+                        {
+                            Destroy(best.gameObject);
+                            SendRevokeItemToClient(senderClientId, kindByte, id);
+                            using var wReject = new FastBufferWriter(60, Allocator.Temp);
+                            wReject.WriteValueSafe(pickupPos);
+                            wReject.WriteValueSafe(kindByte);
+                            wReject.WriteValueSafe(pickerIdx);
+                            wReject.WriteValueSafe(fsId);
+                            SendToAllRemoteClients(MsgPickupClaim, wReject, NetworkDelivery.Reliable, excludeClientId: senderClientId);
+                            return;
+                        }
+                    }
+                }
+
+                Destroy(best.gameObject);
+                using var writer = new FastBufferWriter(60, Allocator.Temp);
                 writer.WriteValueSafe(pickupPos);
                 writer.WriteValueSafe(kindByte);
+                writer.WriteValueSafe(pickerIdx);
                 writer.WriteValueSafe(fsId);
                 SendToAllRemoteClients(MsgPickupClaim, writer, NetworkDelivery.Reliable, excludeClientId: senderClientId);
+                if (isRelicClaim) ReconcileAndBroadcastRelicRegistry();
+            }
+            else if (best != null)
+            {
+                Destroy(best.gameObject);
             }
         }
 
@@ -705,6 +1172,17 @@ namespace CircleRoyale
         public void ReportItemDropped(Vector2 pos, int kindInt, string itemId, int rarityInt, int amount, int ammoTypeInt)
         {
             if (!IsConnected) return;
+            if (IsServer && kindInt == (int)PickupKind.Weapon && !string.IsNullOrEmpty(itemId))
+            {
+                var def = WeaponDatabase.Instance.GetWeapon(itemId);
+                if (def != null && def.isRelic)
+                {
+                    _hostRelicHolders.Remove(def.id);
+                    _hostFloorRelics.Add(def.id);
+                    WeaponDatabase.RegisterSyncedMatchRelic(def.id, heldByCombatant: false);
+                }
+            }
+
             using var writer = new FastBufferWriter(64, Allocator.Temp);
             writer.WriteValueSafe(pos);
             writer.WriteValueSafe((byte)kindInt);
@@ -713,9 +1191,15 @@ namespace CircleRoyale
             writer.WriteValueSafe(amount);
             writer.WriteValueSafe(new FixedString32Bytes(SafeTruncate(itemId, 24)));
             if (IsServer)
+            {
                 SendToAllRemoteClients(MsgDropItem, writer, NetworkDelivery.Reliable);
+                if (kindInt == (int)PickupKind.Weapon && WeaponDatabase.Instance.GetWeapon(itemId)?.isRelic == true)
+                    ReconcileAndBroadcastRelicRegistry();
+            }
             else
+            {
                 NetworkManager.Singleton.CustomMessagingManager.SendNamedMessage(MsgDropItem, NetworkManager.ServerClientId, writer, NetworkDelivery.Reliable);
+            }
         }
 
         private void OnDropItemMsg(ulong senderClientId, FastBufferReader reader)
@@ -728,11 +1212,25 @@ namespace CircleRoyale
             reader.ReadValueSafe(out FixedString32Bytes idFs);
             string id = idFs.ToString();
 
+            bool isRelicDrop = false;
             PickupKind kind = (PickupKind)kindByte;
             if (kind == PickupKind.Weapon)
             {
                 var def = WeaponDatabase.Instance.GetWeapon(id);
-                if (def != null) PickupItem.SpawnWeapon(pos, def, (ItemRarity)rarityByte, amount);
+                if (def != null)
+                {
+                    PickupItem.SpawnWeapon(pos, def, (ItemRarity)rarityByte, amount);
+                    if (def.isRelic)
+                    {
+                        isRelicDrop = true;
+                        if (IsServer)
+                        {
+                            _hostRelicHolders.Remove(def.id);
+                            _hostFloorRelics.Add(def.id);
+                        }
+                        WeaponDatabase.RegisterSyncedMatchRelic(def.id, heldByCombatant: false);
+                    }
+                }
             }
             else if (kind == PickupKind.Heal)
             {
@@ -755,6 +1253,7 @@ namespace CircleRoyale
                 writer.WriteValueSafe(amount);
                 writer.WriteValueSafe(idFs);
                 SendToAllRemoteClients(MsgDropItem, writer, NetworkDelivery.Reliable, excludeClientId: senderClientId);
+                if (isRelicDrop) ReconcileAndBroadcastRelicRegistry();
             }
         }
 
@@ -1081,13 +1580,13 @@ namespace CircleRoyale
                 if (blocked && bleedDmg <= 0.5f)
                     return;
 
+                WeaponSpecialEffect effect = (WeaponSpecialEffect)specialEffectByte;
+                bool isFireHit = !blocked && (effect == WeaponSpecialEffect.Burn || effect == WeaponSpecialEffect.FlameStream);
                 float appliedDmg = blocked ? bleedDmg : damage;
                 float kbScale = blocked ? 0.45f : 1.0f;
-                target.TakeDamage(appliedDmg, shooter, dirNorm * Mathf.Clamp(knockback * kbScale, 0f, 12f), isStormDamage: false);
+                target.TakeDamage(appliedDmg, shooter, dirNorm * Mathf.Clamp(knockback * kbScale, 0f, 12f), isStormDamage: false, isDotTick: false, isFireDamage: isFireHit);
                 if (blocked)
                     return;
-
-                WeaponSpecialEffect effect = (WeaponSpecialEffect)specialEffectByte;
                 var shooterSlot = shooter.Inventory != null ? shooter.Inventory.ActiveSlot : null;
                 var shooterWep = (shooterSlot != null && shooterSlot.itemType == SlotItemType.Weapon) ? WeaponDatabase.Instance.GetWeapon(shooterSlot.itemId) : null;
                 bool isRelicShooter = shooterWep != null && shooterWep.isRelic;
@@ -1535,6 +2034,7 @@ namespace CircleRoyale
                 firstChunk = false;
                 offset += count;
             }
+            ReconcileAndBroadcastRelicRegistry();
         }
 
         private void OnArenaLootRefreshMsg(ulong senderClientId, FastBufferReader reader)
@@ -1575,7 +2075,12 @@ namespace CircleRoyale
                 if (kind == PickupKind.Weapon)
                 {
                     var def = WeaponDatabase.Instance.GetWeapon(id);
-                    if (def != null) PickupItem.SpawnWeapon(pos, def, (ItemRarity)rarityByte, amount);
+                    if (def != null)
+                    {
+                        PickupItem.SpawnWeapon(pos, def, (ItemRarity)rarityByte, amount);
+                        if (def.isRelic)
+                            WeaponDatabase.RegisterSyncedMatchRelic(def.id, heldByCombatant: false);
+                    }
                 }
                 else if (kind == PickupKind.Heal)
                 {
