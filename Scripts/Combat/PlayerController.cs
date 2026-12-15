@@ -71,14 +71,23 @@ namespace CircleRoyale
 
         private void UpdateAimAndInput()
         {
+            bool pauseOpen = GameManager.Instance != null && GameManager.Instance.UI != null && GameManager.Instance.UI.IsPauseOpen;
+            if (pauseOpen)
+            {
+                _entity.Move(Vector2.zero, false);
+                _entity.HandleTrigger(false, false);
+                return;
+            }
+
             ScanInteractables();
 
             bool augmentOpen = GameManager.Instance != null && GameManager.Instance.UI != null && GameManager.Instance.UI.IsAugmentPickerOpen;
             bool orbitalMapOpen = GameManager.Instance != null && GameManager.Instance.UI != null && GameManager.Instance.UI.IsOrbitalMapOpen;
+            bool freezeMoveForUi = orbitalMapOpen || (IsInventoryOpen && InputAdapter.IsUsingController);
 
-            // Movement always works (like Fortnite/2D BRs), except controller stick is used to steer the Orbital Map reticle when open
-            Vector2 move = (orbitalMapOpen && InputAdapter.IsUsingController) ? Vector2.zero : InputAdapter.GetMoveVector();
-            bool sprint = !orbitalMapOpen && InputAdapter.GetSprintHeld();
+            // Movement always works (like Fortnite/2D BRs), except when controller navigates Orbital Map or Inventory
+            Vector2 move = freezeMoveForUi ? Vector2.zero : InputAdapter.GetMoveVector();
+            bool sprint = !freezeMoveForUi && InputAdapter.GetSprintHeld();
             _entity.Move(move, sprint);
 
             if (!IsInventoryOpen && !augmentOpen && !orbitalMapOpen)

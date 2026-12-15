@@ -319,9 +319,27 @@ namespace CircleRoyale
         private RectTransform _pauseResumeBtnRt;
         private RectTransform _pauseLeaveBtnRt;
         private Text _pauseResumeBtnText;
+        public bool IsPauseOpen => _pausePanel != null && _pausePanel.activeSelf;
         private bool _lastUiIsController;
         private bool _lastPauseCtrlAvailable;
         private bool _syncingCtrlSlider;
+
+        // Controller Menu Navigation & Focus Ring Overlay
+        private RectTransform _canvasRt;
+        private GameObject _lobbyCtrlHintObj;
+        private GameObject _uiFocusRingObj;
+        private RectTransform _uiFocusRingRt;
+        private Image _uiFocusRingImg;
+        private GameObject _uiFocusBadgeObj;
+        private Text _uiFocusBadgeText;
+        private Selectable _currentMenuFocus;
+        private Selectable _savedLobbyFocus;
+        private GameObject _lastActiveMenuRoot;
+        private bool _lastCrateRevealState;
+        private Vector2 _uiNavHeldDir;
+        private float _uiNavRepeatTimer;
+        private readonly List<Selectable> _menuSelectableBuf = new List<Selectable>(96);
+        private readonly Vector3[] _focusWorldCorners = new Vector3[4];
         private GameObject _activeWeaponPill;
         private Image _activeWeaponRarityDot;
         private Text _activeWeaponNameText;
@@ -374,6 +392,7 @@ namespace CircleRoyale
             BuildInventoryPanel();
             BuildGlobalMapAndPause();
             BuildEndScreen();
+            BuildFocusRingOverlay();
 
             ShowLobby();
         }
@@ -384,7 +403,8 @@ namespace CircleRoyale
             GameObject es = new GameObject("EventSystem");
             es.AddComponent<EventSystem>();
 #if ENABLE_INPUT_SYSTEM
-            es.AddComponent<InputSystemUIInputModule>();
+            var uiMod = es.AddComponent<InputSystemUIInputModule>();
+            uiMod.AssignDefaultActions();
 #else
             es.AddComponent<StandaloneInputModule>();
 #endif
@@ -397,6 +417,7 @@ namespace CircleRoyale
             _canvas = cObj.AddComponent<Canvas>();
             _canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             _canvas.sortingOrder = 100;
+            _canvasRt = cObj.GetComponent<RectTransform>();
 
             var scaler = cObj.AddComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
@@ -710,6 +731,11 @@ namespace CircleRoyale
 
             CreateButton("CloseGuide", _guidePanel.transform, new Vector2(0, -262), new Vector2(220, 42), "Schließen", 16, new Color(0.30f, 0.34f, 0.40f), Color.white, () => _guidePanel.SetActive(false));
             _guidePanel.SetActive(false);
+
+            _lobbyCtrlHintObj = CreateRoundedBox("LobbyCtrlHint", _lobbyPanel.transform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 24f), new Vector2(700f, 30f), new Color(0.05f, 0.06f, 0.09f, 0.92f), ProceduralAssetFactory.UiRoundedPillSprite, borderAlpha: 0.16f);
+            _lobbyCtrlHintObj.GetComponent<Image>().raycastTarget = false;
+            CreateText("LobbyCtrlHintTxt", _lobbyCtrlHintObj.transform, Vector2.zero, new Vector2(680f, 24f), "Controller:  [Stick / D-Pad] Navigieren   •   [A] Auswählen   •   [B] Zurück   •   [LB / RB] Bereich wechseln", 12, FontStyle.Bold, new Color(0.54f, 0.90f, 1f), TextAnchor.MiddleCenter);
+            _lobbyCtrlHintObj.SetActive(InputAdapter.IsControllerAvailable);
 
             ScalePanelCrisp(_lobbyCardRt, MainMenuUiScale);
             ScalePanelCrisp(_leftShopPanelRt, MainMenuUiScale);
@@ -2879,6 +2905,11 @@ namespace CircleRoyale
             RefreshRankedPanel();
             RefreshLeftShopPanel();
             RefreshOnlinePanel();
+            _lastActiveMenuRoot = null;
+            _savedLobbyFocus = null;
+            _currentMenuFocus = null;
+            if (_lobbyCtrlHintObj != null)
+                _lobbyCtrlHintObj.SetActive(InputAdapter.IsControllerAvailable);
             if (_lobbyFlyInCoroutine != null) StopCoroutine(_lobbyFlyInCoroutine);
             _lobbyFlyInCoroutine = StartCoroutine(LobbyFlyInRoutine());
         }
@@ -3566,6 +3597,21 @@ namespace CircleRoyale
         private void Update()
         {
             InputAdapter.PollActiveDevice();
+            var es = EventSystem.current;
+            if (es != null)
+            {
+                bool wantNativeNav = !InputAdapter.IsUsingController;
+                if (es.sendNavigationEvents != wantNativeNav)
+                    es.sendNavigationEvents = wantNativeNav;
+            }
+            if (_lobbyCtrlHintObj != null && _lobbyPanel != null && _lobbyPanel.activeSelf)
+            {
+                bool showHint = InputAdapter.IsControllerAvailable;
+                if (_lobbyCtrlHintObj.activeSelf != showHint)
+                    _lobbyCtrlHintObj.SetActive(showHint);
+            }
+            UpdateMenuNavigationAndFocusRing();
+
             bool isSpectatingDefeat = GameManager.Instance != null && GameManager.Instance.State == GameState.Defeat && _endPanel != null && !_endPanel.activeSelf;
             if (GameManager.Instance == null || (GameManager.Instance.State != GameState.Playing && !isSpectatingDefeat) || _boundPlayer == null)
             {
@@ -3604,13 +3650,6 @@ namespace CircleRoyale
                     _globalMapPanel.SetActive(false);
                 else if (_pausePanel != null && _pausePanel.activeSelf)
                     _pausePanel.SetActive(false);
-            }
-
-            if (_pausePanel != null && _pausePanel.activeSelf && InputAdapter.IsControllerAvailable)
-            {
-                int sensStep = InputAdapter.GetUiHorizontalStep();
-                if (sensStep != 0)
-                    StepControllerSens(sensStep * 0.10f);
             }
 
             if (IsOrbitalMapOpen)
@@ -4839,7 +4878,8 @@ namespace CircleRoyale
             var btn = go.AddComponent<Button>();
             var cb = btn.colors;
             cb.normalColor = Color.white;
-            cb.highlightedColor = new Color(1.14f, 1.14f, 1.14f, 1f);
+            cb.highlightedColor = new Color(1.16f, 1.16f, 1.16f, 1f);
+            cb.selectedColor = new Color(1.22f, 1.22f, 1.22f, 1f);
             cb.pressedColor = new Color(0.84f, 0.84f, 0.84f, 1f);
             cb.fadeDuration = 0.08f;
             btn.colors = cb;
@@ -4998,10 +5038,498 @@ namespace CircleRoyale
             slider.fillRect = fillRt;
             slider.handleRect = handle.GetComponent<RectTransform>();
             slider.targetGraphic = handleImg;
+            var scb = slider.colors;
+            scb.normalColor = Color.white;
+            scb.highlightedColor = new Color(1.18f, 1.18f, 1.18f, 1f);
+            scb.selectedColor = new Color(1.24f, 1.24f, 1.24f, 1f);
+            scb.pressedColor = new Color(0.88f, 0.88f, 0.88f, 1f);
+            slider.colors = scb;
             slider.SetValueWithoutNotify(Mathf.Clamp(initialVal, minVal, maxVal));
             if (onChanged != null)
                 slider.onValueChanged.AddListener(onChanged);
             return slider;
+        }
+
+        // =====================================================================
+        // CONTROLLER MENU NAVIGATION & SELECTION FOCUS RING
+        // =====================================================================
+        private void BuildFocusRingOverlay()
+        {
+            if (_canvas == null || _uiFocusRingObj != null) return;
+            _uiFocusRingObj = new GameObject("UiControllerFocusRing");
+            _uiFocusRingObj.transform.SetParent(_canvas.transform, false);
+            _uiFocusRingRt = _uiFocusRingObj.AddComponent<RectTransform>();
+            _uiFocusRingRt.anchorMin = new Vector2(0.5f, 0.5f);
+            _uiFocusRingRt.anchorMax = new Vector2(0.5f, 0.5f);
+            _uiFocusRingRt.sizeDelta = new Vector2(120f, 44f);
+            _uiFocusRingImg = _uiFocusRingObj.AddComponent<Image>();
+            _uiFocusRingImg.sprite = ProceduralAssetFactory.UiFocusFrameSprite;
+            _uiFocusRingImg.type = Image.Type.Sliced;
+            _uiFocusRingImg.color = new Color(1f, 0.86f, 0.24f, 0.96f);
+            _uiFocusRingImg.raycastTarget = false;
+
+            _uiFocusBadgeObj = CreateRoundedBox("FocusBtnBadge", _uiFocusRingObj.transform, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-4f, 2f), new Vector2(24f, 18f), new Color(0.05f, 0.08f, 0.14f, 0.96f), ProceduralAssetFactory.UiRoundedPillSprite);
+            var badgeImg = _uiFocusBadgeObj.GetComponent<Image>();
+            badgeImg.raycastTarget = false;
+            var badgeOutline = _uiFocusBadgeObj.AddComponent<Outline>();
+            badgeOutline.effectColor = new Color(0.38f, 0.92f, 1f, 0.95f);
+            badgeOutline.effectDistance = new Vector2(1.2f, 1.2f);
+            _uiFocusBadgeText = CreateText("BadgeTxt", _uiFocusBadgeObj.transform, Vector2.zero, new Vector2(26f, 18f), "A", 10, FontStyle.Bold, new Color(0.44f, 0.96f, 0.68f), TextAnchor.MiddleCenter);
+            _uiFocusRingObj.SetActive(false);
+        }
+
+        private GameObject GetActiveMenuRoot()
+        {
+            if (_crateModalOverlay != null && _crateModalOverlay.activeSelf) return _crateModalOverlay;
+            if (_guidePanel != null && _guidePanel.activeSelf) return _guidePanel;
+            if (_lobbyBrowserPanel != null && _lobbyBrowserPanel.activeSelf) return _lobbyBrowserPanel;
+            if (_itemCustomPanel != null && _itemCustomPanel.activeSelf) return _itemCustomPanel;
+            if (_pausePanel != null && _pausePanel.activeSelf) return _pausePanel;
+            if (_inventoryPanel != null && _inventoryPanel.activeSelf) return _inventoryPanel;
+            if (_endPanel != null && _endPanel.activeSelf) return _endPanel;
+            bool inLobby = GameManager.Instance == null || GameManager.Instance.State == GameState.Lobby;
+            if (inLobby && _lobbyPanel != null && _lobbyPanel.activeSelf) return _lobbyPanel;
+            return null;
+        }
+
+        private static bool IsNavigableSelectable(Selectable s)
+        {
+            if (s == null || !s.IsActive() || !s.IsInteractable()) return false;
+            return s is Button || s is Slider || s is InputField;
+        }
+
+        private Selectable FindSelectableByName(GameObject root, string goName)
+        {
+            if (root == null) return null;
+            var all = root.GetComponentsInChildren<Selectable>(false);
+            for (int i = 0; i < all.Length; i++)
+            {
+                if (all[i] != null && all[i].gameObject.name == goName && IsNavigableSelectable(all[i]))
+                    return all[i];
+            }
+            return null;
+        }
+
+        private Selectable GetDefaultFocusForMenu(GameObject root)
+        {
+            if (root == null) return null;
+            if (root == _lobbyPanel)
+                return FindSelectableByName(root, "PlayBtn") ?? FindFirstNavigable(root);
+            if (root == _crateModalOverlay)
+            {
+                if (_crateSkipBtnObj != null && _crateSkipBtnObj.activeSelf)
+                    return _crateSkipBtnObj.GetComponent<Selectable>();
+                if (_crateEquipCloseBtnObj != null && _crateEquipCloseBtnObj.activeSelf)
+                    return _crateEquipCloseBtnObj.GetComponent<Selectable>();
+                if (_crateOkayBtnObj != null && _crateOkayBtnObj.activeSelf)
+                    return _crateOkayBtnObj.GetComponent<Selectable>();
+                return FindFirstNavigable(root);
+            }
+            if (root == _guidePanel)
+                return FindSelectableByName(root, "CloseGuide") ?? FindFirstNavigable(root);
+            if (root == _lobbyBrowserPanel)
+                return FindSelectableByName(root, "JoinBtn") ?? FindSelectableByName(root, "RefreshBrowserBtn") ?? FindFirstNavigable(root);
+            if (root == _itemCustomPanel)
+                return FindSelectableByName(root, $"ItemCat_{_itemCustomCatFilter}") ?? FindSelectableByName(root, "CloseItemCustomBtn") ?? FindFirstNavigable(root);
+            if (root == _pausePanel)
+                return FindSelectableByName(root, "ResumeBtn") ?? FindFirstNavigable(root);
+            if (root == _inventoryPanel)
+            {
+                int slotIdx = _boundPlayer != null ? Mathf.Clamp(_boundPlayer.Inventory.activeSlotIndex, 0, InventorySystem.SlotCount - 1) : 0;
+                return FindSelectableByName(root, $"InvSlot_{slotIdx}") ?? FindFirstNavigable(root);
+            }
+            if (root == _endPanel)
+                return FindSelectableByName(root, "NextTryBtn") ?? FindSelectableByName(root, "BackLobbyBtn") ?? FindFirstNavigable(root);
+            return FindFirstNavigable(root);
+        }
+
+        private Selectable FindFirstNavigable(GameObject root)
+        {
+            if (root == null) return null;
+            var all = root.GetComponentsInChildren<Selectable>(false);
+            for (int i = 0; i < all.Length; i++)
+            {
+                if (IsNavigableSelectable(all[i])) return all[i];
+            }
+            return null;
+        }
+
+        private Vector2 GetRectCenterInCanvas(RectTransform rt)
+        {
+            if (rt == null || _canvasRt == null) return Vector2.zero;
+            rt.GetWorldCorners(_focusWorldCorners);
+            Vector3 worldMid = (_focusWorldCorners[0] + _focusWorldCorners[2]) * 0.5f;
+            Vector3 local = _canvasRt.InverseTransformPoint(worldMid);
+            return new Vector2(local.x, local.y);
+        }
+
+        private void CollectNavigableSelectables(GameObject root, List<Selectable> results)
+        {
+            results.Clear();
+            if (root == null) return;
+            var all = root.GetComponentsInChildren<Selectable>(false);
+            for (int i = 0; i < all.Length; i++)
+            {
+                if (IsNavigableSelectable(all[i]))
+                    results.Add(all[i]);
+            }
+        }
+
+        private Selectable FindBestDirectionalSelectable(GameObject root, Selectable current, Vector2 dir)
+        {
+            if (root == null || dir.sqrMagnitude < 0.01f) return current;
+            CollectNavigableSelectables(root, _menuSelectableBuf);
+            if (_menuSelectableBuf.Count == 0) return null;
+            if (current == null || !IsNavigableSelectable(current)) return GetDefaultFocusForMenu(root);
+
+            Vector2 curPos = GetRectCenterInCanvas(current.GetComponent<RectTransform>());
+            Vector2 ndir = dir.normalized;
+            Vector2 perpAxis = new Vector2(-ndir.y, ndir.x);
+
+            Selectable bestAligned = null;
+            float bestAlignedScore = float.MaxValue;
+            Selectable bestFallback = null;
+            float bestFallbackScore = float.MaxValue;
+
+            for (int i = 0; i < _menuSelectableBuf.Count; i++)
+            {
+                var cand = _menuSelectableBuf[i];
+                if (cand == current) continue;
+                Vector2 cPos = GetRectCenterInCanvas(cand.GetComponent<RectTransform>());
+                Vector2 delta = cPos - curPos;
+                float along = Vector2.Dot(delta, ndir);
+                if (along <= 5f) continue;
+
+                float perp = Mathf.Abs(Vector2.Dot(delta, perpAxis));
+                float score = along + perp * 2.15f;
+
+                if (perp <= along * 1.45f + 42f)
+                {
+                    if (score < bestAlignedScore)
+                    {
+                        bestAlignedScore = score;
+                        bestAligned = cand;
+                    }
+                }
+                else if (score < bestFallbackScore)
+                {
+                    bestFallbackScore = score;
+                    bestFallback = cand;
+                }
+            }
+
+            return bestAligned != null ? bestAligned : (bestFallback != null ? bestFallback : current);
+        }
+
+        private void EnsureSelectableVisibleInScrollRect(Selectable sel, ScrollRect scroll)
+        {
+            if (sel == null || scroll == null || scroll.content == null || scroll.viewport == null) return;
+            var sRt = sel.GetComponent<RectTransform>();
+            if (sRt == null || !sRt.IsChildOf(scroll.content)) return;
+
+            scroll.viewport.GetWorldCorners(_focusWorldCorners);
+            float viewMinY = _focusWorldCorners[0].y;
+            float viewMaxY = _focusWorldCorners[1].y;
+
+            sRt.GetWorldCorners(_focusWorldCorners);
+            float itemMinY = _focusWorldCorners[0].y;
+            float itemMaxY = _focusWorldCorners[1].y;
+
+            float contentH = scroll.content.rect.height * scroll.content.lossyScale.y;
+            float viewH = scroll.viewport.rect.height * scroll.viewport.lossyScale.y;
+            float scrollable = contentH - viewH;
+            if (scrollable <= 1f) return;
+
+            float pad = 12f * scroll.viewport.lossyScale.y;
+            float deltaWorld = 0f;
+            if (itemMaxY + pad > viewMaxY)
+                deltaWorld = (itemMaxY + pad) - viewMaxY;
+            else if (itemMinY - pad < viewMinY)
+                deltaWorld = (itemMinY - pad) - viewMinY;
+
+            if (Mathf.Abs(deltaWorld) > 0.5f)
+            {
+                scroll.verticalNormalizedPosition = Mathf.Clamp01(scroll.verticalNormalizedPosition + deltaWorld / scrollable);
+            }
+        }
+
+        private void HandleLobbyColumnJump(int dir)
+        {
+            if (_currentMenuFocus == null)
+            {
+                _currentMenuFocus = GetDefaultFocusForMenu(_lobbyPanel);
+                return;
+            }
+            float curX = GetRectCenterInCanvas(_currentMenuFocus.GetComponent<RectTransform>()).x;
+            int col = curX < -220f ? 0 : (curX > 220f ? 2 : 1);
+            int nextCol = (col + dir + 3) % 3;
+            Selectable target = null;
+            if (nextCol == 0)
+            {
+                target = FindSelectableByName(_lobbyPanel, "ShopItemAction")
+                    ?? FindSelectableByName(_lobbyPanel, "CrateBtn_0")
+                    ?? FindSelectableByName(_lobbyPanel, "BuyBoost2xBtn")
+                    ?? FindSelectableByName(_lobbyPanel, "LeftTabShopBtn");
+            }
+            else if (nextCol == 1)
+            {
+                target = FindSelectableByName(_lobbyPanel, "PlayBtn");
+            }
+            else
+            {
+                target = FindSelectableByName(_lobbyPanel, "TabStatsBtn")
+                    ?? FindSelectableByName(_lobbyPanel, "TabRankedBtn")
+                    ?? FindSelectableByName(_lobbyPanel, "TabOnlineBtn");
+            }
+            if (target != null && target != _currentMenuFocus)
+            {
+                _currentMenuFocus = target;
+                SoundLibrary.PlayUi("crate_tick", 0.16f, 0.06f);
+            }
+        }
+
+        private void UpdateMenuNavigationAndFocusRing()
+        {
+            GameObject activeRoot = GetActiveMenuRoot();
+            if (activeRoot == null)
+            {
+                _lastActiveMenuRoot = null;
+                _lastCrateRevealState = false;
+                if (_uiFocusRingObj != null && _uiFocusRingObj.activeSelf)
+                    _uiFocusRingObj.SetActive(false);
+                return;
+            }
+
+            if (activeRoot != _lastActiveMenuRoot)
+            {
+                bool returningToLobby = activeRoot == _lobbyPanel &&
+                    (_lastActiveMenuRoot == _guidePanel || _lastActiveMenuRoot == _lobbyBrowserPanel ||
+                     _lastActiveMenuRoot == _itemCustomPanel || _lastActiveMenuRoot == _crateModalOverlay);
+
+                _lastActiveMenuRoot = activeRoot;
+                _lastCrateRevealState = false;
+                _uiNavHeldDir = Vector2.zero;
+                _uiNavRepeatTimer = 0f;
+
+                if (returningToLobby && _savedLobbyFocus != null && IsNavigableSelectable(_savedLobbyFocus))
+                    _currentMenuFocus = _savedLobbyFocus;
+                else
+                    _currentMenuFocus = GetDefaultFocusForMenu(activeRoot);
+            }
+
+            if (activeRoot == _crateModalOverlay)
+            {
+                bool revealed = _crateSkipBtnObj == null || !_crateSkipBtnObj.activeSelf;
+                if (revealed && !_lastCrateRevealState)
+                {
+                    _lastCrateRevealState = true;
+                    _currentMenuFocus = GetDefaultFocusForMenu(_crateModalOverlay);
+                }
+            }
+
+            if (!InputAdapter.IsUsingController)
+            {
+                if (_uiFocusRingObj != null && _uiFocusRingObj.activeSelf)
+                    _uiFocusRingObj.SetActive(false);
+                return;
+            }
+
+            if (_currentMenuFocus == null || !IsNavigableSelectable(_currentMenuFocus) || !_currentMenuFocus.transform.IsChildOf(activeRoot.transform))
+                _currentMenuFocus = GetDefaultFocusForMenu(activeRoot);
+
+            // Smooth scroll in scrollable modals (Right Stick or Left Stick inside Guide)
+            if (activeRoot == _guidePanel && _guideScrollRect != null)
+            {
+                float scrollInput = InputAdapter.GetUiScrollY();
+                if (Mathf.Abs(scrollInput) < 0.05f)
+                    scrollInput = InputAdapter.GetUiNavVector().y;
+                if (Mathf.Abs(scrollInput) > 0.15f)
+                    _guideScrollRect.verticalNormalizedPosition = Mathf.Clamp01(_guideScrollRect.verticalNormalizedPosition + scrollInput * Time.unscaledDeltaTime * 1.35f);
+            }
+            else if (activeRoot == _itemCustomPanel && _itemCustomScrollRect != null)
+            {
+                float scrollInput = InputAdapter.GetUiScrollY();
+                if (Mathf.Abs(scrollInput) > 0.15f)
+                    _itemCustomScrollRect.verticalNormalizedPosition = Mathf.Clamp01(_itemCustomScrollRect.verticalNormalizedPosition + scrollInput * Time.unscaledDeltaTime * 1.15f);
+            }
+
+            // [LB / RB] Quick area or category jump
+            int tabDir = InputAdapter.GetUiTabCycleDir();
+            if (tabDir != 0)
+            {
+                if (activeRoot == _lobbyPanel)
+                    HandleLobbyColumnJump(tabDir);
+                else if (activeRoot == _itemCustomPanel)
+                {
+                    _itemCustomCatFilter = (_itemCustomCatFilter + tabDir + 8) % 8;
+                    RebuildItemCustomWeaponGrid();
+                    RefreshItemCustomizationVisuals();
+                    _currentMenuFocus = FindSelectableByName(_itemCustomPanel, $"ItemCat_{_itemCustomCatFilter}") ?? GetDefaultFocusForMenu(_itemCustomPanel);
+                    SoundLibrary.PlayUi("crate_tick", 0.16f, 0.06f);
+                }
+            }
+
+            // Directional navigation (D-Pad & Left Stick with smooth repeat)
+            Vector2 navRaw = InputAdapter.GetUiNavVector();
+            Vector2 navDir = Vector2.zero;
+            if (navRaw.sqrMagnitude > 0.04f)
+            {
+                navDir = Mathf.Abs(navRaw.x) >= Mathf.Abs(navRaw.y)
+                    ? new Vector2(Mathf.Sign(navRaw.x), 0f)
+                    : new Vector2(0f, Mathf.Sign(navRaw.y));
+            }
+
+            if (navDir == Vector2.zero)
+            {
+                _uiNavHeldDir = Vector2.zero;
+                _uiNavRepeatTimer = 0f;
+            }
+            else
+            {
+                bool triggerStep = false;
+                if (navDir != _uiNavHeldDir)
+                {
+                    _uiNavHeldDir = navDir;
+                    _uiNavRepeatTimer = 0.34f;
+                    triggerStep = true;
+                }
+                else
+                {
+                    _uiNavRepeatTimer -= Time.unscaledDeltaTime;
+                    if (_uiNavRepeatTimer <= 0f)
+                    {
+                        _uiNavRepeatTimer = 0.12f;
+                        triggerStep = true;
+                    }
+                }
+
+                if (triggerStep)
+                {
+                    if (_currentMenuFocus is InputField curInput && curInput.isFocused)
+                        curInput.DeactivateInputField();
+
+                    if (_currentMenuFocus is Slider curSlider && Mathf.Abs(navDir.x) > 0.5f)
+                    {
+                        if (curSlider == _pauseCtrlSensSlider)
+                            StepControllerSens(navDir.x > 0f ? 0.10f : -0.10f);
+                        else
+                            curSlider.value += navDir.x * (curSlider.maxValue - curSlider.minValue) * 0.08f;
+                    }
+                    else if (activeRoot != _guidePanel)
+                    {
+                        Selectable next = FindBestDirectionalSelectable(activeRoot, _currentMenuFocus, navDir);
+                        if (next != null && next != _currentMenuFocus)
+                        {
+                            _currentMenuFocus = next;
+                            SoundLibrary.PlayUi("crate_tick", 0.14f, 0.06f);
+                            if (activeRoot == _itemCustomPanel)
+                                EnsureSelectableVisibleInScrollRect(next, _itemCustomScrollRect);
+                        }
+                    }
+                }
+            }
+
+            // [A] Confirm / Press focused button
+            if (InputAdapter.GetUiConfirmDown() && _currentMenuFocus != null && IsNavigableSelectable(_currentMenuFocus))
+            {
+                if (activeRoot == _lobbyPanel)
+                    _savedLobbyFocus = _currentMenuFocus;
+
+                if (_currentMenuFocus is Button btn)
+                {
+                    btn.onClick?.Invoke();
+                }
+                else if (_currentMenuFocus is InputField inf)
+                {
+                    inf.Select();
+                    inf.ActivateInputField();
+                }
+            }
+
+            // [B] Back closes Lobby & Crate modals
+            if (InputAdapter.GetUiBackDown())
+            {
+                if (activeRoot == _crateModalOverlay)
+                {
+                    if (_crateSkipBtnObj == null || !_crateSkipBtnObj.activeSelf)
+                    {
+                        HideCrateModal();
+                        RefreshLeftShopPanel();
+                        SoundLibrary.PlayUi("crate_tick", 0.18f, 0.02f);
+                    }
+                }
+                else if (activeRoot == _guidePanel)
+                {
+                    _guidePanel.SetActive(false);
+                    SoundLibrary.PlayUi("crate_tick", 0.18f, 0.02f);
+                }
+                else if (activeRoot == _lobbyBrowserPanel)
+                {
+                    _lobbyBrowserPanel.SetActive(false);
+                    SoundLibrary.PlayUi("crate_tick", 0.18f, 0.02f);
+                }
+                else if (activeRoot == _itemCustomPanel)
+                {
+                    _itemCustomPanel.SetActive(false);
+                    SoundLibrary.PlayUi("crate_tick", 0.18f, 0.02f);
+                }
+            }
+
+            UpdateFocusRingVisual();
+        }
+
+        private void UpdateFocusRingVisual()
+        {
+            if (_uiFocusRingObj == null || _uiFocusRingRt == null || _canvasRt == null) return;
+            if (!InputAdapter.IsUsingController || _currentMenuFocus == null || !IsNavigableSelectable(_currentMenuFocus))
+            {
+                if (_uiFocusRingObj.activeSelf) _uiFocusRingObj.SetActive(false);
+                return;
+            }
+
+            var targetRt = _currentMenuFocus.GetComponent<RectTransform>();
+            if (targetRt == null)
+            {
+                _uiFocusRingObj.SetActive(false);
+                return;
+            }
+
+            var es = EventSystem.current;
+            if (es != null && es.currentSelectedGameObject != _currentMenuFocus.gameObject)
+                es.SetSelectedGameObject(_currentMenuFocus.gameObject);
+
+            targetRt.GetWorldCorners(_focusWorldCorners);
+            Vector3 cMin = _canvasRt.InverseTransformPoint(_focusWorldCorners[0]);
+            Vector3 cMax = _canvasRt.InverseTransformPoint(_focusWorldCorners[2]);
+
+            float pulse01 = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 6.0f);
+            float pad = 7f + pulse01 * 2.5f;
+            float w = Mathf.Abs(cMax.x - cMin.x) + pad * 2f;
+            float h = Mathf.Abs(cMax.y - cMin.y) + pad * 2f;
+
+            _uiFocusRingObj.SetActive(true);
+            _uiFocusRingObj.transform.SetAsLastSibling();
+            _uiFocusRingRt.anchoredPosition = new Vector2((cMin.x + cMax.x) * 0.5f, (cMin.y + cMax.y) * 0.5f);
+            _uiFocusRingRt.sizeDelta = new Vector2(w, h);
+
+            if (_uiFocusRingImg != null)
+            {
+                _uiFocusRingImg.color = Color.Lerp(
+                    new Color(0.36f, 0.92f, 1.0f, 0.96f),
+                    new Color(1.0f, 0.86f, 0.24f, 1.0f),
+                    pulse01);
+            }
+            if (_uiFocusBadgeText != null)
+            {
+                bool isSlider = _currentMenuFocus is Slider;
+                _uiFocusBadgeText.text = isSlider ? "◀ ▶" : "A";
+                if (_uiFocusBadgeObj != null)
+                {
+                    var bRt = _uiFocusBadgeObj.GetComponent<RectTransform>();
+                    if (bRt != null) bRt.sizeDelta = new Vector2(isSlider ? 38f : 22f, 18f);
+                    _uiFocusBadgeText.GetComponent<RectTransform>().sizeDelta = new Vector2(isSlider ? 36f : 22f, 18f);
+                }
+            }
         }
 
         private InputField CreateInputField(string name, Transform parent, Vector2 pos, Vector2 size, string defaultText, string placeholder = "")

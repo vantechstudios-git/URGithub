@@ -587,5 +587,75 @@ namespace CircleRoyale
             return 0;
 #endif
         }
+
+        public static Vector2 GetUiNavVector()
+        {
+            PollActiveDevice();
+#if ENABLE_INPUT_SYSTEM
+            var pad = Gamepad.current;
+            if (pad == null) return Vector2.zero;
+            Vector2 dpad = pad.dpad.ReadValue();
+            if (dpad.sqrMagnitude > 0.20f)
+                return dpad;
+
+            Vector2 ls = pad.leftStick.ReadValue();
+            if (ls.magnitude > 0.42f)
+                return ls;
+            return Vector2.zero;
+#else
+            return Vector2.zero;
+#endif
+        }
+
+        public static bool GetUiConfirmDown()
+        {
+            PollActiveDevice();
+#if ENABLE_INPUT_SYSTEM
+            var pad = Gamepad.current;
+            return pad != null && pad.buttonSouth.wasPressedThisFrame;
+#else
+            return Input.GetKeyDown(KeyCode.JoystickButton0);
+#endif
+        }
+
+        public static bool GetUiBackDown()
+        {
+            PollActiveDevice();
+#if ENABLE_INPUT_SYSTEM
+            var pad = Gamepad.current;
+            return pad != null && pad.buttonEast.wasPressedThisFrame;
+#else
+            return Input.GetKeyDown(KeyCode.JoystickButton1);
+#endif
+        }
+
+        public static int GetUiTabCycleDir()
+        {
+            PollActiveDevice();
+#if ENABLE_INPUT_SYSTEM
+            var pad = Gamepad.current;
+            if (pad == null) return 0;
+            if (pad.rightShoulder.wasPressedThisFrame) return 1;
+            if (pad.leftShoulder.wasPressedThisFrame) return -1;
+            return 0;
+#else
+            if (Input.GetKeyDown(KeyCode.JoystickButton5)) return 1;
+            if (Input.GetKeyDown(KeyCode.JoystickButton4)) return -1;
+            return 0;
+#endif
+        }
+
+        public static float GetUiScrollY()
+        {
+            PollActiveDevice();
+#if ENABLE_INPUT_SYSTEM
+            var pad = Gamepad.current;
+            if (pad == null) return 0f;
+            float y = pad.rightStick.ReadValue().y;
+            return Mathf.Abs(y) > 0.25f ? y : 0f;
+#else
+            return 0f;
+#endif
+        }
     }
 }

@@ -68,6 +68,7 @@
             public static Sprite UiRoundedCardSprite => GetOrCreateRoundedRect("UI_RoundedCard_64", 64, 18f, 0.04f);
             public static Sprite UiRoundedButtonSprite => GetOrCreateRoundedRect("UI_RoundedBtn_64", 64, 12f, 0.10f);
             public static Sprite UiRoundedPillSprite => GetOrCreateRoundedRect("UI_RoundedPill_48", 48, 22f, 0.06f);
+            public static Sprite UiFocusFrameSprite => GetOrCreateRoundedFrame("UI_FocusFrame_64", 64, 15f, 3.6f);
             public static Sprite UiShineSweepSprite => GetOrCreateShineSweep("UI_ShineSweep_128", 128);
             public static Sprite UiCrownSprite => GetOrCreateCrown("UI_Crown_64", 64);
             public static Sprite GetAccessoryPreviewSprite(int accIdx) => GetOrCreateAccessorySprite(accIdx);
@@ -1794,6 +1795,39 @@
                 }
                 tex.Apply();
                 int b = Mathf.Clamp(Mathf.CeilToInt(r + 1f), 2, size / 2 - 1);
+                Sprite sp = Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), 100f, 0, SpriteMeshType.FullRect, new Vector4(b, b, b, b));
+                _spriteCache[key] = sp;
+                return sp;
+            }
+
+            private static Sprite GetOrCreateRoundedFrame(string key, int size, float radiusPx, float borderThickness)
+            {
+                if (_spriteCache.TryGetValue(key, out var cached) && cached != null) return cached;
+                Texture2D tex = CreateTex(size, size);
+                float half = size * 0.5f;
+                float r = Mathf.Clamp(radiusPx, 4f, half - 4f);
+                float innerHalf = half - r;
+
+                for (int y = 0; y < size; y++)
+                {
+                    float py = Mathf.Abs((y + 0.5f) - half);
+                    float dy = Mathf.Max(0f, py - innerHalf);
+
+                    for (int x = 0; x < size; x++)
+                    {
+                        float px = Mathf.Abs((x + 0.5f) - half);
+                        float dx = Mathf.Max(0f, px - innerHalf);
+                        float dist = Mathf.Sqrt(dx * dx + dy * dy) - r;
+
+                        // Crisp solid frame from [-borderThickness, 0.5] + soft outer halo out to 3.5px
+                        float outerFade = Mathf.Clamp01(1f - Mathf.Max(0f, dist - 0.4f) / 3.2f);
+                        float innerCut = Mathf.Clamp01((dist + borderThickness) * 1.15f);
+                        float alpha = outerFade * innerCut;
+                        tex.SetPixel(x, y, new Color(1f, 1f, 1f, alpha));
+                    }
+                }
+                tex.Apply();
+                int b = Mathf.Clamp(Mathf.CeilToInt(r + 4f), 4, size / 2 - 1);
                 Sprite sp = Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), 100f, 0, SpriteMeshType.FullRect, new Vector4(b, b, b, b));
                 _spriteCache[key] = sp;
                 return sp;
