@@ -1240,6 +1240,7 @@ namespace CircleRoyale
                         var w = GetActiveWeaponDef();
                         Vector2 enemyPos = _visibleEnemy.transform.position;
                         float dist = Vector2.Distance(myPos, enemyPos);
+                        _entity.DesiredAimDistance = dist;
 
                         if (handlingUtilityThrow)
                         {
@@ -2578,8 +2579,8 @@ namespace CircleRoyale
                 {
                     if (s.itemId == "melee_knife") continue; // Knife is last-resort emergency only
                     var def = WeaponDatabase.Instance.GetWeapon(s.itemId);
-                    if (def == null || def.category == WeaponCategory.Placeable) continue;
-                    if (def.isRelic ? s.ammoInMag <= 0 : (def.ammoType != AmmoType.None && def.ammoType != AmmoType.Consumable &&
+                    if (def == null || def.category == WeaponCategory.Placeable || def.category == WeaponCategory.HandShield) continue;
+                    if (def.UsesPercentageDurability ? s.ammoInMag <= 0 : (def.ammoType != AmmoType.None && def.ammoType != AmmoType.Consumable &&
                         s.ammoInMag <= 0 && _entity.Inventory.GetAmmoReserve(def.ammoType) <= 0))
                         continue;
                     return true;
@@ -2687,12 +2688,12 @@ namespace CircleRoyale
                 if (s.itemType != SlotItemType.Weapon) continue;
                 var def = WeaponDatabase.Instance.GetWeapon(s.itemId);
                 if (def == null || def.category == WeaponCategory.Placeable) continue;
-                if (def.isRelic ? s.ammoInMag <= 0 : (def.ammoType != AmmoType.None && def.ammoType != AmmoType.Consumable && s.ammoInMag <= 0 && _entity.Inventory.GetAmmoReserve(def.ammoType) <= 0))
+                if (def.UsesPercentageDurability ? s.ammoInMag <= 0 : (def.ammoType != AmmoType.None && def.ammoType != AmmoType.Consumable && s.ammoInMag <= 0 && _entity.Inventory.GetAmmoReserve(def.ammoType) <= 0))
                     continue;
 
                 float rangeFit = (dist >= def.botPreferredMinRange && dist <= def.botPreferredMaxRange) ? 25f : -Mathf.Abs(dist - (def.botPreferredMinRange + def.botPreferredMaxRange) * 0.5f);
                 float aceBonus = ScoreWeaponForPersonality(def, s.rarity) * 0.65f;
-                float knifePenalty = s.itemId == "melee_knife" ? -500f : (s.itemId == "relic_voidkatana" ? 28f : (s.itemId == "melee_chainsaw" ? 18f : (def.category == WeaponCategory.Melee ? -10f : 5f)));
+                float knifePenalty = s.itemId == "melee_knife" ? -500f : (def.category == WeaponCategory.HandShield ? -120f : ((s.itemId == "relic_voidkatana" || s.itemId == "relic_chakram") ? 28f : (s.itemId == "melee_chainsaw" ? 18f : (def.category == WeaponCategory.Melee ? -10f : 5f))));
                 float score = rangeFit + aceBonus + knifePenalty;
                 if (score > bestScore)
                 {
@@ -2757,7 +2758,7 @@ namespace CircleRoyale
             var s = _entity.Inventory.ActiveSlot;
             if (s.itemType != SlotItemType.Weapon) return;
             var def = WeaponDatabase.Instance.GetWeapon(s.itemId);
-            if (def == null || def.isRelic || def.magazineSize <= 0 || def.ammoType == AmmoType.None || def.ammoType == AmmoType.Consumable) return;
+            if (def == null || def.UsesPercentageDurability || def.magazineSize <= 0 || def.ammoType == AmmoType.None || def.ammoType == AmmoType.Consumable) return;
             if (s.ammoInMag < Mathf.CeilToInt(def.magazineSize * 0.65f) && _entity.Inventory.GetAmmoReserve(def.ammoType) > 0)
             {
                 _entity.TryStartReload();

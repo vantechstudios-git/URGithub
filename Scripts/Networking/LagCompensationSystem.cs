@@ -105,14 +105,20 @@ namespace CircleRoyale
             if (shooter == null || !shooter.IsAlive || target == null || !target.IsAlive) return false;
             if (shooter.IsSameTeam(target)) return false;
 
+            var shooterSlot = shooter.Inventory != null ? shooter.Inventory.ActiveSlot : null;
+            var activeDef = (shooterSlot != null && shooterSlot.itemType == SlotItemType.Weapon)
+                ? WeaponDatabase.Instance.GetWeapon(shooterSlot.itemId)
+                : null;
+            bool bypassWallCheck = activeDef != null && (activeDef.pierceWalls || activeDef.id == "relic_meteor" || activeDef.id == "relic_siegebeam");
+
             Vector2 targetRewound = GetRewoundPosition(target, clientShotServerTime);
 
             if (isExplosion)
             {
                 Vector2 toTargetExp = targetRewound - clientShotOrigin;
                 float expDist = toTargetExp.magnitude;
-                if (expDist > maxRange + 1.0f) return false;
-                if (expDist > 0.35f)
+                if (expDist > maxRange + 1.25f) return false;
+                if (!bypassWallCheck && expDist > 0.35f)
                 {
                     int expHits = Physics2D.Raycast(clientShotOrigin, toTargetExp / expDist, _wallFilter, _losBuffer, expDist - 0.25f);
                     for (int i = 0; i < expHits; i++)
@@ -127,23 +133,29 @@ namespace CircleRoyale
             }
 
             // Sanity check shooter origin against their own rewound position (tolerates 200ms movement delta)
-            Vector2 shooterRewound = GetRewoundPosition(shooter, clientShotServerTime);
-            if ((shooterRewound - clientShotOrigin).sqrMagnitude > 3.2f * 3.2f)
-                clientShotOrigin = shooterRewound;
+            if (activeDef == null || (activeDef.id != "relic_chakram" && activeDef.id != "relic_meteor"))
+            {
+                Vector2 shooterRewound = GetRewoundPosition(shooter, clientShotServerTime);
+                if ((shooterRewound - clientShotOrigin).sqrMagnitude > 3.2f * 3.2f)
+                    clientShotOrigin = shooterRewound;
+            }
 
             Vector2 dir = clientShotDir.sqrMagnitude > 0.001f ? clientShotDir.normalized : (targetRewound - clientShotOrigin).normalized;
 
             Vector2 toTarget = targetRewound - clientShotOrigin;
             float proj = Vector2.Dot(toTarget, dir);
-            if (proj < -0.5f || proj > maxRange + 1.5f) return false;
+            if (proj < -0.75f || proj > maxRange + 1.5f) return false;
 
+            float effTolerance = activeDef != null && activeDef.id == "relic_siegebeam"
+                ? 2.25f
+                : (activeDef != null && activeDef.id == "relic_chakram" ? 1.35f : HitboxTolerance);
             Vector2 closestPointOnRay = clientShotOrigin + dir * Mathf.Max(0f, proj);
             float perpDistSq = (targetRewound - closestPointOnRay).sqrMagnitude;
-            if (perpDistSq > HitboxTolerance * HitboxTolerance) return false;
+            if (perpDistSq > effTolerance * effTolerance) return false;
 
             // Check no solid Wall blocks the shot between shooter & rewound target
             float dist = toTarget.magnitude;
-            if (dist > 0.3f)
+            if (!bypassWallCheck && dist > 0.3f)
             {
                 int hits = Physics2D.Raycast(clientShotOrigin, toTarget / dist, _wallFilter, _losBuffer, dist - 0.25f);
                 for (int i = 0; i < hits; i++)

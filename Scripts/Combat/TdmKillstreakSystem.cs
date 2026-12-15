@@ -269,9 +269,13 @@ namespace CircleRoyale
                         continue;
 
                     float dmg = maxDmg * falloff;
-                    ce.TakeDamage(dmg, caller, pushDir * (isOrbital ? 8.5f : 6.5f) * falloff, isStormDamage: false);
-                    if (isOrbital && ce.IsAlive)
-                        ce.ApplyBurn(10f, 3.0f, caller);
+                    bool blocked = ce.TryBlockIncomingAttack(pos, dmg, isExplosion: true, caller, isVisualOnly: false, out float bleedDmg);
+                    if (!blocked || bleedDmg > 0.5f)
+                    {
+                        ce.TakeDamage(blocked ? bleedDmg : dmg, caller, pushDir * ((isOrbital ? 8.5f : 6.5f) * falloff * (blocked ? 0.45f : 1f)), isStormDamage: false);
+                        if (!blocked && isOrbital && ce.IsAlive)
+                            ce.ApplyBurn(10f, 3.0f, caller);
+                    }
                 }
 
                 var shield = h.GetComponent<DeployableShield>();

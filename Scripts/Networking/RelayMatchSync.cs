@@ -1076,7 +1076,16 @@ namespace CircleRoyale
             if (gm.LagComp.ValidateClientHit(shooter, target, shotOrigin, shotDir, clientShotServerTime, range, isExplosionByte != 0))
             {
                 Vector2 dirNorm = shotDir.sqrMagnitude > 0.001f ? shotDir.normalized : ((Vector2)target.transform.position - shotOrigin).normalized;
-                target.TakeDamage(damage, shooter, dirNorm * Mathf.Clamp(knockback, 0f, 12f), isStormDamage: false);
+                bool isExp = isExplosionByte != 0;
+                bool blocked = target.TryBlockIncomingAttack(shotOrigin, damage, isExp, shooter, isVisualOnly: false, out float bleedDmg);
+                if (blocked && bleedDmg <= 0.5f)
+                    return;
+
+                float appliedDmg = blocked ? bleedDmg : damage;
+                float kbScale = blocked ? 0.45f : 1.0f;
+                target.TakeDamage(appliedDmg, shooter, dirNorm * Mathf.Clamp(knockback * kbScale, 0f, 12f), isStormDamage: false);
+                if (blocked)
+                    return;
 
                 WeaponSpecialEffect effect = (WeaponSpecialEffect)specialEffectByte;
                 var shooterSlot = shooter.Inventory != null ? shooter.Inventory.ActiveSlot : null;

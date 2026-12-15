@@ -47,6 +47,15 @@ namespace CircleRoyale
         public float relicDrainPercent = 0f;
         public string relicTraitSummary = "";
 
+        [Header("Shield & Impact")]
+        public bool usesDurability = false;
+        public float shieldBlockArcDegrees = 135f;
+        public float shieldDurabilityPool = 140f;
+        public float shieldExplosionDamageMultiplier = 2.65f;
+        public bool detonateOnImpact = false;
+
+        public bool UsesPercentageDurability => isRelic || usesDurability;
+
         [Header("Handling & Stealth")]
         public float moveSpeedMultiplier = 1.0f;
         public float noiseRadius = 26f;         // How far bots can hear shots

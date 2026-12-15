@@ -40,10 +40,13 @@ namespace CircleRoyale
         private static bool _filterInit;
 
         private bool _isThrownGrenade;
+        private bool _detonateOnImpact;
+        private float _spawnTime;
         private float _fuseTimer;
         private float _explosionRadius;
         private float _selfDamageFactor;
         private GrenadeEffectType _effectType;
+        private float _vortexFlightTickTimer;
 
         public static readonly List<Projectile> ActiveGrenadeThreats = new List<Projectile>(16);
         public float ExplosionRadius => _explosionRadius;
@@ -309,18 +312,20 @@ namespace CircleRoyale
         public static void SpawnGrenade(
             CharacterEntity owner, Vector2 pos, Vector2 dir, float speed, float damage, float fuseTime,
             float radius, float knockback, float structureMult, float selfDmg, GrenadeEffectType effect,
-            WeaponSpecialEffect special = WeaponSpecialEffect.None, float specialPower = 1f, bool isVisualOnly = false)
+            WeaponSpecialEffect special = WeaponSpecialEffect.None, float specialPower = 1f, bool isVisualOnly = false, bool detonateOnImpact = false)
         {
             GameObject go = new GameObject("Grenade");
             go.transform.position = pos;
 
-            Color tint = effect switch
-            {
-                GrenadeEffectType.SmokeCloud => new Color(0.62f, 0.66f, 0.70f),
-                GrenadeEffectType.ShockwavePush => new Color(0.28f, 0.80f, 1f),
-                GrenadeEffectType.MolotovFire => new Color(1.00f, 0.44f, 0.12f),
-                _ => special == WeaponSpecialEffect.ClusterBomb ? new Color(0.88f, 0.28f, 0.24f) : new Color(0.32f, 0.56f, 0.26f)
-            };
+            Color tint = detonateOnImpact
+                ? new Color(1.00f, 0.62f, 0.16f)
+                : effect switch
+                {
+                    GrenadeEffectType.SmokeCloud => new Color(0.62f, 0.66f, 0.70f),
+                    GrenadeEffectType.ShockwavePush => new Color(0.28f, 0.80f, 1f),
+                    GrenadeEffectType.MolotovFire => new Color(1.00f, 0.44f, 0.12f),
+                    _ => special == WeaponSpecialEffect.ClusterBomb ? new Color(0.88f, 0.28f, 0.24f) : new Color(0.32f, 0.56f, 0.26f)
+                };
 
             var sr = go.AddComponent<SpriteRenderer>();
             sr.sprite = ProceduralAssetFactory.GrenadeSprite;
@@ -331,15 +336,21 @@ namespace CircleRoyale
             var rb = go.AddComponent<Rigidbody2D>();
             rb.gravityScale = 0f;
 #if UNITY_6000_0_OR_NEWER
-            rb.linearDamping = 2.6f;
+            rb.linearDamping = detonateOnImpact ? 1.15f : 2.6f;
             rb.linearVelocity = dir.normalized * speed;
 #else
-            rb.drag = 2.6f;
+            rb.drag = detonateOnImpact ? 1.15f : 2.6f;
             rb.velocity = dir.normalized * speed;
 #endif
 
             var col = go.AddComponent<CircleCollider2D>();
             col.radius = 0.18f;
+            if (owner != null)
+            {
+                var ownerCol = owner.GetComponent<Collider2D>();
+                if (ownerCol != null)
+                    Physics2D.IgnoreCollision(col, ownerCol, true);
+            }
 
             var p = go.AddComponent<Projectile>();
             p._rb = rb;
@@ -352,6 +363,8 @@ namespace CircleRoyale
             p._damage = damage;
             p._isExplosive = true;
             p._isThrownGrenade = true;
+            p._detonateOnImpact = detonateOnImpact;
+            p._spawnTime = Time.time;
             p._fuseTimer = fuseTime;
             p._explosionRadius = radius;
             p._knockback = knockback;
@@ -368,6 +381,14 @@ namespace CircleRoyale
         private void OnDestroy()
         {
             ActiveGrenadeThreats.Remove(this);
+        }
+
+        public void VaporizeInMidAir(Color sparkCol)
+        {
+            ActiveGrenadeThreats.Remove(this);
+            SpawnImpactSparks(transform.position, -_direction, sparkCol, 5);
+            EliminationRingAnim.Spawn(transform.position, sparkCol, 0.14f, 0.75f, 0.16f);
+            Destroy(gameObject);
         }
 
         private void Update()
@@ -420,16 +441,46 @@ namespace CircleRoyale
                 if (transform.childCount > 0)
                     transform.GetChild(0).Rotate(0f, 0f, -380f * Time.deltaTime);
 
-                // Singularity orb pulls nearby enemies inward while in flight
+                // Singularity orb pulls nearby enemies inward & tears down buildings/cover while in flight
                 if (!_isVisualOnly)
                 {
-                    Collider2D[] near = Physics2D.OverlapCircleAll(transform.position, 5.2f);
+                    _vortexFlightTickTimer -= Time.deltaTime;
+                    bool doFlightDamage = false;
+                    if (_vortexFlightTickTimer <= 0f)
+                    {
+                        _vortexFlightTickTimer = 0.06f;
+                        doFlightDamage = true;
+                    }
+
+                    Collider2D[] near = Physics2D.OverlapCircleAll(transform.position, 5.6f);
                     for (int i = 0; i < near.Length; i++)
                     {
-                        var ce = near[i].GetComponent<CharacterEntity>();
-                        if (ce == null || !ce.IsAlive || ce == _owner || (_owner != null && _owner.IsSameTeam(ce))) continue;
-                        Vector2 pull = ((Vector2)transform.position - (Vector2)ce.transform.position).normalized;
-                        ce.transform.position += (Vector3)(pull * (3.6f * Time.deltaTime));
+                        var col = near[i];
+                        if (col == null) continue;
+                        var ce = col.GetComponent<CharacterEntity>();
+                        if (ce != null && ce.IsAlive && ce != _owner && (_owner == null || !_owner.IsSameTeam(ce)))
+                        {
+                            Vector2 pull = ((Vector2)transform.position - (Vector2)ce.transform.position).normalized;
+                            ce.transform.position += (Vector3)(pull * (4.2f * Time.deltaTime));
+                            continue;
+                        }
+
+                        if (doFlightDamage && ((Vector2)col.ClosestPoint(transform.position) - (Vector2)transform.position).sqrMagnitude <= 4.6f * 4.6f)
+                        {
+                            var dp = col.GetComponent<DestructibleProp>();
+                            if (dp != null && dp.currentHealth > 0f)
+                            {
+                                dp.TakeDamage(Mathf.Max(34f, _damage * 0.70f), fromNetwork: false, isExplosive: true);
+                                SpawnImpactSparks(col.ClosestPoint(transform.position), Vector2.up, new Color(0.76f, 0.30f, 1.0f), 2);
+                                continue;
+                            }
+                            var sh = col.GetComponent<DeployableShield>();
+                            if (sh != null)
+                            {
+                                sh.TakeDamage(Mathf.Max(34f, _damage * 0.70f));
+                                SpawnImpactSparks(col.ClosestPoint(transform.position), Vector2.up, new Color(0.76f, 0.30f, 1.0f), 2);
+                            }
+                        }
                     }
                 }
             }
@@ -465,6 +516,30 @@ namespace CircleRoyale
                 if (h.collider == null || h.collider.isTrigger) continue;
                 if (_owner != null && h.collider.gameObject == _owner.gameObject) continue;
                 if (_hitTargets != null && _hitTargets.Contains(h.collider.gameObject)) continue;
+                var dpCheck = h.collider.GetComponent<DestructibleProp>();
+                if (dpCheck != null && dpCheck.currentHealth <= 0f) continue;
+
+                // Singularity Orb blasts through destructible walls/furniture/shields if it can shatter them in flight
+                if (_specialEffect == WeaponSpecialEffect.GravityVortex && !_isVisualOnly)
+                {
+                    if (dpCheck != null)
+                    {
+                        dpCheck.TakeDamage(_damage * _structureMult, fromNetwork: false, isExplosive: true);
+                        if (dpCheck.currentHealth <= 0f)
+                        {
+                            SpawnImpactSparks(h.point, -castDir, new Color(0.80f, 0.34f, 1.0f), 6);
+                            continue;
+                        }
+                    }
+                    var shCheck = h.collider.GetComponent<DeployableShield>();
+                    if (shCheck != null)
+                    {
+                        shCheck.TakeDamage(_damage * _structureMult);
+                        SpawnImpactSparks(h.point, -castDir, new Color(0.80f, 0.34f, 1.0f), 5);
+                        continue;
+                    }
+                }
+
                 if (_pierceWalls && (h.collider.CompareTag("Wall") || h.collider.CompareTag("Obstacle") || h.collider.GetComponent<LootChest>() != null))
                     continue;
                 var hitEntity = h.collider.GetComponent<CharacterEntity>();
@@ -528,6 +603,15 @@ namespace CircleRoyale
             }
         }
 
+        private void OnCollisionEnter2D(Collision2D collision)
+        {
+            if (!_isThrownGrenade || !_detonateOnImpact) return;
+            if (collision.collider == null || collision.collider.isTrigger) return;
+            if (_owner != null && collision.collider.gameObject == _owner.gameObject) return;
+            if ((Time.time - _spawnTime) < 0.03f) return;
+            Detonate();
+        }
+
         private void OnTriggerEnter2D(Collider2D other)
         {
             if (_isThrownGrenade) return;
@@ -568,12 +652,15 @@ namespace CircleRoyale
             {
                 if (_owner != null && _owner != target && _owner.IsSameTeam(target))
                     return;
+                Vector2 incomingOrigin = _owner != null ? (Vector2)_owner.transform.position : (hitPos - _direction);
                 if (_isVisualOnly)
                 {
+                    target.TryBlockIncomingAttack(incomingOrigin, effectiveDmg, false, _owner, isVisualOnly: true, out _);
                     SpawnImpactSparks(hitPos, -_direction, _baseColor, 4);
                     Destroy(gameObject);
                     return;
                 }
+                bool blockedByHandShield = false;
 #if UNITY_RELAY_ENABLED
                 if (NetworkSessionManager.Instance != null && NetworkSessionManager.Instance.Role == NetSessionRole.Client &&
                     GameManager.Instance != null && !GameManager.Instance.IsLobbyDemo &&
@@ -584,22 +671,38 @@ namespace CircleRoyale
                     if (sIdx >= 0 && tIdx >= 0 && !_owner.IsSameTeam(target))
                     {
                         RelayMatchSync.Instance.ReportClientHitServerRpc(sIdx, tIdx, _owner.transform.position, _direction, LagCompensationSystem.GetSyncTime(), effectiveDmg, _maxRange, _knockback, (byte)_specialEffect, _specialPower, isExplosion: false);
-                        _owner.ShotsHit++;
-                        _owner.DamageDealt += effectiveDmg;
-                        bool pureShield = target.Shield > 0.5f || target.Overshield > 0.5f;
-                        SoundLibrary.Play2D(pureShield ? "hit_shield" : "hit_flesh", 0.56f, 0.05f);
-                        GameManager.Instance?.UI?.TriggerHitmarker(pureShield, false, false);
-                        FloatingDamagePopup.Spawn((Vector2)target.transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(effectiveDmg), pureShield ? new Color(0.95f, 0.38f, 0.78f) : Color.white, false);
-                        SpawnImpactSparks(hitPos, -_direction, pureShield ? new Color(0.32f, 0.82f, 1f) : new Color(1f, 0.35f, 0.28f), 5);
+                        blockedByHandShield = target.TryBlockIncomingAttack(_owner.transform.position, effectiveDmg, false, _owner, isVisualOnly: true, out _);
+                        if (!blockedByHandShield)
+                        {
+                            _owner.ShotsHit++;
+                            _owner.DamageDealt += effectiveDmg;
+                            bool pureShield = target.Shield > 0.5f || target.Overshield > 0.5f;
+                            SoundLibrary.Play2D(pureShield ? "hit_shield" : "hit_flesh", 0.56f, 0.05f);
+                            GameManager.Instance?.UI?.TriggerHitmarker(pureShield, false, false);
+                            FloatingDamagePopup.Spawn((Vector2)target.transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(effectiveDmg), pureShield ? new Color(0.95f, 0.38f, 0.78f) : Color.white, false);
+                            SpawnImpactSparks(hitPos, -_direction, pureShield ? new Color(0.32f, 0.82f, 1f) : new Color(1f, 0.35f, 0.28f), 5);
+                        }
                     }
                 }
                 else
 #endif
                 {
-                    target.TakeDamage(effectiveDmg, _owner, _direction * _knockback, isStormDamage: false);
+                    blockedByHandShield = target.TryBlockIncomingAttack(incomingOrigin, effectiveDmg, false, _owner, isVisualOnly: false, out float bleedDmg);
+                    if (!blockedByHandShield || bleedDmg > 0.5f)
+                    {
+                        float dmgApplied = blockedByHandShield ? bleedDmg : effectiveDmg;
+                        float kbScale = blockedByHandShield ? 0.45f : 1.0f;
+                        target.TakeDamage(dmgApplied, _owner, _direction * (_knockback * kbScale), isStormDamage: false);
+                        ApplySpecialOnCharacterHit(target, hitPos, dmgApplied);
+                    }
                 }
-                if (!(NetworkSessionManager.Instance != null && NetworkSessionManager.Instance.Role == NetSessionRole.Client))
-                    ApplySpecialOnCharacterHit(target, hitPos, effectiveDmg);
+
+                if (blockedByHandShield)
+                {
+                    if (!_pierceWalls && TryRicochet(hitPos, -_direction)) return;
+                    Destroy(gameObject);
+                    return;
+                }
 
                 if (_piercesLeft > 0 && _hitTargets != null)
                 {
@@ -669,7 +772,7 @@ namespace CircleRoyale
             _direction = Vector2.Reflect(_direction, hitNormal.normalized).normalized;
             transform.position = hitPos + _direction * 0.12f;
             transform.rotation = Quaternion.Euler(0, 0, Mathf.Atan2(_direction.y, _direction.x) * Mathf.Rad2Deg);
-            _damage *= _isRelicShot ? 1.22f : 1.08f; // Bankshot bonus (Relic Hydra-Prisma ramps sharply!)
+            _damage *= _isRelicShot ? 1.28f : 1.08f; // Bankshot bonus (Relic Hydra-Prisma ramps sharply!)
 
             if (_isRelicShot && _relicId == "relic_hydraprism" && _canSplitBounce && _bouncesLeft >= 1)
             {
@@ -877,6 +980,13 @@ namespace CircleRoyale
 
             if (_isVisualOnly)
             {
+                Collider2D[] visHits = Physics2D.OverlapCircleAll(center, _explosionRadius);
+                for (int i = 0; i < visHits.Length; i++)
+                {
+                    var ce = visHits[i] != null ? visHits[i].GetComponent<CharacterEntity>() : null;
+                    if (ce != null && ce.IsAlive)
+                        ce.TryBlockIncomingAttack(center, _damage, isExplosion: true, _owner, isVisualOnly: true, out _);
+                }
                 Destroy(gameObject);
                 return;
             }
@@ -910,23 +1020,36 @@ namespace CircleRoyale
                             if (sIdx >= 0 && tIdx >= 0)
                             {
                                 RelayMatchSync.Instance.ReportClientHitServerRpc(sIdx, tIdx, center, pushDir, LagCompensationSystem.GetSyncTime(), dmg, _explosionRadius + 1.5f, _knockback * falloff, (byte)_specialEffect, _specialPower, isExplosion: true);
-                                _owner.ShotsHit++;
-                                _owner.DamageDealt += dmg;
-                                bool pureShield = ce.Shield > 0.5f || ce.Overshield > 0.5f;
-                                SoundLibrary.Play2D(pureShield ? "hit_shield" : "hit_flesh", 0.56f, 0.05f);
-                                GameManager.Instance?.UI?.TriggerHitmarker(pureShield, false, false);
-                                FloatingDamagePopup.Spawn((Vector2)ce.transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(dmg), pureShield ? new Color(0.95f, 0.38f, 0.78f) : Color.white, false);
+                                bool visBlocked = ce.TryBlockIncomingAttack(center, dmg, isExplosion: true, _owner, isVisualOnly: true, out _);
+                                if (!visBlocked)
+                                {
+                                    _owner.ShotsHit++;
+                                    _owner.DamageDealt += dmg;
+                                    bool pureShield = ce.Shield > 0.5f || ce.Overshield > 0.5f;
+                                    SoundLibrary.Play2D(pureShield ? "hit_shield" : "hit_flesh", 0.56f, 0.05f);
+                                    GameManager.Instance?.UI?.TriggerHitmarker(pureShield, false, false);
+                                    FloatingDamagePopup.Spawn((Vector2)ce.transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(dmg), pureShield ? new Color(0.95f, 0.38f, 0.78f) : Color.white, false);
+                                }
                             }
                         }
 #endif
                     }
                     else
                     {
-                        ce.TakeDamage(dmg, _owner, pushDir * (_knockback * falloff), isStormDamage: false);
-                        if (_specialEffect == WeaponSpecialEffect.Burn)
-                            ce.ApplyBurn(Mathf.Max(6f, _specialPower), 3.5f, _owner);
-                        else if (_specialEffect == WeaponSpecialEffect.FrostSlow)
-                            ce.ApplyFrostSlow(0.45f, 3.0f);
+                        bool blocked = ce.TryBlockIncomingAttack(center, dmg, isExplosion: true, _owner, isVisualOnly: false, out float bleedDmg);
+                        if (!blocked || bleedDmg > 0.5f)
+                        {
+                            float appliedDmg = blocked ? bleedDmg : dmg;
+                            float kbScale = blocked ? 0.45f : 1.0f;
+                            ce.TakeDamage(appliedDmg, _owner, pushDir * (_knockback * falloff * kbScale), isStormDamage: false);
+                            if (!blocked)
+                            {
+                                if (_specialEffect == WeaponSpecialEffect.Burn)
+                                    ce.ApplyBurn(Mathf.Max(6f, _specialPower), 3.5f, _owner);
+                                else if (_specialEffect == WeaponSpecialEffect.FrostSlow)
+                                    ce.ApplyFrostSlow(0.45f, 3.0f);
+                            }
+                        }
                     }
                 }
 
@@ -1170,19 +1293,41 @@ namespace CircleRoyale
             Collider2D[] cols = Physics2D.OverlapCircleAll(transform.position, _radius);
             for (int i = 0; i < cols.Length; i++)
             {
-                var ce = cols[i].GetComponent<CharacterEntity>();
-                if (ce == null || !ce.IsAlive || ce == _owner || (_owner != null && _owner.IsSameTeam(ce))) continue;
-                Vector2 delta = (Vector2)transform.position - (Vector2)ce.transform.position;
-                float dist = delta.magnitude;
-                if (dist > 0.25f)
+                var col = cols[i];
+                if (col == null) continue;
+                var ce = col.GetComponent<CharacterEntity>();
+                if (ce != null && ce.IsAlive && ce != _owner && (_owner == null || !_owner.IsSameTeam(ce)))
                 {
-                    float strength = Mathf.Lerp(10.8f, 4.8f, Mathf.Clamp01(dist / _radius));
-                    ce.transform.position += (Vector3)(delta.normalized * (strength * Time.deltaTime));
+                    Vector2 delta = (Vector2)transform.position - (Vector2)ce.transform.position;
+                    float dist = delta.magnitude;
+                    if (dist > 0.25f)
+                    {
+                        float strength = Mathf.Lerp(10.8f, 4.8f, Mathf.Clamp01(dist / _radius));
+                        ce.transform.position += (Vector3)(delta.normalized * (strength * Time.deltaTime));
+                    }
+                    if (doCrushPulse && dist <= _radius * 0.72f)
+                    {
+                        ce.TakeDamage(8f, _owner, Vector2.zero, isStormDamage: false);
+                        Projectile.SpawnImpactSparks(ce.transform.position, delta.normalized, new Color(0.78f, 0.34f, 1.0f), 3);
+                    }
+                    continue;
                 }
-                if (doCrushPulse && dist <= _radius * 0.72f)
+
+                if (doCrushPulse)
                 {
-                    ce.TakeDamage(8f, _owner, Vector2.zero, isStormDamage: false);
-                    Projectile.SpawnImpactSparks(ce.transform.position, delta.normalized, new Color(0.78f, 0.34f, 1.0f), 3);
+                    var dp = col.GetComponent<DestructibleProp>();
+                    if (dp != null && dp.currentHealth > 0f)
+                    {
+                        dp.TakeDamage(160f, fromNetwork: false, isExplosive: true);
+                        Projectile.SpawnImpactSparks(col.ClosestPoint(transform.position), Vector2.up, new Color(0.78f, 0.34f, 1.0f), 3);
+                        continue;
+                    }
+                    var sh = col.GetComponent<DeployableShield>();
+                    if (sh != null)
+                    {
+                        sh.TakeDamage(160f);
+                        Projectile.SpawnImpactSparks(col.ClosestPoint(transform.position), Vector2.up, new Color(0.78f, 0.34f, 1.0f), 3);
+                    }
                 }
             }
         }

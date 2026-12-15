@@ -511,15 +511,22 @@ namespace CircleRoyale
                     continue;
                 }
 
-                bool isAuthority = NetworkSessionManager.Instance == null ||
-                    NetworkSessionManager.Instance.Role != NetSessionRole.Client ||
-                    GameManager.Instance == null || GameManager.Instance.IsLobbyDemo;
-                if (isAuthority)
+                var ce = h.GetComponent<CharacterEntity>();
+                if (ce != null && ce.IsAlive)
                 {
-                    var ce = h.GetComponent<CharacterEntity>();
-                    if (ce != null && ce.IsAlive)
+                    float barrelDmg = 90f * Mathf.Max(0.35f, falloff);
+                    bool isAuthority = NetworkSessionManager.Instance == null ||
+                        NetworkSessionManager.Instance.Role != NetSessionRole.Client ||
+                        GameManager.Instance == null || GameManager.Instance.IsLobbyDemo;
+                    if (isAuthority)
                     {
-                        ce.TakeDamage(90f * Mathf.Max(0.35f, falloff), null, Vector2.zero, isStormDamage: false);
+                        bool blocked = ce.TryBlockIncomingAttack(pos, barrelDmg, isExplosion: true, null, isVisualOnly: false, out float bleedDmg);
+                        if (!blocked || bleedDmg > 0.5f)
+                            ce.TakeDamage(blocked ? bleedDmg : barrelDmg, null, Vector2.zero, isStormDamage: false);
+                    }
+                    else
+                    {
+                        ce.TryBlockIncomingAttack(pos, barrelDmg, isExplosion: true, null, isVisualOnly: true, out _);
                     }
                 }
             }

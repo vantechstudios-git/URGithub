@@ -206,7 +206,7 @@ namespace CircleRoyale
             {
                 weapon = GetAvailableRelicWeapon(allowMelee);
                 if (weapon != null) return true;
-                // All 7 unique relics already present in this match (or disabled): reroll standard tier
+                // All unique relics already present in this match (or disabled): reroll standard tier
                 rarity = isSupplyDrop ? RollHighTierRarity(allowRelic: false) : RollRarity(isChest, allowRelic: false);
             }
 
@@ -228,7 +228,7 @@ namespace CircleRoyale
             foreach (var w in weapons)
             {
                 if (w == null || w.isRelic || !ItemCustomizationSystem.IsWeaponEnabled(w.id)) continue;
-                if (w.category == WeaponCategory.Melee || w.category == WeaponCategory.Grenade || w.category == WeaponCategory.Placeable)
+                if (w.category == WeaponCategory.Melee || w.category == WeaponCategory.Grenade || w.category == WeaponCategory.Placeable || w.category == WeaponCategory.HandShield)
                     continue;
                 total += Mathf.Max(0.05f, w.dropWeight);
             }
@@ -240,7 +240,7 @@ namespace CircleRoyale
             foreach (var w in weapons)
             {
                 if (w == null || w.isRelic || !ItemCustomizationSystem.IsWeaponEnabled(w.id)) continue;
-                if (w.category == WeaponCategory.Melee || w.category == WeaponCategory.Grenade || w.category == WeaponCategory.Placeable)
+                if (w.category == WeaponCategory.Melee || w.category == WeaponCategory.Grenade || w.category == WeaponCategory.Placeable || w.category == WeaponCategory.HandShield)
                     continue;
                 lastMatch = w;
                 acc += Mathf.Max(0.05f, w.dropWeight);
@@ -1124,10 +1124,23 @@ namespace CircleRoyale
                 bodyColor = new Color(0.24f, 0.72f, 0.96f), dropWeight = 0.44f
             });
 
+            weapons.Add(new WeaponDefinition
+            {
+                id = "nade_contact", displayName = "Kontaktgranate", category = WeaponCategory.Grenade,
+                fireMode = WeaponFireMode.ThrowArc, ammoType = AmmoType.Consumable, detonateOnImpact = true,
+                baseDamage = 52f, fireRate = 1.45f, magazineSize = 1, reloadTime = 0.2f,
+                projectileSpeed = 19.5f, range = 17f, explosionRadius = 3.9f, fuseTime = 2.4f,
+                grenadeEffect = GrenadeEffectType.FragExplosion, structureDamageMultiplier = 2.4f,
+                knockbackForce = 6.8f, maxStackCount = 4, moveSpeedMultiplier = 1.04f, noiseRadius = 34f,
+                botPreferredMinRange = 4.5f, botPreferredMaxRange = 15f, dropWeight = 0.85f,
+                bodyColor = new Color(0.90f, 0.52f, 0.14f), accentColor = new Color(1.00f, 0.86f, 0.22f),
+                barrelLength = 0.26f, barrelWidth = 0.22f
+            });
+
             // 16. Platzierbare Objekte wie Schilde
             weapons.Add(new WeaponDefinition
             {
-                id = "place_riotshield", displayName = "Einsatzschild", category = WeaponCategory.Placeable,
+                id = "place_riotshield", displayName = "Klapp-Barriere", category = WeaponCategory.Placeable,
                 fireMode = WeaponFireMode.PlaceObject, ammoType = AmmoType.Consumable,
                 baseDamage = 0f, fireRate = 1.5f, magazineSize = 1, reloadTime = 0.2f,
                 range = 2.0f, placeableHP = 260f, placeableWidth = 2.6f, maxStackCount = 3,
@@ -1176,13 +1189,37 @@ namespace CircleRoyale
                 barrelLength = 0.34f, barrelWidth = 0.44f
             });
 
+            // 16b. Getragene Hand-Schilde mit prozentualer Haltbarkeit (normale Seltenheiten)
+            weapons.Add(new WeaponDefinition
+            {
+                id = "shield_riot", displayName = "Einsatzschild", category = WeaponCategory.HandShield,
+                fireMode = WeaponFireMode.ShieldBash, ammoType = AmmoType.None,
+                usesDurability = true, shieldBlockArcDegrees = 136f, shieldDurabilityPool = 125f, shieldExplosionDamageMultiplier = 2.60f,
+                baseDamage = 24f, fireRate = 1.65f, magazineSize = 100, reloadTime = 0.1f,
+                range = 1.85f, meleeArcDegrees = 95f, structureDamageMultiplier = 1.6f, knockbackForce = 7.5f,
+                moveSpeedMultiplier = 1.00f, noiseRadius = 10f, botPreferredMinRange = 1.2f, botPreferredMaxRange = 4.5f, dropWeight = 0.72f,
+                bodyColor = new Color(0.18f, 0.44f, 0.78f), accentColor = new Color(0.56f, 0.88f, 1.0f),
+                barrelLength = 0.36f, barrelWidth = 0.48f
+            });
+            weapons.Add(new WeaponDefinition
+            {
+                id = "shield_steelplate", displayName = "Stahlplatte", category = WeaponCategory.HandShield,
+                fireMode = WeaponFireMode.ShieldBash, ammoType = AmmoType.None,
+                usesDurability = true, shieldBlockArcDegrees = 152f, shieldDurabilityPool = 295f, shieldExplosionDamageMultiplier = 2.85f,
+                baseDamage = 34f, fireRate = 1.05f, magazineSize = 100, reloadTime = 0.1f,
+                range = 1.95f, meleeArcDegrees = 105f, structureDamageMultiplier = 2.4f, knockbackForce = 10.5f,
+                moveSpeedMultiplier = 0.78f, noiseRadius = 12f, botPreferredMinRange = 1.2f, botPreferredMaxRange = 4.0f, dropWeight = 0.58f,
+                bodyColor = new Color(0.38f, 0.42f, 0.48f), accentColor = new Color(0.95f, 0.76f, 0.22f),
+                barrelLength = 0.40f, barrelWidth = 0.56f
+            });
+
             // 17. Reliktwaffen (maximal 1 Exemplar pro Waffe gleichzeitig in jeder Runde, prozentualer Energieverbrauch 100% -> 0%)
             weapons.Add(new WeaponDefinition
             {
                 id = "relic_sunsniper", displayName = "Helios-Sonnenlanze", category = WeaponCategory.SniperRifle,
                 fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.None,
                 specialEffect = WeaponSpecialEffect.PiercingLaser, pierceCount = 6, specialPower = 10f,
-                isRelic = true, pierceWalls = true, relicDrainPercent = 12.5f,
+                isRelic = true, pierceWalls = true, relicDrainPercent = 4.1f,
                 relicTraitSummary = "Sonnenstrahl durchschlägt Wände, verbrennt Ziele & zerstört Deckung",
                 baseDamage = 68f, fireRate = 0.64f, magazineSize = 100, reloadTime = 0.1f,
                 projectileSpeed = 118f, range = 52f, spreadDegrees = 0f, structureDamageMultiplier = 2.8f,
@@ -1195,12 +1232,12 @@ namespace CircleRoyale
             {
                 id = "relic_blackhole", displayName = "Singularitäts-Kern", category = WeaponCategory.RocketLauncher,
                 fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.None,
-                specialEffect = WeaponSpecialEffect.GravityVortex, specialPower = 7.2f,
-                isRelic = true, relicDrainPercent = 20f,
-                relicTraitSummary = "Zieht Gegner im Flug an & bildet 2.2s lang ein tödliches Gravitationsfeld",
-                baseDamage = 50f, fireRate = 0.68f, magazineSize = 100, reloadTime = 0.1f,
-                projectileSpeed = 24f, range = 36f, spreadDegrees = 0f, explosionRadius = 5.8f,
-                structureDamageMultiplier = 3.2f, knockbackForce = -5.5f, selfDamageFactor = 0.35f,
+                specialEffect = WeaponSpecialEffect.GravityVortex, specialPower = 7.8f,
+                isRelic = true, relicDrainPercent = 6.6f,
+                relicTraitSummary = "Reißt Gebäude im Flug & beim Einschlag nieder; bildet 2.2s ein tödliches Gravitationsfeld",
+                baseDamage = 52f, fireRate = 0.68f, magazineSize = 100, reloadTime = 0.1f,
+                projectileSpeed = 24f, range = 36f, spreadDegrees = 0f, explosionRadius = 6.5f,
+                structureDamageMultiplier = 7.5f, knockbackForce = -5.5f, selfDamageFactor = 0.30f,
                 moveSpeedMultiplier = 0.90f, noiseRadius = 38f, botPreferredMinRange = 9f, botPreferredMaxRange = 28f, dropWeight = 1.0f,
                 bodyColor = new Color(1.00f, 0.52f, 0.08f), accentColor = new Color(0.68f, 0.25f, 1.00f),
                 barrelLength = 0.98f, barrelWidth = 0.24f
@@ -1210,7 +1247,7 @@ namespace CircleRoyale
                 id = "relic_chronoar", displayName = "Chrono-Pulsar", category = WeaponCategory.AssaultRifle,
                 fireMode = WeaponFireMode.FullAuto, ammoType = AmmoType.None,
                 specialEffect = WeaponSpecialEffect.ChronoSurge, specialPower = 0.45f,
-                isRelic = true, relicDrainPercent = 2.5f,
+                isRelic = true, relicDrainPercent = 0.83f,
                 relicTraitSummary = "Zwillings-Helixblitze: Chrono-Tempo-Boost & Zeit-Echo-Explosion alle 3 Treffer",
                 baseDamage = 9.5f, pelletsPerShot = 2, fireRate = 7.8f, magazineSize = 100, reloadTime = 0.1f,
                 projectileSpeed = 56f, range = 32f, spreadDegrees = 0.6f, structureDamageMultiplier = 1.3f,
@@ -1224,12 +1261,12 @@ namespace CircleRoyale
                 id = "relic_hydraprism", displayName = "Hydra-Prisma", category = WeaponCategory.Shotgun,
                 fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.None,
                 specialEffect = WeaponSpecialEffect.Ricochet, specialPower = 4f,
-                isRelic = true, relicDrainPercent = 8.5f,
-                relicTraitSummary = "5 Prisma-Strahlen: 4x Abprall (+25% dmg/Abprall) & Teilung am ersten Hindernis",
-                baseDamage = 7.6f, pelletsPerShot = 5, fireRate = 1.40f, magazineSize = 100, reloadTime = 0.1f,
-                projectileSpeed = 48f, range = 25f, spreadDegrees = 18f, structureDamageMultiplier = 1.5f,
-                knockbackForce = 2.0f, moveSpeedMultiplier = 1.00f, noiseRadius = 28f,
-                botPreferredMinRange = 1.5f, botPreferredMaxRange = 14f, dropWeight = 1.0f,
+                isRelic = true, relicDrainPercent = 2.8f,
+                relicTraitSummary = "6 Prisma-Strahlen: 4x Abprall (+28% dmg/Abprall), Frost-Schock & Teilung am Hindernis",
+                baseDamage = 14.5f, pelletsPerShot = 6, fireRate = 1.75f, magazineSize = 100, reloadTime = 0.1f,
+                projectileSpeed = 50f, range = 26f, spreadDegrees = 15f, structureDamageMultiplier = 2.4f,
+                knockbackForce = 3.4f, moveSpeedMultiplier = 1.02f, noiseRadius = 28f,
+                botPreferredMinRange = 1.5f, botPreferredMaxRange = 15f, dropWeight = 1.0f,
                 bodyColor = new Color(1.00f, 0.54f, 0.08f), accentColor = new Color(0.70f, 0.28f, 1.00f),
                 barrelLength = 0.78f, barrelWidth = 0.20f
             });
@@ -1238,7 +1275,7 @@ namespace CircleRoyale
                 id = "relic_tempest", displayName = "Sturmkrone", category = WeaponCategory.DMR,
                 fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.None,
                 specialEffect = WeaponSpecialEffect.ChainLightning, specialPower = 4f,
-                isRelic = true, relicDrainPercent = 7.0f,
+                isRelic = true, relicDrainPercent = 2.3f,
                 relicTraitSummary = "Hochspannungs-Blitz mit Kettenblitz auf bis zu 4 Gegner + Schock-Verlangsamung",
                 baseDamage = 32f, fireRate = 2.65f, magazineSize = 100, reloadTime = 0.1f,
                 projectileSpeed = 112f, range = 38f, spreadDegrees = 0.4f, structureDamageMultiplier = 1.6f,
@@ -1252,7 +1289,7 @@ namespace CircleRoyale
                 id = "relic_phoenixlmg", displayName = "Phönix-Schwinge", category = WeaponCategory.LMG,
                 fireMode = WeaponFireMode.FullAuto, ammoType = AmmoType.None,
                 specialEffect = WeaponSpecialEffect.Burn, specialPower = 10f,
-                isRelic = true, relicDrainPercent = 2.5f,
+                isRelic = true, relicDrainPercent = 0.83f,
                 relicTraitSummary = "Lenkbare Phönix-Flammenkugeln mit Brandfeldern & Lebens-/Schildraub",
                 baseDamage = 13.5f, fireRate = 7.6f, magazineSize = 100, reloadTime = 0.1f,
                 projectileSpeed = 38f, range = 28f, spreadDegrees = 6.5f, structureDamageMultiplier = 1.6f,
@@ -1266,7 +1303,7 @@ namespace CircleRoyale
                 id = "relic_voidkatana", displayName = "Sonnenfinsternis-Klinge", category = WeaponCategory.Melee,
                 fireMode = WeaponFireMode.MeleeSwing, ammoType = AmmoType.None,
                 specialEffect = WeaponSpecialEffect.PiercingLaser, pierceCount = 4,
-                isRelic = true, pierceWalls = true, relicDrainPercent = 8.0f,
+                isRelic = true, pierceWalls = true, relicDrainPercent = 2.65f,
                 relicTraitSummary = "Phasen-Vorstoß, 160° Rundumschlag & 3 wanddurchdringende Mond-Sicheln mit Heilung",
                 baseDamage = 40f, fireRate = 1.65f, magazineSize = 100, reloadTime = 0.1f,
                 projectileSpeed = 30f, range = 3.4f, meleeArcDegrees = 160f, structureDamageMultiplier = 3.2f,
@@ -1274,6 +1311,62 @@ namespace CircleRoyale
                 botPreferredMinRange = 0.6f, botPreferredMaxRange = 11.0f, dropWeight = 1.0f,
                 bodyColor = new Color(1.00f, 0.56f, 0.08f), accentColor = new Color(0.72f, 0.26f, 1.00f),
                 barrelLength = 0.98f, barrelWidth = 0.12f
+            });
+            weapons.Add(new WeaponDefinition
+            {
+                id = "relic_siegebeam", displayName = "Koloss-Sonnenspalter", category = WeaponCategory.LMG,
+                fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.None,
+                specialEffect = WeaponSpecialEffect.PiercingLaser, pierceCount = 10, specialPower = 9f,
+                isRelic = true, pierceWalls = true, relicDrainPercent = 5.5f,
+                relicTraitSummary = "3.4m breiter Plasmakanon-Strahl: vernichtet ganze Gebäude & versengt Gegner hindurch",
+                baseDamage = 48f, fireRate = 1.15f, magazineSize = 100, reloadTime = 0.1f,
+                projectileSpeed = 120f, range = 28f, spreadDegrees = 0f, structureDamageMultiplier = 14f,
+                knockbackForce = 6.5f, moveSpeedMultiplier = 0.89f, noiseRadius = 44f,
+                botPreferredMinRange = 3f, botPreferredMaxRange = 25f, dropWeight = 1.0f,
+                bodyColor = new Color(1.00f, 0.52f, 0.06f), accentColor = new Color(0.76f, 0.28f, 1.00f),
+                barrelLength = 1.18f, barrelWidth = 0.28f
+            });
+            weapons.Add(new WeaponDefinition
+            {
+                id = "relic_chakram", displayName = "Sonnenkranz-Bumerang", category = WeaponCategory.Melee,
+                fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.None,
+                specialEffect = WeaponSpecialEffect.Lifesteal, specialPower = 0.20f,
+                isRelic = true, relicDrainPercent = 3.2f,
+                relicTraitSummary = "Durchschlagendes Sonnenrad: kehrt zum Träger zurück & gibt +4 Schild je Rückweg-Treffer",
+                baseDamage = 42f, fireRate = 1.55f, magazineSize = 100, reloadTime = 0.1f,
+                projectileSpeed = 34f, range = 20f, spreadDegrees = 0f, structureDamageMultiplier = 3.0f,
+                knockbackForce = 3.8f, moveSpeedMultiplier = 1.12f, noiseRadius = 20f,
+                botPreferredMinRange = 2.5f, botPreferredMaxRange = 19f, dropWeight = 1.0f,
+                bodyColor = new Color(1.00f, 0.58f, 0.10f), accentColor = new Color(1.00f, 0.90f, 0.24f),
+                barrelLength = 0.72f, barrelWidth = 0.22f
+            });
+            weapons.Add(new WeaponDefinition
+            {
+                id = "relic_meteor", displayName = "Astral-Kometenstab", category = WeaponCategory.DMR,
+                fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.None,
+                specialEffect = WeaponSpecialEffect.Burn, specialPower = 10f,
+                isRelic = true, relicDrainPercent = 5.8f,
+                relicTraitSummary = "Beschwört einen Himmelskometen über Wände auf das Ziel + 4 abprallende Splitter",
+                baseDamage = 76f, fireRate = 0.85f, magazineSize = 100, reloadTime = 0.1f,
+                projectileSpeed = 30f, range = 28f, spreadDegrees = 0f, explosionRadius = 5.0f, structureDamageMultiplier = 6.5f,
+                knockbackForce = 6.2f, moveSpeedMultiplier = 0.95f, noiseRadius = 40f,
+                botPreferredMinRange = 6f, botPreferredMaxRange = 26f, dropWeight = 1.0f,
+                bodyColor = new Color(1.00f, 0.54f, 0.08f), accentColor = new Color(0.72f, 0.26f, 1.00f),
+                barrelLength = 1.02f, barrelWidth = 0.18f
+            });
+            weapons.Add(new WeaponDefinition
+            {
+                id = "relic_nova", displayName = "Aegis-Sonnenpuls", category = WeaponCategory.Shotgun,
+                fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.None,
+                specialEffect = WeaponSpecialEffect.FrostSlow, specialPower = 0.34f,
+                isRelic = true, relicDrainPercent = 4.5f,
+                relicTraitSummary = "360°-Schockwelle: löscht feindliche Kugeln/Raketen im Flug, +14 Schild & Tempo-Schub",
+                baseDamage = 54f, fireRate = 1.15f, magazineSize = 100, reloadTime = 0.1f,
+                projectileSpeed = 40f, range = 9.5f, spreadDegrees = 0f, explosionRadius = 9.5f, structureDamageMultiplier = 4.0f,
+                knockbackForce = 10.5f, moveSpeedMultiplier = 1.08f, noiseRadius = 34f,
+                botPreferredMinRange = 0.5f, botPreferredMaxRange = 8.5f, dropWeight = 1.0f,
+                bodyColor = new Color(1.00f, 0.60f, 0.12f), accentColor = new Color(1.00f, 0.92f, 0.28f),
+                barrelLength = 0.76f, barrelWidth = 0.24f
             });
 
             // Heal & Shield Items (100/100 system + temporary Overshield)

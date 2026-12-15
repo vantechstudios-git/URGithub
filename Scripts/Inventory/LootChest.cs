@@ -82,7 +82,7 @@ namespace CircleRoyale
             // 1. Guaranteed Weapon (no melee weapons from chests; Supply Drop gives highest enabled high-tier rarity!)
             if (WeaponDatabase.Instance.RollLootWeaponAndRarity(isChest: true, isSupplyDrop: IsSupplyDrop, allowHighTier: true, allowMelee: false, out var weapon, out var rarity) && weapon != null)
             {
-                int magOrStack = weapon.maxStackCount > 1 ? Random.Range(1, weapon.maxStackCount + 1) : weapon.magazineSize;
+                int magOrStack = weapon.maxStackCount > 1 ? Random.Range(1, weapon.maxStackCount + 1) : (weapon.UsesPercentageDurability ? 100 : weapon.magazineSize);
                 PickupItem.SpawnWeapon(origin + ScatterOffset(0), weapon, rarity, magOrStack);
 
                 // 2. Guaranteed Matching Ammo + extra bonus ammo pack alongside the weapon
@@ -110,7 +110,7 @@ namespace CircleRoyale
             // 4. Optional Bonus Throwable / Shield (40%)
             if (Random.value < 0.40f)
             {
-                var bonusPool = new[] { "nade_frag", "nade_smoke", "nade_shock", "nade_molotov", "nade_cluster", "place_riotshield", "place_barricade", "place_tesla" };
+                var bonusPool = new[] { "nade_frag", "nade_contact", "nade_smoke", "nade_shock", "nade_molotov", "nade_cluster", "place_riotshield", "place_barricade", "place_tesla", "shield_riot", "shield_steelplate" };
                 var enabledBonus = new System.Collections.Generic.List<string>(bonusPool.Length);
                 for (int i = 0; i < bonusPool.Length; i++)
                 {
@@ -122,7 +122,10 @@ namespace CircleRoyale
                     string bonusId = enabledBonus[Random.Range(0, enabledBonus.Count)];
                     var bonusDef = WeaponDatabase.Instance.GetWeapon(bonusId);
                     if (bonusDef != null)
-                        PickupItem.SpawnWeapon(origin + ScatterOffset(3), bonusDef, WeaponDatabase.RollRarity(isChest: true, allowRelic: false), Random.Range(1, bonusDef.maxStackCount + 1));
+                    {
+                        int bAmt = bonusDef.UsesPercentageDurability ? 100 : Random.Range(1, bonusDef.maxStackCount + 1);
+                        PickupItem.SpawnWeapon(origin + ScatterOffset(3), bonusDef, WeaponDatabase.RollRarity(isChest: true, allowRelic: false), bAmt);
+                    }
                 }
             }
             if (useSyncedSeed) Random.state = prevRandState;

@@ -21,7 +21,8 @@ namespace CircleRoyale
         RocketLauncher,     // Raketenwerfer
         Flamethrower,       // Flammenwerfer
         Grenade,            // Granaten
-        Placeable           // Platzierbare Objekte wie Schilde
+        Placeable,          // Platzierbare Objekte wie Schilde
+        HandShield          // Getragene Schilde (Einsatzschild, Stahlplatte)
     }
 
     public enum WeaponFireMode
@@ -32,7 +33,8 @@ namespace CircleRoyale
         SpinUpAuto,
         MeleeSwing,
         ThrowArc,
-        PlaceObject
+        PlaceObject,
+        ShieldBash
     }
 
     public enum AmmoType

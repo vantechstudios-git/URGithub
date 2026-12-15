@@ -156,10 +156,10 @@ namespace CircleRoyale
                 }
             }
 
-            int magInit = def.isRelic
+            int magInit = def.UsesPercentageDurability
                 ? Mathf.Clamp(ammoOrCount <= 0 ? 100 : ammoOrCount, 1, 100)
                 : (def.maxStackCount > 1 ? 1 : Mathf.Clamp(ammoOrCount, 0, def.magazineSize));
-            float chargeInit = def.isRelic ? magInit : 0f;
+            float chargeInit = def.UsesPercentageDurability ? magInit : 0f;
 
             // Empty slot
             for (int i = 0; i < SlotCount; i++)
@@ -278,7 +278,7 @@ namespace CircleRoyale
                 var def = WeaponDatabase.Instance.GetWeapon(slot.itemId);
                 if (def != null)
                 {
-                    int amount = def.isRelic
+                    int amount = def.UsesPercentageDurability
                         ? Mathf.Clamp(slot.relicCharge > 0.01f ? Mathf.CeilToInt(slot.relicCharge) : slot.ammoInMag, 1, 100)
                         : (def.maxStackCount > 1 ? slot.stackCount : slot.ammoInMag);
                     ItemRarity dropRarity = def.isRelic

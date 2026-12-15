@@ -729,6 +729,33 @@
                             FillRect(tex, 116, 40, 4, 4, accentHi);
                             FillRect(tex, 116, 22, 4, 4, accentHi);
                         }
+                        else if (id == "relic_siegebeam")
+                        {
+                            // Koloss-Sonnenspalter (Relic): Gigantische Sonnen-Plasmakanone mit 2 Violett-Gold-Kondensatorringen & breitem Projektor
+                            customAccentHandled = true;
+                            Color relicViolet = new Color(0.68f, 0.25f, 1.0f);
+                            Color relicSunYel = new Color(1.0f, 0.90f, 0.24f);
+                            // Heavy rear reactor core
+                            FillRect(tex, 6, 19, 26, 26, primaryLo);
+                            DrawFilledCircle(tex, 19, 32, 9, relicViolet);
+                            DrawFilledCircle(tex, 19, 32, 4, relicSunYel);
+                            // Thick twin siege rails
+                            FillRect(tex, 32, 41, 66, 9, primary);
+                            FillRect(tex, 32, 14, 66, 9, primary);
+                            FillRect(tex, 34, 24, 62, 16, new Color(0.14f, 0.05f, 0.22f));
+                            FillRect(tex, 36, 29, 60, 6, relicSunYel);
+                            // Dual glowing violet-gold capacitor rings
+                            FillRect(tex, 48, 10, 7, 44, primaryHi);
+                            FillRect(tex, 50, 12, 3, 40, relicViolet);
+                            FillRect(tex, 74, 10, 7, 44, primaryHi);
+                            FillRect(tex, 76, 12, 3, 40, relicViolet);
+                            // Wide parabolic beam projector muzzle
+                            Line(96f, 46f, 118f, 56f, 4.4f, primary);
+                            Line(96f, 18f, 118f, 8f, 4.4f, primary);
+                            FillRect(tex, 100, 20, 12, 24, relicViolet);
+                            FillRect(tex, 110, 16, 10, 32, relicSunYel);
+                            FillRect(tex, 116, 24, 6, 16, Color.white);
+                        }
                         else if (id == "relic_phoenixlmg")
                         {
                             // Phönix-Feuerstab (Relic): Geflügelter Glut-Stab mit loderndem Sonnenkelch
@@ -941,6 +968,29 @@
                                 FillRect(tex, cx + 1, 30, 3, 9, accentHi);
                             }
                             FillRect(tex, 114, 30, 8, 9, accent);
+                        }
+                        else if (id == "relic_meteor")
+                        {
+                            // Astral-Kometenstab (Relic): Kometen-Astrolabium mit schwebendem Sonnenmeteor zwischen Greifklauen
+                            customAccentHandled = true;
+                            Color relicViolet = new Color(0.68f, 0.25f, 1.0f);
+                            Color relicSunYel = new Color(1.0f, 0.90f, 0.24f);
+                            // Ornate comet-rod shaft & tail crystal
+                            FillRect(tex, 8, 29, 66, 6, primaryLo);
+                            FillRect(tex, 10, 31, 62, 2, relicSunYel);
+                            DrawFilledCircle(tex, 10, 32, 5, relicViolet);
+                            // Curved orbital claws cradling a blazing meteor sphere
+                            Line(68f, 34f, 84f, 54f, 4.0f, primary);
+                            Line(84f, 54f, 112f, 48f, 3.2f, relicSunYel);
+                            Line(68f, 30f, 84f, 10f, 4.0f, primary);
+                            Line(84f, 10f, 112f, 16f, 3.2f, relicSunYel);
+                            Ring(96, 32, 14f, 18f, relicViolet);
+                            DrawFilledCircle(tex, 96, 32, 11, primaryHi);
+                            DrawFilledCircle(tex, 96, 32, 7, relicSunYel);
+                            DrawFilledCircle(tex, 96, 32, 3, Color.white);
+                            // Trailing meteor sparks
+                            DrawFilledCircle(tex, 116, 40, 3, relicSunYel);
+                            DrawFilledCircle(tex, 116, 24, 3, relicViolet);
                         }
                         else if (id == "relic_tempest")
                         {
@@ -1183,6 +1233,30 @@
                             FillRect(tex, 68, 26, 34, 7, steelDark);
                             FillRect(tex, 108, 40, 3, 3, opticRed);
                         }
+                        else if (id == "relic_nova")
+                        {
+                            // Aegis-Sonnenpuls (Relic): Schwebender Aegis-Pulsarkern umrahmt von Sonnen-Violett-Schwingen
+                            customAccentHandled = true;
+                            Color relicViolet = new Color(0.68f, 0.25f, 1.0f);
+                            Color relicSunYel = new Color(1.0f, 0.90f, 0.24f);
+                            // Scepter grip & golden collar
+                            FillRect(tex, 12, 29, 36, 6, primaryLo);
+                            FillRect(tex, 14, 31, 32, 2, relicSunYel);
+                            DrawFilledCircle(tex, 12, 32, 5, primary);
+                            // Curved twin Aegis wings
+                            Line(46f, 35f, 66f, 56f, 5.0f, primary);
+                            Line(66f, 56f, 94f, 50f, 3.8f, relicViolet);
+                            Line(46f, 29f, 66f, 8f, 5.0f, primary);
+                            Line(66f, 8f, 94f, 14f, 3.8f, relicViolet);
+                            // Radiant Pulsar Core & Outer Shock Ring
+                            Ring(74, 32, 16f, 20f, relicSunYel);
+                            Ring(74, 32, 11f, 14f, relicViolet);
+                            DrawFilledCircle(tex, 74, 32, 9, primaryHi);
+                            DrawFilledCircle(tex, 74, 32, 5, Color.white);
+                            // Forward shock emitter arcs
+                            Line(96f, 44f, 112f, 36f, 3.0f, relicSunYel);
+                            Line(96f, 20f, 112f, 28f, 3.0f, relicSunYel);
+                        }
                         else if (id == "relic_hydraprism")
                         {
                             // Hydra-Kristallprisma (Relic): Schwebender Sonnen-Kristallmonolith mit Splitter-Scherben
@@ -1419,6 +1493,27 @@
                             FillRect(tex, 91, 20, 14, 24, steelDark);
                             FillRect(tex, 94, 24, 8, 16, hazardYel);
                         }
+                        else if (id == "relic_chakram")
+                        {
+                            // Sonnenkranz-Bumerang (Relic): Kreisförmige Sonnen-Glaive mit Obsidian-Nabe & 4 Klingen
+                            customAccentHandled = true;
+                            Color relicViolet = new Color(0.68f, 0.25f, 1.0f);
+                            Color relicSunYel = new Color(1.0f, 0.90f, 0.24f);
+                            // Outer spinning solar-violet chakram ring
+                            Ring(64, 32, 17f, 24f, primary);
+                            Ring(64, 32, 20f, 23f, relicSunYel);
+                            Ring(64, 32, 13f, 16f, relicViolet);
+                            // Dark eclipse center hub
+                            DrawFilledCircle(tex, 64, 32, 10, new Color(0.06f, 0.02f, 0.10f));
+                            DrawFilledCircle(tex, 64, 32, 4, relicSunYel);
+                            // 4 protruding crescent glaive blades
+                            Line(64f, 54f, 80f, 60f, 3.5f, relicSunYel);
+                            Line(64f, 10f, 48f, 4f, 3.5f, relicSunYel);
+                            Line(86f, 32f, 104f, 22f, 4.0f, primaryHi);
+                            Line(42f, 32f, 24f, 42f, 4.0f, primaryHi);
+                            DrawFilledCircle(tex, 104, 22, 3, relicViolet);
+                            DrawFilledCircle(tex, 24, 42, 3, relicViolet);
+                        }
                         else if (id == "relic_voidkatana")
                         {
                             // Sonnenfinsternis-Sichel (Relic): Geschwungene Mond-Sichel mit Finsternis-Sonne
@@ -1539,6 +1634,16 @@
                             DrawFilledCircle(tex, 74, 27, 3, hazardYel);
                             FillRect(tex, 57, 45, 14, 7, steelLight);
                         }
+                        else if (id == "nade_contact")
+                        {
+                            // Orange-amber contact impact grenade w/ hazard yellow strike band & brass impact nose plunger
+                            DrawFilledCircle(tex, 64, 26, 17, primary);
+                            FillRect(tex, 47, 23, 34, 6, hazardYel);
+                            FillRect(tex, 51, 25, 26, 2, steelDark);
+                            DrawFilledCircle(tex, 64, 10, 5, brass);
+                            FillRect(tex, 56, 43, 16, 8, steelDark);
+                            FillRect(tex, 60, 49, 8, 5, brass);
+                        }
                         else
                         {
                             // Classic embossed pineapple frag grenade w/ spoon lever & pin
@@ -1616,6 +1721,42 @@
                             FillRect(tex, 34, 18, 60, 28, primary);
                             FillRect(tex, 34, 42, 60, 4, primaryHi);
                             FillRect(tex, 44, 25, 40, 14, glass);
+                        }
+                        break;
+
+                    case WeaponCategory.HandShield:
+                        customAccentHandled = true;
+                        if (id == "shield_steelplate")
+                        {
+                            // Heavy ballistic dark-steel plate oriented +X forward (symmetrical vertically for top-down holding)
+                            FillRect(tex, 38, 18, 12, 28, grip); // heavy rear handle brace
+                            FillRect(tex, 48, 3, 24, 58, steelDark); // outer thick armor edge
+                            FillRect(tex, 51, 5, 22, 54, primary); // solid gunmetal plate body
+                            FillRect(tex, 69, 6, 6, 52, steelLight); // hardened front strike bevel
+                            // Riveted bolts & tactical hazard stripes
+                            for (int ry = 9; ry <= 55; ry += 11)
+                                FillRect(tex, 54, ry, 4, 4, steelLight);
+                            FillRect(tex, 57, 13, 8, 10, hazardYel);
+                            FillRect(tex, 57, 41, 8, 10, hazardYel);
+                            FillRect(tex, 59, 16, 4, 4, steelDark);
+                            FillRect(tex, 59, 44, 4, 4, steelDark);
+                            FillRect(tex, 60, 26, 6, 12, steelDark); // reinforced center boss
+                        }
+                        else
+                        {
+                            // Einsatzschild: lighter curved tactical riot shield oriented +X forward w/ armored viewport slit
+                            FillRect(tex, 38, 14, 10, 10, grip); // upper rear grip
+                            FillRect(tex, 38, 40, 10, 10, grip); // lower rear grip
+                            FillRect(tex, 46, 5, 19, 54, steelDark);
+                            FillRect(tex, 49, 7, 17, 50, primary);
+                            // Forward curved wings
+                            FillRect(tex, 64, 5, 6, 11, primaryHi);
+                            FillRect(tex, 64, 48, 6, 11, primaryHi);
+                            FillRect(tex, 65, 14, 5, 36, primaryHi);
+                            // Central armored cyan visor slit
+                            FillRect(tex, 54, 19, 13, 26, steelDark);
+                            FillRect(tex, 57, 21, 9, 22, glass);
+                            FillRect(tex, 62, 23, 3, 18, Color.Lerp(glass, Color.white, 0.55f));
                         }
                         break;
                 }

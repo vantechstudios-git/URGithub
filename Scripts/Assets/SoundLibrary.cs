@@ -189,15 +189,23 @@ namespace CircleRoyale
             {
                 return def.id switch
                 {
-                    "relic_blackhole" => "shoot_launcher",
-                    "relic_phoenixlmg" => "shoot_flame",
-                    "relic_tempest" => "shoot_tesla",
-                    "relic_voidkatana" => "melee_swing",
+                    "relic_sunsniper" => "shoot_relic_sunsniper",
+                    "relic_blackhole" => "shoot_relic_blackhole",
+                    "relic_chronoar" => "shoot_relic_chronoar",
+                    "relic_hydraprism" => "shoot_relic_hydraprism",
+                    "relic_tempest" => "shoot_relic_tempest",
+                    "relic_phoenixlmg" => "shoot_relic_phoenixlmg",
+                    "relic_voidkatana" => "shoot_relic_voidkatana",
+                    "relic_siegebeam" => "shoot_relic_siegebeam",
+                    "relic_chakram" => "shoot_relic_chakram",
+                    "relic_meteor" => "shoot_relic_meteor",
+                    "relic_nova" => "shoot_relic_nova",
                     _ => "shoot_laser"
                 };
             }
             if (def.category == WeaponCategory.Flamethrower) return "shoot_flame";
             if (def.category == WeaponCategory.Placeable) return "place_shield";
+            if (def.category == WeaponCategory.HandShield) return "melee_swing";
             if (def.category == WeaponCategory.Grenade) return "throw_grenade";
             if (def.category == WeaponCategory.Melee) return def.id == "melee_chainsaw" ? "melee_chainsaw" : "melee_swing";
 
@@ -282,6 +290,18 @@ namespace CircleRoyale
                 "shoot_tesla" => CreateTeslaZap(key, 0.16f, 0.80f),
                 "shoot_laser" => CreateLaserPulse(key, 0.24f, 0.88f),
                 "shoot_cryo" => CreateCryoBurst(key, 0.16f, 0.76f),
+                "shoot_relic_sunsniper" => CreateRelicSunSniper(key, 0.44f, 0.96f),
+                "shoot_relic_blackhole" => CreateRelicSingularityLaunch(key, 0.48f, 0.96f),
+                "shoot_relic_chronoar" => CreateRelicChronoPulse(key, 0.15f, 0.86f),
+                "shoot_relic_hydraprism" => CreateRelicHydraPrism(key, 0.36f, 0.96f),
+                "shoot_relic_tempest" => CreateRelicTempestThunder(key, 0.30f, 0.94f),
+                "shoot_relic_phoenixlmg" => CreateRelicPhoenixRoar(key, 0.18f, 0.84f),
+                "shoot_relic_voidkatana" => CreateRelicVoidSlash(key, 0.26f, 0.90f),
+                "shoot_relic_siegebeam" => CreateRelicSiegeBeam(key, 0.58f, 1.00f),
+                "shoot_relic_chakram" => CreateRelicChakramSpin(key, 0.28f, 0.88f),
+                "shoot_relic_meteor" => CreateRelicMeteorCall(key, 0.38f, 0.88f),
+                "relic_meteor_impact" => CreateRelicMeteorImpact(key, 0.62f, 0.98f),
+                "shoot_relic_nova" => CreateRelicAegisNova(key, 0.42f, 0.96f),
                 "melee_swing" => CreateWhoosh(key, 0.11f, 520f, 200f, 0.36f),
                 "melee_chainsaw" => CreateChainsawBuzz(key, 0.11f, 0.46f),
                 "throw_grenade" => CreateWhoosh(key, 0.10f, 680f, 320f, 0.30f),
@@ -289,6 +309,7 @@ namespace CircleRoyale
                 "explosion" => CreateExplosion(key, 0.52f, 0.85f),
                 "hit_flesh" or "hitmarker" => CreateHitTick(key, 0.055f, 1380f, 0.38f),
                 "hit_shield" or "shield_hit" => CreateShieldPing(key, 0.075f, 1780f, 2200f, 0.40f),
+                "shield_block_metal" => CreateMetallicShieldBang(key, 0.28f, 0.92f),
                 "shield_break" => CreateShieldBreak(key, 0.24f, 0.54f),
                 "glass_break" => CreateShieldBreak(key, 0.21f, 0.50f),
                 "wall_break" => CreateRealisticGunshot(key, 0.24f, 105f, 34f, 0.70f, 0.76f, 0.16f, 0.68f),
@@ -593,6 +614,43 @@ namespace CircleRoyale
             return BuildClip(name, data, sr);
         }
 
+        private static AudioClip CreateMetallicShieldBang(string name, float dur, float gain)
+        {
+            int sr = 44100;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            System.Random rng = new System.Random(name.GetHashCode());
+            float hpPrev = 0f;
+            float thumpPh = 0f;
+
+            for (int i = 0; i < n; i++)
+            {
+                float s = i / (float)sr;
+                float raw = (float)(rng.NextDouble() * 2.0 - 1.0);
+                float hpNoise = raw - hpPrev * 0.78f;
+                hpPrev = raw;
+
+                // Sharp initial bullet-on-steel impact crack
+                float crack = hpNoise * Mathf.Exp(-s * 145f) * 1.15f;
+
+                // Heavy dull steel plate punch
+                float thumpHz = Mathf.Lerp(290f, 92f, Mathf.Clamp01(s * 26f));
+                thumpPh += 2f * Mathf.PI * thumpHz / sr;
+                float body = Mathf.Sin(thumpPh) * Mathf.Exp(-s * 34f) * 0.95f;
+
+                // Inharmonic metallic armor resonance (bell modes of hardened steel)
+                float ring = (Mathf.Sin(2f * Mathf.PI * 620f * s) * 0.52f
+                            + Mathf.Sin(2f * Mathf.PI * 1145f * s) * 0.42f
+                            + Mathf.Sin(2f * Mathf.PI * 1790f * s) * 0.28f
+                            + Mathf.Sin(2f * Mathf.PI * 2680f * s) * 0.16f) * Mathf.Exp(-s * 18.5f);
+
+                data[i] = crack + body + ring;
+            }
+
+            NormalizeAndTanh(data, 1.75f, gain);
+            return BuildClip(name, data, sr);
+        }
+
         private static AudioClip CreateShieldBreak(string name, float dur, float gain)
         {
             int sr = 22050;
@@ -754,6 +812,330 @@ namespace CircleRoyale
                 float sig = thump * 0.85f + crunch;
                 data[i] = Mathf.Clamp((float)System.Math.Tanh(sig * 1.3f) * gain, -0.95f, 0.95f);
             }
+            return BuildClip(name, data, sr);
+        }
+
+        private static void NormalizeAndTanh(float[] data, float drive, float gain)
+        {
+            float peak = 0.001f;
+            for (int i = 0; i < data.Length; i++)
+            {
+                float s = (float)System.Math.Tanh(data[i] * drive);
+                data[i] = s;
+                float a = Mathf.Abs(s);
+                if (a > peak) peak = a;
+            }
+            float norm = Mathf.Clamp(gain * 0.96f / peak, 0f, 1.45f);
+            for (int i = 0; i < data.Length; i++)
+                data[i] = Mathf.Clamp(data[i] * norm, -0.98f, 0.98f);
+        }
+
+        private static AudioClip CreateRelicSunSniper(string name, float dur, float gain)
+        {
+            int sr = 44100;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            System.Random rng = new System.Random(name.GetHashCode());
+            float beamPh = 0f, subPh = 0f, chimePh = 0f, lp = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                float tSec = i / (float)sr;
+                float t = (float)i / n;
+                float raw = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = Mathf.Lerp(lp, raw, 0.42f);
+
+                float subHz = Mathf.Lerp(150f, 38f, Mathf.Pow(t, 0.45f));
+                subPh += 2f * Mathf.PI * subHz / sr;
+                float sub = Mathf.Sin(subPh) * Mathf.Exp(-tSec * 12f) * 1.15f;
+
+                float beamHz = Mathf.Lerp(2800f, 360f, Mathf.Pow(t, 0.35f));
+                beamPh += 2f * Mathf.PI * beamHz / sr;
+                float beam = (Mathf.Sin(beamPh) * 0.6f + Mathf.Sin(beamPh * 1.5f) * 0.35f) * Mathf.Exp(-tSec * 6.5f);
+
+                chimePh += 2f * Mathf.PI * 1046.5f / sr;
+                float solarBell = (Mathf.Sin(chimePh) * 0.55f + Mathf.Sin(chimePh * 2f) * 0.25f) * Mathf.Exp(-tSec * 4.8f) * 0.45f;
+                float crack = lp * Mathf.Exp(-tSec * 22f) * 0.9f;
+                data[i] = sub + beam + solarBell + crack;
+            }
+            NormalizeAndTanh(data, 1.65f, gain);
+            return BuildClip(name, data, sr);
+        }
+
+        private static AudioClip CreateRelicSingularityLaunch(string name, float dur, float gain)
+        {
+            int sr = 44100;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            System.Random rng = new System.Random(name.GetHashCode());
+            float subPh = 0f, modPh = 0f, lp = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                float tSec = i / (float)sr;
+                float t = (float)i / n;
+                float raw = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = Mathf.Lerp(lp, raw, 0.14f);
+
+                // Warped gravitational bass drop
+                float wub = Mathf.Sin(tSec * 36f) * 14f;
+                float subHz = Mathf.Lerp(118f, 32f, Mathf.Pow(t, 0.55f)) + wub;
+                subPh += 2f * Mathf.PI * Mathf.Max(24f, subHz) / sr;
+                modPh += 2f * Mathf.PI * Mathf.Lerp(420f, 95f, t) / sr;
+                float voidCore = Mathf.Sin(subPh + Mathf.Sin(modPh) * 0.85f) * Mathf.Exp(-tSec * 4.5f);
+                float whoosh = lp * Mathf.Sin(Mathf.Clamp01(t * 2.2f) * Mathf.PI * 0.5f) * Mathf.Pow(1f - t, 1.2f) * 0.85f;
+                float implosion = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(180f, 780f, t) * tSec) * Mathf.Clamp01(t * 4f) * Mathf.Pow(1f - t, 1.8f) * 0.38f;
+                data[i] = voidCore * 1.15f + whoosh + implosion;
+            }
+            NormalizeAndTanh(data, 1.70f, gain);
+            return BuildClip(name, data, sr);
+        }
+
+        private static AudioClip CreateRelicChronoPulse(string name, float dur, float gain)
+        {
+            int sr = 44100;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            float p1 = 0f, p2 = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                float tSec = i / (float)sr;
+                float t = (float)i / n;
+                float env = Mathf.Exp(-tSec * 22f);
+                float f = t < 0.35f ? Mathf.Lerp(1650f, 880f, t / 0.35f) : Mathf.Lerp(880f, 320f, (t - 0.35f) / 0.65f);
+                p1 += 2f * Mathf.PI * f / sr;
+                p2 += 2f * Mathf.PI * Mathf.Lerp(220f, 72f, t) / sr;
+                float tick = Mathf.Sin(p1 + Mathf.Sin(p1 * 2.5f) * 0.5f) * 0.68f;
+                float punch = Mathf.Sin(p2) * Mathf.Exp(-tSec * 30f) * 0.90f;
+                data[i] = (tick + punch) * env;
+            }
+            NormalizeAndTanh(data, 1.55f, gain);
+            return BuildClip(name, data, sr);
+        }
+
+        private static AudioClip CreateRelicHydraPrism(string name, float dur, float gain)
+        {
+            int sr = 44100;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            System.Random rng = new System.Random(name.GetHashCode());
+            float subPh = 0f, lp = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                float tSec = i / (float)sr;
+                float t = (float)i / n;
+                float raw = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = Mathf.Lerp(lp, raw, 0.55f);
+
+                subPh += 2f * Mathf.PI * Mathf.Lerp(155f, 34f, Mathf.Clamp01(t * 2.8f)) / sr;
+                float boom = Mathf.Sin(subPh) * Mathf.Exp(-tSec * 16f) * 1.25f;
+                float scatter = lp * Mathf.Pow(1f - t, 1.9f) * 1.05f;
+                float prism = (Mathf.Sin(2f * Mathf.PI * 980f * tSec) * 0.34f
+                             + Mathf.Sin(2f * Mathf.PI * 1470f * tSec) * 0.28f
+                             + Mathf.Sin(2f * Mathf.PI * 2210f * tSec) * 0.20f) * Mathf.Exp(-tSec * 11f);
+                data[i] = boom + scatter + prism;
+            }
+            NormalizeAndTanh(data, 1.85f, gain);
+            return BuildClip(name, data, sr);
+        }
+
+        private static AudioClip CreateRelicTempestThunder(string name, float dur, float gain)
+        {
+            int sr = 44100;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            System.Random rng = new System.Random(name.GetHashCode());
+            float arcPh = 0f, bassPh = 0f, lp = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                float tSec = i / (float)sr;
+                float t = (float)i / n;
+                float raw = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = Mathf.Lerp(lp, raw, 0.35f);
+
+                float arcHz = Mathf.Lerp(1700f, 240f, Mathf.Pow(t, 0.5f)) + Mathf.Sin(tSec * 140f) * 260f;
+                arcPh += 2f * Mathf.PI * arcHz / sr;
+                bassPh += 2f * Mathf.PI * Mathf.Lerp(140f, 38f, t) / sr;
+                float crackle = Mathf.Sign(Mathf.Sin(arcPh)) * 0.45f * Mathf.Exp(-tSec * 9f);
+                float thunder = (Mathf.Sin(bassPh) * 0.8f + lp * 0.9f) * Mathf.Exp(-tSec * 6.5f);
+                data[i] = crackle + thunder;
+            }
+            NormalizeAndTanh(data, 1.75f, gain);
+            return BuildClip(name, data, sr);
+        }
+
+        private static AudioClip CreateRelicPhoenixRoar(string name, float dur, float gain)
+        {
+            int sr = 44100;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            System.Random rng = new System.Random(name.GetHashCode());
+            float lp1 = 0f, ph = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                float tSec = i / (float)sr;
+                float t = (float)i / n;
+                float raw = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp1 = Mathf.Lerp(lp1, raw, 0.24f);
+                ph += 2f * Mathf.PI * Mathf.Lerp(260f, 75f, t) / sr;
+                float punch = Mathf.Sin(ph) * Mathf.Exp(-tSec * 19f) * 0.90f;
+                float flare = (lp1 + (Mathf.Abs(raw) > 0.92f ? raw * 0.4f : 0f)) * Mathf.Pow(1f - t, 1.3f) * 0.85f;
+                data[i] = punch + flare;
+            }
+            NormalizeAndTanh(data, 1.60f, gain);
+            return BuildClip(name, data, sr);
+        }
+
+        private static AudioClip CreateRelicVoidSlash(string name, float dur, float gain)
+        {
+            int sr = 44100;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            System.Random rng = new System.Random(name.GetHashCode());
+            float ringPh = 0f, whooshLp = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                float tSec = i / (float)sr;
+                float t = (float)i / n;
+                float raw = (float)(rng.NextDouble() * 2.0 - 1.0);
+                whooshLp = Mathf.Lerp(whooshLp, raw, 0.28f);
+
+                float env = Mathf.Clamp01(t * 22f) * Mathf.Exp(-tSec * 8.5f);
+                ringPh += 2f * Mathf.PI * Mathf.Lerp(2150f, 680f, Mathf.Pow(t, 0.45f)) / sr;
+                float blade = (Mathf.Sin(ringPh) * 0.65f + Mathf.Sin(ringPh * 1.48f) * 0.35f) * env;
+                float slash = whooshLp * Mathf.Sin(Mathf.Clamp01(t * 1.4f) * Mathf.PI) * 0.85f;
+                float bass = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(170f, 52f, t) * tSec) * Mathf.Exp(-tSec * 15f) * 0.70f;
+                data[i] = blade + slash + bass;
+            }
+            NormalizeAndTanh(data, 1.60f, gain);
+            return BuildClip(name, data, sr);
+        }
+
+        private static AudioClip CreateRelicSiegeBeam(string name, float dur, float gain)
+        {
+            int sr = 44100;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            System.Random rng = new System.Random(name.GetHashCode());
+            float subPh = 0f, beamPh = 0f, sawPh = 0f, lp = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                float tSec = i / (float)sr;
+                float t = (float)i / n;
+                float raw = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = Mathf.Lerp(lp, raw, 0.32f);
+
+                // Monumental colossus sub impact
+                float subHz = Mathf.Lerp(105f, 28f, Mathf.Pow(t, 0.42f));
+                subPh += 2f * Mathf.PI * subHz / sr;
+                float sub = Mathf.Sin(subPh) * Mathf.Exp(-tSec * 5.2f) * 1.35f;
+
+                // Wide roaring plasma sweep
+                float beamHz = Mathf.Lerp(1450f, 190f, Mathf.Pow(t, 0.50f));
+                beamPh += 2f * Mathf.PI * beamHz / sr;
+                sawPh += 145f / sr;
+                if (sawPh >= 1f) sawPh -= 1f;
+                float saw = (sawPh * 2f - 1f) * 0.42f;
+                float plasma = (Mathf.Sin(beamPh) * 0.65f + saw) * Mathf.Exp(-tSec * 3.8f);
+
+                // Structural disintegration crackle
+                float blast = lp * Mathf.Exp(-tSec * 4.5f) * 0.95f;
+                data[i] = sub + plasma + blast;
+            }
+            NormalizeAndTanh(data, 1.95f, gain);
+            return BuildClip(name, data, sr);
+        }
+
+        private static AudioClip CreateRelicChakramSpin(string name, float dur, float gain)
+        {
+            int sr = 44100;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            System.Random rng = new System.Random(name.GetHashCode());
+            float ph = 0f, lp = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                float tSec = i / (float)sr;
+                float t = (float)i / n;
+                float raw = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = Mathf.Lerp(lp, raw, 0.36f);
+
+                float whirLfo = 0.65f + 0.35f * Mathf.Sin(tSec * 92f);
+                float freq = Mathf.Lerp(920f, 440f, t);
+                ph += 2f * Mathf.PI * freq / sr;
+                float bladeHum = (Mathf.Sin(ph) * 0.6f + Mathf.Sin(ph * 2.01f) * 0.32f) * whirLfo * Mathf.Pow(1f - t, 1.15f);
+                float airSlice = lp * whirLfo * Mathf.Pow(1f - t, 1.4f) * 0.55f;
+                float snap = Mathf.Sin(2f * Mathf.PI * 1760f * tSec) * Mathf.Exp(-tSec * 28f) * 0.48f;
+                data[i] = bladeHum + airSlice + snap;
+            }
+            NormalizeAndTanh(data, 1.55f, gain);
+            return BuildClip(name, data, sr);
+        }
+
+        private static AudioClip CreateRelicMeteorCall(string name, float dur, float gain)
+        {
+            int sr = 44100;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            float whistlePh = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                float tSec = i / (float)sr;
+                float t = (float)i / n;
+                float chime = (Mathf.Sin(2f * Mathf.PI * 880f * tSec) * 0.5f + Mathf.Sin(2f * Mathf.PI * 1318.5f * tSec) * 0.35f) * Mathf.Exp(-tSec * 9f);
+                float descentHz = Mathf.Lerp(980f, 210f, t * t);
+                whistlePh += 2f * Mathf.PI * descentHz / sr;
+                float whistle = Mathf.Sin(whistlePh) * Mathf.Sin(t * Mathf.PI) * 0.65f;
+                data[i] = chime + whistle;
+            }
+            NormalizeAndTanh(data, 1.45f, gain);
+            return BuildClip(name, data, sr);
+        }
+
+        private static AudioClip CreateRelicMeteorImpact(string name, float dur, float gain)
+        {
+            int sr = 44100;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            System.Random rng = new System.Random(name.GetHashCode());
+            float subPh = 0f, lp = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                float tSec = i / (float)sr;
+                float t = (float)i / n;
+                float raw = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = Mathf.Lerp(lp, raw, 0.22f);
+
+                subPh += 2f * Mathf.PI * Mathf.Lerp(112f, 26f, Mathf.Pow(t, 0.45f)) / sr;
+                float sub = Mathf.Sin(subPh) * Mathf.Exp(-tSec * 4.5f) * 1.35f;
+                float rumble = lp * Mathf.Pow(1f - t, 1.25f) * 1.05f;
+                float shards = (Mathf.Sin(2f * Mathf.PI * 1380f * tSec) + Mathf.Sin(2f * Mathf.PI * 1940f * tSec)) * Mathf.Exp(-tSec * 12f) * 0.28f;
+                data[i] = sub + rumble + shards;
+            }
+            NormalizeAndTanh(data, 1.90f, gain);
+            return BuildClip(name, data, sr);
+        }
+
+        private static AudioClip CreateRelicAegisNova(string name, float dur, float gain)
+        {
+            int sr = 44100;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            System.Random rng = new System.Random(name.GetHashCode());
+            float sweepPh = 0f, subPh = 0f, lp = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                float tSec = i / (float)sr;
+                float t = (float)i / n;
+                float raw = (float)(rng.NextDouble() * 2.0 - 1.0);
+                lp = Mathf.Lerp(lp, raw, 0.30f);
+
+                subPh += 2f * Mathf.PI * Mathf.Lerp(130f, 36f, t) / sr;
+                sweepPh += 2f * Mathf.PI * Mathf.Lerp(320f, 1180f, Mathf.Pow(t, 0.45f)) / sr;
+                float domeBoom = Mathf.Sin(subPh) * Mathf.Exp(-tSec * 7.5f) * 1.10f;
+                float pulseRing = (Mathf.Sin(sweepPh) * 0.55f + Mathf.Sin(sweepPh * 1.5f) * 0.28f) * Mathf.Exp(-tSec * 5.5f);
+                float wind = lp * Mathf.Sin(Mathf.Clamp01(t * 1.3f) * Mathf.PI) * 0.72f;
+                data[i] = domeBoom + pulseRing + wind;
+            }
+            NormalizeAndTanh(data, 1.70f, gain);
             return BuildClip(name, data, sr);
         }
 

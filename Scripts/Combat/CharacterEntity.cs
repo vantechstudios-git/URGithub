@@ -41,6 +41,7 @@ namespace CircleRoyale
         public int ChestsOpened { get; set; }
         public CharacterEntity LastKiller { get; private set; }
         public Vector2 AimDirection { get; set; } = Vector2.right;
+        public float DesiredAimDistance { get; set; } = 12f;
 
         // Roguelike Kill-Milestone Augments (every 4 kills)
         public readonly Dictionary<AugmentId, int> Augments = new Dictionary<AugmentId, int>();
@@ -246,7 +247,7 @@ namespace CircleRoyale
                     var sl = Inventory.slots[s];
                     if (sl == null || sl.IsEmpty || sl.itemType != SlotItemType.Weapon) continue;
                     var wDef = WeaponDatabase.Instance != null ? WeaponDatabase.Instance.GetWeapon(sl.itemId) : null;
-                    if (wDef == null || wDef.isRelic || wDef.ammoType == AmmoType.None || wDef.ammoType == AmmoType.Consumable) continue;
+                    if (wDef == null || wDef.UsesPercentageDurability || wDef.ammoType == AmmoType.None || wDef.ammoType == AmmoType.Consumable) continue;
                     int cap = GetEffectiveMagSize(wDef);
                     if (sl.ammoInMag < cap)
                     {
@@ -1916,6 +1917,22 @@ namespace CircleRoyale
             _weaponSr.enabled = _isVisibleToLocalPlayer && !IsDowned;
             _weaponSr.sprite = ProceduralAssetFactory.GetDetailedWeaponSprite(def.category, def);
             _weaponSr.color = Color.white;
+            if (def.category == WeaponCategory.HandShield)
+            {
+                float shieldScale = def.id == "shield_steelplate" ? 1.54f : 1.38f;
+                _weaponBaseLocalScale = new Vector3(shieldScale, shieldScale, 1f);
+                _weaponSr.transform.localScale = _weaponBaseLocalScale;
+                _weaponBaseLocalPos = new Vector3(0.56f, 0f, 0f);
+                _weaponSr.transform.localPosition = _weaponBaseLocalPos;
+                _weaponSr.transform.localRotation = Quaternion.identity;
+
+                _handRightBaseLocalPos = new Vector3(0.36f, -0.17f, 0f);
+                _handLeftBaseLocalPos = new Vector3(0.36f, 0.17f, 0f);
+                if (_handRightSr != null) _handRightSr.transform.localPosition = _handRightBaseLocalPos;
+                if (_handLeftSr != null) _handLeftSr.transform.localPosition = _handLeftBaseLocalPos;
+                return;
+            }
+
             float scale = Mathf.Clamp(0.65f + def.barrelLength * 0.42f, 0.70f, 1.25f);
             _weaponBaseLocalScale = new Vector3(scale, scale, 1f);
             _weaponSr.transform.localScale = _weaponBaseLocalScale;
@@ -2191,6 +2208,7 @@ namespace CircleRoyale
             return category switch
             {
                 WeaponCategory.Melee or WeaponCategory.Pistol or WeaponCategory.Grenade or WeaponCategory.Placeable => 0.16f,
+                WeaponCategory.HandShield => 0.24f,
                 WeaponCategory.AutoPistol or WeaponCategory.HeavyPistol or WeaponCategory.SMG => 0.26f,
                 WeaponCategory.Shotgun or WeaponCategory.AssaultRifle or WeaponCategory.SingleShotRifle => 0.36f,
                 WeaponCategory.DMR or WeaponCategory.Flamethrower or WeaponCategory.GrenadeLauncher => 0.45f,
@@ -2269,7 +2287,7 @@ namespace CircleRoyale
 
         private void FireWeapon(WeaponDefinition def, ItemSlot slot)
         {
-            if (def.isRelic && slot.ammoInMag <= 0)
+            if (def.UsesPercentageDurability && slot.ammoInMag <= 0)
             {
                 if (IsHumanPlayer && Time.time - _lastEmptyClickTime > 0.28f)
                 {
@@ -2297,6 +2315,8 @@ namespace CircleRoyale
             _nextFireTime = Time.time + (1f / Mathf.Max(0.1f, effRate));
             ExecuteSingleShot(def, slot);
         }
+
+        public void ConsumeRelicEnergyPublic(WeaponDefinition def, ItemSlot slot) => ConsumeRelicEnergy(def, slot);
 
         private void ConsumeRelicEnergy(WeaponDefinition def, ItemSlot slot)
         {
@@ -2343,7 +2363,26 @@ namespace CircleRoyale
         {
             CancelActiveAction();
 
-            if (def.fireMode == WeaponFireMode.MeleeSwing || def.category == WeaponCategory.Melee)
+            if (RelicWeaponSystem.IsCustomRelicHandled(def.id))
+            {
+                if (slot.ammoInMag <= 0) return;
+                ShotsFired++;
+                LastFireTime = Time.time;
+
+                float rDmgMult = RarityUtility.GetDamageMultiplier(slot.rarity) * (1f + 0.05f * GetAugmentRank(AugmentId.HollowPoint));
+                float rStructMult = 1f + 0.20f * GetAugmentRank(AugmentId.Breacher);
+                float rKbMult = 1f + 0.20f * GetAugmentRank(AugmentId.HeavyImpact);
+                Vector2 rAimDir = AimDirection.normalized;
+                float rMuzzleDist = 0.55f + def.barrelLength * 0.5f;
+                Vector2 rMuzzlePos = (Vector2)transform.position + rAimDir * rMuzzleDist;
+                _weaponRecoilOffset = def.id == "relic_siegebeam" ? 0.28f : 0.14f;
+
+                if (RelicWeaponSystem.TryExecuteRelic(this, def, slot, slot.rarity, rMuzzlePos, rAimDir, isVisualOnly: false, rDmgMult, rStructMult, rKbMult, notifyBots: false))
+                    return;
+            }
+
+            if (def.fireMode == WeaponFireMode.MeleeSwing || def.fireMode == WeaponFireMode.ShieldBash ||
+                def.category == WeaponCategory.Melee || def.category == WeaponCategory.HandShield)
             {
                 PerformMeleeSwing(def, slot);
                 return;
@@ -2360,7 +2399,7 @@ namespace CircleRoyale
                 if (slot.stackCount <= 0) return;
                 slot.stackCount--;
                 Vector2 muzzle = (Vector2)transform.position + AimDirection.normalized * 0.65f;
-                Projectile.SpawnGrenade(this, muzzle, AimDirection, def.projectileSpeed, def.baseDamage, def.fuseTime, def.explosionRadius, def.knockbackForce, def.structureDamageMultiplier, def.selfDamageFactor, def.grenadeEffect, def.specialEffect, def.specialPower);
+                Projectile.SpawnGrenade(this, muzzle, AimDirection, def.projectileSpeed, def.baseDamage, def.fuseTime, def.explosionRadius, def.knockbackForce, def.structureDamageMultiplier, def.selfDamageFactor, def.grenadeEffect, def.specialEffect, def.specialPower, isVisualOnly: false, detonateOnImpact: def.detonateOnImpact);
 #if UNITY_RELAY_ENABLED
                 if (RelayMatchSync.Instance != null && NetworkSessionManager.Instance != null && NetworkSessionManager.Instance.Role != NetSessionRole.Offline &&
                     GameManager.Instance != null && !GameManager.Instance.IsLobbyDemo)
@@ -2447,7 +2486,7 @@ namespace CircleRoyale
             for (int i = 0; i < pellets; i++)
             {
                 float spread = isHydra && pellets > 1
-                    ? Mathf.Lerp(-16f, 16f, i / (float)(pellets - 1)) + Random.Range(-1.5f, 1.5f)
+                    ? Mathf.Lerp(-15f, 15f, i / (float)(pellets - 1)) + Random.Range(-1.5f, 1.5f)
                     : Random.Range(-effectiveSpread, effectiveSpread);
                 Vector2 dir = Quaternion.Euler(0, 0, spread) * AimDirection.normalized;
                 Vector2 spawnOrigin = isAkimboShot
@@ -2461,7 +2500,7 @@ namespace CircleRoyale
                 }
                 else if (def.category == WeaponCategory.GrenadeLauncher)
                 {
-                    Projectile.SpawnGrenade(this, spawnOrigin, dir, def.projectileSpeed * speedMult, dmg * expMult, def.fuseTime, def.explosionRadius * expMult, kbForce, structMult, def.selfDamageFactor, def.grenadeEffect, def.specialEffect, def.specialPower);
+                    Projectile.SpawnGrenade(this, spawnOrigin, dir, def.projectileSpeed * speedMult, dmg * expMult, def.fuseTime, def.explosionRadius * expMult, kbForce, structMult, def.selfDamageFactor, def.grenadeEffect, def.specialEffect, def.specialPower, isVisualOnly: false, detonateOnImpact: def.detonateOnImpact);
                 }
                 else
                 {
@@ -2528,6 +2567,12 @@ namespace CircleRoyale
         {
             if (!IsAlive || def == null) return;
             AimDirection = aimDir.sqrMagnitude > 0.001f ? aimDir.normalized : AimDirection;
+            if (RelicWeaponSystem.IsCustomRelicHandled(def.id))
+            {
+                _weaponRecoilOffset = def.id == "relic_siegebeam" ? 0.28f : 0.14f;
+                if (RelicWeaponSystem.TryExecuteRelic(this, def, null, rarity, muzzlePos, AimDirection, isVisualOnly: true, 1f, 1f, 1f, notifyBots))
+                    return;
+            }
             float dmg = isVisualOnly ? 0f : def.baseDamage * RarityUtility.GetDamageMultiplier(rarity);
             Color bulletCol = def.accentColor.a > 0.1f
                 ? def.accentColor
@@ -2550,13 +2595,13 @@ namespace CircleRoyale
             {
                 if (def.ammoType == AmmoType.Consumable)
                 {
-                    Projectile.SpawnGrenade(this, muzzlePos, AimDirection.normalized, def.projectileSpeed, dmg, def.fuseTime, def.explosionRadius, def.knockbackForce, def.structureDamageMultiplier, def.selfDamageFactor, def.grenadeEffect, def.specialEffect, def.specialPower, isVisualOnly);
+                    Projectile.SpawnGrenade(this, muzzlePos, AimDirection.normalized, def.projectileSpeed, dmg, def.fuseTime, def.explosionRadius, def.knockbackForce, def.structureDamageMultiplier, def.selfDamageFactor, def.grenadeEffect, def.specialEffect, def.specialPower, isVisualOnly, def.detonateOnImpact);
                     SoundLibrary.PlaySpatial("throw_grenade", muzzlePos, 16f, 0.40f, 0.08f);
                     if (notifyBots) GameManager.Instance?.NotifyGunfire(transform.position, 18f, this);
                     return;
                 }
 
-                if (def.category == WeaponCategory.Melee)
+                if (def.category == WeaponCategory.Melee || def.category == WeaponCategory.HandShield)
                 {
                     if (def.id == "relic_voidkatana")
                     {
@@ -2567,7 +2612,8 @@ namespace CircleRoyale
                             Projectile.SpawnBullet(this, muzzlePos, wDir, def.projectileSpeed, dmg * 0.65f, 12.0f, def.knockbackForce, def.structureDamageMultiplier, new Color(1.0f, 0.72f, 0.16f), 1.6f, 2.8f, def.specialEffect, def.specialPower, def.pierceCount, isVisualOnly, 1f, 1f, _tracerIndex, pierceWalls: true, isRelicShot: true, relicId: def.id);
                         }
                     }
-                    SoundLibrary.PlaySpatial("melee_swing", muzzlePos, 14f, 0.42f, 0.08f);
+                    _weaponRecoilOffset = def.category == WeaponCategory.HandShield ? -0.28f : -0.22f;
+                    SoundLibrary.PlaySpatial(SoundLibrary.GetWeaponSoundKey(def), muzzlePos, 16f, 0.48f, 0.08f);
                     if (notifyBots) GameManager.Instance?.NotifyGunfire(transform.position, def.noiseRadius, this);
                     return;
                 }
@@ -2576,7 +2622,7 @@ namespace CircleRoyale
                 for (int i = 0; i < pellets; i++)
                 {
                     float spread = isHydra && pellets > 1
-                        ? Mathf.Lerp(-16f, 16f, i / (float)(pellets - 1)) + Random.Range(-1.5f, 1.5f)
+                        ? Mathf.Lerp(-15f, 15f, i / (float)(pellets - 1)) + Random.Range(-1.5f, 1.5f)
                         : Random.Range(-def.spreadDegrees, def.spreadDegrees);
                     Vector2 dir = Quaternion.Euler(0, 0, spread) * AimDirection.normalized;
                     Vector2 spawnOrigin = isAkimboShot
@@ -2586,7 +2632,7 @@ namespace CircleRoyale
                     if (def.category == WeaponCategory.RocketLauncher)
                         Projectile.SpawnRocket(this, spawnOrigin, dir, def.projectileSpeed, dmg, def.range, def.explosionRadius, def.knockbackForce, def.structureDamageMultiplier, def.selfDamageFactor, def.specialEffect, def.specialPower, def.accentColor, isVisualOnly, isRelicShot: def.isRelic);
                     else if (def.category == WeaponCategory.GrenadeLauncher)
-                        Projectile.SpawnGrenade(this, spawnOrigin, dir, def.projectileSpeed, dmg, def.fuseTime, def.explosionRadius, def.knockbackForce, def.structureDamageMultiplier, def.selfDamageFactor, def.grenadeEffect, def.specialEffect, def.specialPower, isVisualOnly);
+                        Projectile.SpawnGrenade(this, spawnOrigin, dir, def.projectileSpeed, dmg, def.fuseTime, def.explosionRadius, def.knockbackForce, def.structureDamageMultiplier, def.selfDamageFactor, def.grenadeEffect, def.specialEffect, def.specialPower, isVisualOnly, def.detonateOnImpact);
                     else
                         Projectile.SpawnBullet(this, spawnOrigin, dir, def.projectileSpeed, dmg, def.range, def.knockbackForce, def.structureDamageMultiplier, bulletCol, lenScale, widScale, def.specialEffect, def.specialPower, def.pierceCount, isVisualOnly, def.damageDropoffStartRatio, def.minDamageAtMaxRange, _tracerIndex, pierceWalls: def.pierceWalls, isRelicShot: def.isRelic, relicId: def.isRelic ? def.id : null, helicalSign: helicalSign);
                 }
@@ -2659,11 +2705,12 @@ namespace CircleRoyale
 
             bool isChainsaw = def.id == "melee_chainsaw";
             bool isVoidKatana = def.id == "relic_voidkatana";
+            bool isShieldBash = def.category == WeaponCategory.HandShield;
             ItemRarity usedRarity = slot != null ? slot.rarity : Inventory.ActiveSlot.rarity;
             float dmg = def.baseDamage * RarityUtility.GetDamageMultiplier(usedRarity) * (1f + 0.05f * GetAugmentRank(AugmentId.HollowPoint));
             Vector2 origin = transform.position;
             Vector2 aim = AimDirection.normalized;
-            _weaponRecoilOffset = isChainsaw ? Random.Range(-0.10f, -0.02f) : -0.22f;
+            _weaponRecoilOffset = isShieldBash ? -0.30f : (isChainsaw ? Random.Range(-0.10f, -0.02f) : -0.22f);
 
             if (isVoidKatana)
             {
@@ -2672,18 +2719,18 @@ namespace CircleRoyale
                     EliminationRingAnim.Spawn(origin, new Color(0.72f, 0.26f, 1.0f), 0.25f, 1.4f, 0.22f);
             }
 
-            // Slash / Saw VFX
+            // Slash / Saw / Shield Bash VFX
             GameObject slash = new GameObject("MeleeSlash");
             slash.transform.position = origin + aim * (def.range * (isChainsaw ? 0.56f : 0.5f));
             slash.transform.rotation = Quaternion.Euler(0, 0, Mathf.Atan2(aim.y, aim.x) * Mathf.Rad2Deg);
             slash.transform.localScale = isChainsaw
                 ? new Vector3(def.range * 0.55f, def.range * 0.42f, 1f)
-                : new Vector3(def.range * 0.7f, def.range * 0.9f, 1f);
+                : (isShieldBash ? new Vector3(def.range * 0.62f, def.range * 0.85f, 1f) : new Vector3(def.range * 0.7f, def.range * 0.9f, 1f));
             var sr = slash.AddComponent<SpriteRenderer>();
             sr.sprite = ProceduralAssetFactory.SoftGlowSprite;
             sr.color = isVoidKatana
                 ? new Color(1.0f, 0.58f, 0.14f, 0.78f)
-                : (isChainsaw ? new Color(1f, 0.72f, 0.25f, 0.50f) : new Color(1f, 1f, 1f, 0.65f));
+                : (isShieldBash ? new Color(0.78f, 0.88f, 0.98f, 0.52f) : (isChainsaw ? new Color(1f, 0.72f, 0.25f, 0.50f) : new Color(1f, 1f, 1f, 0.65f)));
             sr.sortingOrder = 22;
             Destroy(slash, isChainsaw ? 0.08f : 0.12f);
 
@@ -2703,20 +2750,28 @@ namespace CircleRoyale
                     if (IsClientSession && IsHumanPlayer && RelayMatchSync.Instance != null)
                     {
                         RelayMatchSync.Instance.ReportClientHitServerRpc(CombatantIndex, ce.CombatantIndex, origin, aim, LagCompensationSystem.GetSyncTime(), dmg, def.range, def.knockbackForce, (byte)def.specialEffect, def.specialPower, isExplosion: false);
-                        ShotsHit++;
-                        DamageDealt += dmg;
-                        bool pureShield = ce.Shield > 0.5f || ce.Overshield > 0.5f;
-                        SoundLibrary.Play2D(pureShield ? "hit_shield" : "hit_flesh", 0.56f, 0.05f);
-                        GameManager.Instance?.UI?.TriggerHitmarker(pureShield, false, false);
-                        FloatingDamagePopup.Spawn((Vector2)ce.transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(dmg), pureShield ? new Color(0.95f, 0.38f, 0.78f) : Color.white, false);
+                        bool visBlocked = ce.TryBlockIncomingAttack(origin, dmg, false, this, isVisualOnly: true, out _);
+                        if (!visBlocked)
+                        {
+                            ShotsHit++;
+                            DamageDealt += dmg;
+                            bool pureShield = ce.Shield > 0.5f || ce.Overshield > 0.5f;
+                            SoundLibrary.Play2D(pureShield ? "hit_shield" : "hit_flesh", 0.56f, 0.05f);
+                            GameManager.Instance?.UI?.TriggerHitmarker(pureShield, false, false);
+                            FloatingDamagePopup.Spawn((Vector2)ce.transform.position + new Vector2(Random.Range(-0.25f, 0.25f), 0.75f), Mathf.RoundToInt(dmg), pureShield ? new Color(0.95f, 0.38f, 0.78f) : Color.white, false);
+                        }
                     }
                     else
 #endif
                     if (!IsClientSession)
                     {
-                        ce.TakeDamage(dmg, this, toTarget * def.knockbackForce, false);
-                        if (isVoidKatana)
-                            HealFromLifesteal(5f, overflowToShield: true);
+                        bool blocked = ce.TryBlockIncomingAttack(origin, dmg, false, this, isVisualOnly: false, out float bleedDmg);
+                        if (!blocked || bleedDmg > 0.5f)
+                        {
+                            ce.TakeDamage(blocked ? bleedDmg : dmg, this, toTarget * def.knockbackForce, false);
+                            if (isVoidKatana && !blocked)
+                                HealFromLifesteal(5f, overflowToShield: true);
+                        }
                     }
                 }
 
@@ -2750,12 +2805,14 @@ namespace CircleRoyale
 #endif
             }
 
-            if (isChainsaw && hitAnything && (_isVisibleToLocalPlayer || IsHumanPlayer))
-                Projectile.SpawnImpactSparks(origin + aim * 1.15f, -aim, new Color(1f, 0.78f, 0.25f), 4);
+            if ((isChainsaw || (isShieldBash && hitAnything)) && (_isVisibleToLocalPlayer || IsHumanPlayer))
+                Projectile.SpawnImpactSparks(origin + aim * (isShieldBash ? 0.85f : 1.15f), -aim, isShieldBash ? new Color(0.95f, 0.92f, 0.75f) : new Color(1f, 0.78f, 0.25f), isShieldBash ? 6 : 4);
 
-            string snd = isChainsaw ? "melee_chainsaw" : "melee_swing";
-            if (IsHumanPlayer) SoundLibrary.Play2D(snd, isChainsaw ? 0.44f : 0.55f, 0.06f);
-            else SoundLibrary.PlaySpatial(snd, transform.position, isChainsaw ? 18f : 12f, 0.38f, 0.08f);
+            string snd = def.isRelic
+                ? SoundLibrary.GetWeaponSoundKey(def)
+                : (isShieldBash ? (hitAnything ? "shield_block_metal" : "melee_swing") : (isChainsaw ? "melee_chainsaw" : "melee_swing"));
+            if (IsHumanPlayer) SoundLibrary.Play2D(snd, def.isRelic ? 0.85f : (isShieldBash && hitAnything ? 0.72f : (isChainsaw ? 0.44f : 0.55f)), 0.06f);
+            else SoundLibrary.PlaySpatial(snd, transform.position, def.isRelic ? 22f : (isChainsaw || isShieldBash ? 18f : 12f), def.isRelic ? 0.65f : (isShieldBash && hitAnything ? 0.54f : 0.38f), 0.08f);
 
             if (def.isRelic && slot != null)
                 ConsumeRelicEnergy(def, slot);
@@ -3123,6 +3180,159 @@ namespace CircleRoyale
             if (_lastDirectAttacker == null || _lastDirectAttacker == this || IsSameTeam(_lastDirectAttacker))
                 return null;
             return (Time.time - _lastDirectDamageTime) <= windowSeconds ? _lastDirectAttacker : null;
+        }
+
+        private string _remoteShieldWeaponId;
+        private float _remoteShieldPoolHp;
+
+        public bool TryGetActiveHeldShield(out WeaponDefinition shieldDef, out ItemSlot slot, out ItemRarity rarity)
+        {
+            shieldDef = null;
+            slot = null;
+            rarity = ItemRarity.Common;
+            if (!IsAlive || IsDowned || IsDropping || IsHealing || IsReloading) return false;
+
+            bool useLocalInventory = IsHumanPlayer || (!IsClientSession && !IsRemoteHuman);
+            if (useLocalInventory && Inventory != null && !Inventory.ActiveSlot.IsEmpty)
+            {
+                if (Inventory.ActiveSlot.itemType != SlotItemType.Weapon) return false;
+                var def = WeaponDatabase.Instance != null ? WeaponDatabase.Instance.GetWeapon(Inventory.ActiveSlot.itemId) : null;
+                if (def != null && def.category == WeaponCategory.HandShield && Inventory.ActiveSlot.ammoInMag > 0)
+                {
+                    shieldDef = def;
+                    slot = Inventory.ActiveSlot;
+                    rarity = slot.rarity;
+                    return true;
+                }
+                return false;
+            }
+
+            if (!IsHumanPlayer && !string.IsNullOrEmpty(_lastRemoteWeaponId))
+            {
+                var rDef = WeaponDatabase.Instance != null ? WeaponDatabase.Instance.GetWeapon(_lastRemoteWeaponId) : null;
+                if (rDef != null && rDef.category == WeaponCategory.HandShield)
+                {
+                    shieldDef = rDef;
+                    rarity = ItemRarity.Uncommon;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public bool TryBlockIncomingAttack(Vector2 incomingOrigin, float rawDamage, bool isExplosion, CharacterEntity attacker, bool isVisualOnly, out float bleedThroughDamage)
+        {
+            bleedThroughDamage = 0f;
+            if (!TryGetActiveHeldShield(out var def, out var slot, out var rarity))
+                return false;
+
+            Vector2 toIncoming = incomingOrigin - (Vector2)transform.position;
+            if (toIncoming.sqrMagnitude < 0.0004f)
+                return false;
+
+            Vector2 aimDir = AimDirection.sqrMagnitude > 0.001f ? AimDirection.normalized : Vector2.right;
+            float angle = Vector2.Angle(aimDir, toIncoming.normalized);
+            if (angle > def.shieldBlockArcDegrees * 0.5f)
+                return false;
+
+            Vector2 shieldFacePos = (Vector2)transform.position + aimDir * 0.56f;
+            Vector2 outNormal = toIncoming.normalized;
+
+            if (_isVisibleToLocalPlayer || IsHumanPlayer || (attacker != null && attacker.IsHumanPlayer))
+            {
+                Projectile.SpawnImpactSparks(shieldFacePos, outNormal, new Color(0.95f, 0.96f, 1.0f), isExplosion ? 10 : 6);
+                Projectile.SpawnImpactSparks(shieldFacePos, outNormal, new Color(1.0f, 0.78f, 0.25f), isExplosion ? 6 : 4);
+                _weaponRecoilOffset = isExplosion ? 0.16f : 0.08f;
+
+                if (IsHumanPlayer || (attacker != null && attacker.IsHumanPlayer))
+                    SoundLibrary.Play2D("shield_block_metal", isExplosion ? 0.88f : 0.76f, 0.06f);
+                else
+                    SoundLibrary.PlaySpatial("shield_block_metal", shieldFacePos, 24f, isExplosion ? 0.78f : 0.64f, 0.07f);
+            }
+
+            if (attacker != null && attacker.IsHumanPlayer)
+                GameManager.Instance?.UI?.TriggerHitmarker(true, false, false);
+
+            if (isVisualOnly)
+                return true;
+
+            _knockbackVel += (-outNormal) * (isExplosion ? 2.6f : 0.85f);
+
+            if (GameManager.Instance != null && GameManager.Instance.IsShootingRange)
+            {
+                if (slot != null)
+                {
+                    slot.relicCharge = 100f;
+                    slot.ammoInMag = 100;
+                }
+                return true;
+            }
+
+            float rarScale = Mathf.Lerp(0.92f, 1.32f, (int)rarity / 5f);
+            float maxPool = Mathf.Max(20f, def.shieldDurabilityPool * rarScale);
+            float dmgMult = isExplosion ? Mathf.Max(1.0f, def.shieldExplosionDamageMultiplier) : 1.0f;
+            float effectiveShieldDmg = Mathf.Max(1f, rawDamage) * dmgMult;
+
+            if (slot != null)
+            {
+                if (slot.relicCharge <= 0.01f)
+                    slot.relicCharge = Mathf.Clamp(slot.ammoInMag <= 0 ? 100 : slot.ammoInMag, 1, 100);
+
+                float currentPoolHp = (slot.relicCharge / 100f) * maxPool;
+                if (effectiveShieldDmg >= currentPoolHp)
+                {
+                    string brokenName = def.displayName;
+                    float excessShieldDmg = effectiveShieldDmg - currentPoolHp;
+                    if (isExplosion && excessShieldDmg > 1f)
+                        bleedThroughDamage = (excessShieldDmg / dmgMult) * 0.85f;
+
+                    slot.Clear();
+                    if (_isVisibleToLocalPlayer || IsHumanPlayer)
+                    {
+                        EliminationRingAnim.Spawn(shieldFacePos, new Color(0.86f, 0.88f, 0.94f), 0.25f, 1.8f, 0.26f);
+                        Projectile.SpawnImpactSparks(shieldFacePos, outNormal, new Color(1.0f, 0.62f, 0.20f), 10);
+                    }
+                    if (IsHumanPlayer)
+                    {
+                        SoundLibrary.Play2D("shield_break", 0.75f, 0.05f);
+                        GameManager.Instance?.UI?.PushKillFeed($"{brokenName} zerbrochen (0%)!");
+                    }
+                    else
+                    {
+                        SoundLibrary.PlaySpatial("shield_break", shieldFacePos, 20f, 0.56f, 0.06f);
+                    }
+                    Inventory.NotifyChanged();
+                    RefreshEquippedVisual();
+                }
+                else
+                {
+                    float remainingPoolHp = currentPoolHp - effectiveShieldDmg;
+                    slot.relicCharge = Mathf.Clamp((remainingPoolHp / maxPool) * 100f, 0.5f, 100f);
+                    slot.ammoInMag = Mathf.Clamp(Mathf.CeilToInt(slot.relicCharge), 1, 100);
+                    Inventory.NotifyChanged();
+                }
+            }
+            else
+            {
+                if (_remoteShieldWeaponId != def.id || _remoteShieldPoolHp <= 0f)
+                {
+                    _remoteShieldWeaponId = def.id;
+                    _remoteShieldPoolHp = maxPool;
+                }
+                _remoteShieldPoolHp -= effectiveShieldDmg;
+                if (_remoteShieldPoolHp <= 0f)
+                {
+                    float excess = -_remoteShieldPoolHp;
+                    _remoteShieldPoolHp = 0f;
+                    if (isExplosion && excess > 1f)
+                        bleedThroughDamage = (excess / dmgMult) * 0.85f;
+                    _lastRemoteWeaponId = null;
+                    if (_weaponSr != null && !_netHealing) _weaponSr.enabled = false;
+                    SoundLibrary.PlaySpatial("shield_break", shieldFacePos, 20f, 0.56f, 0.06f);
+                }
+            }
+
+            return true;
         }
 
         public void TakeDamage(float amount, CharacterEntity attacker, Vector2 knockback, bool isStormDamage, bool isDotTick = false)
@@ -3786,8 +3996,15 @@ namespace CircleRoyale
 
         public void SetRemoteWeaponVisual(string weaponId)
         {
-            if (IsHumanPlayer || string.IsNullOrEmpty(weaponId) || weaponId == _lastRemoteWeaponId) return;
+            if (IsHumanPlayer || weaponId == _lastRemoteWeaponId) return;
             _lastRemoteWeaponId = weaponId;
+            if (string.IsNullOrEmpty(weaponId))
+            {
+                _remoteShieldWeaponId = null;
+                _remoteShieldPoolHp = 0f;
+                if (_weaponSr != null && !_netHealing) _weaponSr.enabled = false;
+                return;
+            }
             if (!_netHealing && !IsDowned)
             {
                 var wDef = WeaponDatabase.Instance.GetWeapon(weaponId);
@@ -3910,10 +4127,16 @@ namespace CircleRoyale
                 }
             }
 
-            if (!IsHumanPlayer && !string.IsNullOrEmpty(weaponId) && weaponId != _lastRemoteWeaponId)
+            if (!IsHumanPlayer && weaponId != _lastRemoteWeaponId)
             {
                 _lastRemoteWeaponId = weaponId;
-                if (!_netHealing && !IsDowned)
+                if (string.IsNullOrEmpty(weaponId))
+                {
+                    _remoteShieldWeaponId = null;
+                    _remoteShieldPoolHp = 0f;
+                    if (_weaponSr != null && !_netHealing) _weaponSr.enabled = false;
+                }
+                else if (!_netHealing && !IsDowned)
                 {
                     var wDef = WeaponDatabase.Instance.GetWeapon(weaponId);
                     if (wDef != null) ApplyWeaponSpriteVisual(wDef);

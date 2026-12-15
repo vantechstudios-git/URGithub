@@ -182,6 +182,26 @@ namespace CircleRoyale
             return myPos + dir * 11f;
         }
 
+        public Vector2 GetAimWorldTarget(float maxRange)
+        {
+            if (_cam == null) _cam = Camera.main;
+            Vector2 myPos = transform.position;
+            if (!InputAdapter.IsUsingController && _cam != null)
+            {
+                Vector2 mouseScreen = InputAdapter.GetMouseScreenPosition();
+                Vector3 world = _cam.ScreenToWorldPoint(new Vector3(mouseScreen.x, mouseScreen.y, -_cam.transform.position.z));
+                Vector2 delta = (Vector2)world - myPos;
+                float dist = delta.magnitude;
+                if (dist > 0.25f)
+                    return myPos + delta.normalized * Mathf.Clamp(dist, 2.0f, maxRange);
+            }
+            Vector2 dir = _entity != null && _entity.AimDirection.sqrMagnitude > 0.01f
+                ? _entity.AimDirection.normalized
+                : Vector2.right;
+            float ctrlDist = _entity != null ? Mathf.Clamp(_entity.DesiredAimDistance, 4.5f, maxRange) : Mathf.Min(12f, maxRange);
+            return myPos + dir * ctrlDist;
+        }
+
         private void UpdateAim(Vector2 moveInput)
         {
             if (_cam == null) _cam = Camera.main;
@@ -221,7 +241,7 @@ namespace CircleRoyale
             WeaponDefinition wDef = !slot.IsEmpty && slot.itemType == SlotItemType.Weapon
                 ? WeaponDatabase.Instance.GetWeapon(slot.itemId)
                 : null;
-            bool allowAssist = wDef == null || wDef.category != WeaponCategory.Placeable;
+            bool allowAssist = wDef == null || (wDef.category != WeaponCategory.Placeable && wDef.category != WeaponCategory.HandShield);
             if (!slot.IsEmpty && slot.itemType == SlotItemType.Heal) allowAssist = false;
 
             float angleToTargetDeg = 999f;
@@ -294,6 +314,11 @@ namespace CircleRoyale
                     _controllerAimDir = RotateDirectionTowards(_controllerAimDir, dirToTarget, maxMagnetDegPerSec * Time.deltaTime);
                 }
             }
+
+            if (assistTarget != null)
+                _entity.DesiredAimDistance = Vector2.Distance(transform.position, assistTarget.transform.position);
+            else
+                _entity.DesiredAimDistance = 12f;
 
             if (_controllerAimDir.sqrMagnitude > 0.001f)
                 _entity.AimDirection = _controllerAimDir.normalized;

@@ -319,6 +319,7 @@ namespace CircleRoyale
                 WeaponCategory.Flamethrower => "Flammenwerfer",
                 WeaponCategory.Grenade => "Granaten",
                 WeaponCategory.Placeable => "Platzierbar",
+                WeaponCategory.HandShield => "Schilde",
                 _ => cat.ToString()
             };
         }
