@@ -63,7 +63,11 @@ namespace CircleRoyale
             if (opener != null)
             {
                 opener.ChestsOpened++;
-                if (opener.IsHumanPlayer) opener.PlayLocalSound("chest_open");
+                if (opener.IsHumanPlayer)
+                {
+                    opener.PlayLocalSound("chest_open");
+                    ProgressionQuestSystem.RecordChestOpened(IsSupplyDrop);
+                }
             }
 
             Vector2 origin = transform.position;

@@ -322,6 +322,7 @@ namespace CircleRoyale
                 "chest_open" => CreateArpeggio(key, 0.44f, new[] { 440f, 554.37f, 659.25f, 880f }, 0.36f, warmChord: true),
                 "crate_tick" => CreateHitTick(key, 0.024f, 1520f, 0.28f),
                 "crate_win" => CreateArpeggio(key, 0.62f, new[] { 523.25f, 659.25f, 783.99f, 1046.50f }, 0.46f, warmChord: true),
+                "weapon_upgrade" => CreateArpeggio(key, 0.34f, new[] { 440f, 587.33f, 880f, 1174.66f }, 0.44f, warmChord: true),
                 "pickup" => CreateRichChime(key, 0.12f, 640f, 960f, 0.32f),
                 "ammo_pickup" => CreateRichChime(key, 0.09f, 920f, 1220f, 0.26f),
                 "drop_fall" => CreateDropFallWhoosh(key, 0.78f, 0.62f),

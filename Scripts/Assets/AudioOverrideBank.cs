@@ -67,6 +67,7 @@ namespace CircleRoyale
             ("chest_open", "Loot-Kiste öffnen"),
             ("crate_tick", "Kisten-Glücksrad Tick"),
             ("crate_win", "Kisten-Gewinn Fanfare"),
+            ("weapon_upgrade", "Waffen-Werkbank Upgrade"),
             ("pickup", "Item / Waffe aufheben"),
             ("ammo_pickup", "Munition aufheben"),
             ("heal_finish", "Heilung / Kristall abgeschlossen"),

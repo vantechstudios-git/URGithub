@@ -40,8 +40,17 @@ namespace CircleRoyale
         public int ShotsHit { get; set; }
         public int ChestsOpened { get; set; }
         public CharacterEntity LastKiller { get; private set; }
+        public WeaponDefinition LastUsedCombatWeaponDef { get; private set; }
         public Vector2 AimDirection { get; set; } = Vector2.right;
         public float DesiredAimDistance { get; set; } = 12f;
+
+        public void RecordHumanDamageDealt(float dmg)
+        {
+            DamageDealt += dmg;
+            ShotsHit++;
+            if (IsHumanPlayer && dmg > 0f)
+                ProgressionQuestSystem.RecordDamageDealt(dmg);
+        }
 
         // Roguelike Kill-Milestone Augments (every 4 kills)
         public readonly Dictionary<AugmentId, int> Augments = new Dictionary<AugmentId, int>();
@@ -261,7 +270,7 @@ namespace CircleRoyale
 
             int dashKillRank = GetAugmentRank(AugmentId.DashResetOnKill);
             if (dashKillRank > 0)
-                _dashCooldownTimer *= Mathf.Pow(0.45f, dashKillRank);
+                _dashCooldownTimer *= Mathf.Pow(0.30f, dashKillRank);
 
             bool isTdm = GameManager.Instance != null && GameManager.Instance.IsTdmMode;
             if (!isTdm)
@@ -271,11 +280,11 @@ namespace CircleRoyale
                 int adr = GetAugmentRank(AugmentId.AdrenalineRush);
                 if (adr > 0) Health = Mathf.Min(MaxHealth, Health + 12f * adr);
                 int sip = GetAugmentRank(AugmentId.ShieldSiphon);
-                if (sip > 0) Shield = Mathf.Min(MaxShield, Shield + 10f * sip);
+                if (sip > 0) Shield = Mathf.Min(MaxShield, Shield + 12f * sip);
                 int ovKill = GetAugmentRank(AugmentId.OverchargeShield);
                 if (ovKill > 0)
                 {
-                    Overshield = Mathf.Min(MaxOvershield, Overshield + 18f * ovKill);
+                    Overshield = Mathf.Min(MaxOvershield, Overshield + 15f * ovKill);
                     OvershieldTimeLeft = Mathf.Max(OvershieldTimeLeft, 12f);
                 }
                 OnEffectiveHealedForAssists((Health - prevH) + (Shield - prevS));
@@ -287,6 +296,13 @@ namespace CircleRoyale
             LastFfaKillCoinsEarned = 0;
             if (IsHumanPlayer && GameManager.Instance != null && GameManager.Instance.IsFfaMode)
                 LastFfaKillCoinsEarned = CosmeticShopSystem.GrantFfaKillCoins(GameManager.Instance.SelectedDifficulty);
+
+            if (IsHumanPlayer && !IsClientSession)
+            {
+                bool isDom = GameManager.Instance != null && GameManager.Instance.IsDominationMode;
+                bool isFfa = GameManager.Instance != null && GameManager.Instance.IsFfaMode;
+                ProgressionQuestSystem.RecordKill(LastUsedCombatWeaponDef, isTdm, isDom, isFfa);
+            }
 
             if (isTdm)
             {
@@ -326,6 +342,8 @@ namespace CircleRoyale
 
             if (IsHumanPlayer && GameManager.Instance != null && GameManager.Instance.IsFfaMode)
                 LastFfaAssistCoinsEarned = CosmeticShopSystem.GrantFfaAssistCoins(GameManager.Instance.SelectedDifficulty);
+            if (IsHumanPlayer && !IsClientSession)
+                ProgressionQuestSystem.RecordAssist();
         }
 
         public void ApplyClientKillConfirm(string victimName, int newKills, bool isAssist, int newStreak = -1)
@@ -337,6 +355,7 @@ namespace CircleRoyale
                 LastFfaAssistCoinsEarned = 0;
                 if (GameManager.Instance != null && GameManager.Instance.IsFfaMode)
                     LastFfaAssistCoinsEarned = CosmeticShopSystem.GrantFfaAssistCoins(GameManager.Instance.SelectedDifficulty);
+                ProgressionQuestSystem.RecordAssist();
                 SoundLibrary.Play2D("pickup", 0.56f, 0.04f);
                 GameManager.Instance?.UI?.TriggerAssistBanner(victimName, Assists, LastFfaAssistCoinsEarned);
                 return;
@@ -346,6 +365,8 @@ namespace CircleRoyale
             LastFfaKillCoinsEarned = 0;
             if (GameManager.Instance != null && GameManager.Instance.IsFfaMode)
                 LastFfaKillCoinsEarned = CosmeticShopSystem.GrantFfaKillCoins(GameManager.Instance.SelectedDifficulty);
+            if (GameManager.Instance != null)
+                ProgressionQuestSystem.RecordKill(LastUsedCombatWeaponDef, GameManager.Instance.IsTdmMode, GameManager.Instance.IsDominationMode, GameManager.Instance.IsFfaMode);
             SoundLibrary.Play2D("kill_confirm", 0.72f, 0.02f);
             GetComponent<PlayerController>()?.AddCameraShake(0.18f);
             GameManager.Instance?.UI?.TriggerKillBanner(victimName, Kills, LastFfaKillCoinsEarned);
@@ -1770,10 +1791,10 @@ namespace CircleRoyale
             if (_chronoHasteTimer > 0f)
                 speed *= 1.16f;
 
-            // Biome gameplay effects
+            // Biome gameplay effects (disabled inside buildings / on building floors)
             float accel = 24f;
             var mapGen = GameManager.Instance != null ? GameManager.Instance.MapGenerator : null;
-            if (mapGen != null && !GameManager.Instance.IsShootingRange)
+            if (mapGen != null && !GameManager.Instance.IsShootingRange && !mapGen.IsOnBuildingFloor(transform.position))
             {
                 BiomeType biome = mapGen.GetBiomeAt(transform.position);
                 switch (biome)
@@ -1790,6 +1811,23 @@ namespace CircleRoyale
                         break;
                     case BiomeType.AshBasalt:
                         speed *= 0.96f;
+                        break;
+                    case BiomeType.FrostTundra:
+                        speed *= 1.03f;
+                        accel = 11.5f; // Icy permafrost glide
+                        break;
+                    case BiomeType.ToxicMire:
+                        speed *= 0.90f; // Sticky mire
+                        break;
+                    case BiomeType.ObsidianRift:
+                        speed *= 1.05f;
+                        accel = 28f;
+                        break;
+                    case BiomeType.AmberSteppe:
+                        if (_isSprinting) speed *= 1.04f;
+                        break;
+                    case BiomeType.BioluminescentReef:
+                        speed *= 1.03f;
                         break;
                 }
             }
@@ -2362,6 +2400,7 @@ namespace CircleRoyale
         private void ExecuteSingleShot(WeaponDefinition def, ItemSlot slot)
         {
             CancelActiveAction();
+            LastUsedCombatWeaponDef = def;
 
             if (RelicWeaponSystem.IsCustomRelicHandled(def.id))
             {
@@ -2370,8 +2409,8 @@ namespace CircleRoyale
                 LastFireTime = Time.time;
 
                 float rDmgMult = RarityUtility.GetDamageMultiplier(slot.rarity) * (1f + 0.05f * GetAugmentRank(AugmentId.HollowPoint));
-                float rStructMult = 1f + 0.20f * GetAugmentRank(AugmentId.Breacher);
-                float rKbMult = 1f + 0.20f * GetAugmentRank(AugmentId.HeavyImpact);
+                float rStructMult = 1f + 0.25f * GetAugmentRank(AugmentId.Breacher);
+                float rKbMult = 1f + 0.30f * GetAugmentRank(AugmentId.HeavyImpact);
                 Vector2 rAimDir = AimDirection.normalized;
                 float rMuzzleDist = 0.55f + def.barrelLength * 0.5f;
                 Vector2 rMuzzlePos = (Vector2)transform.position + rAimDir * rMuzzleDist;
@@ -2399,7 +2438,12 @@ namespace CircleRoyale
                 if (slot.stackCount <= 0) return;
                 slot.stackCount--;
                 Vector2 muzzle = (Vector2)transform.position + AimDirection.normalized * 0.65f;
-                Projectile.SpawnGrenade(this, muzzle, AimDirection, def.projectileSpeed, def.baseDamage, def.fuseTime, def.explosionRadius, def.knockbackForce, def.structureDamageMultiplier, def.selfDamageFactor, def.grenadeEffect, def.specialEffect, def.specialPower, isVisualOnly: false, detonateOnImpact: def.detonateOnImpact);
+                float gDmg = def.baseDamage * RarityUtility.GetDamageMultiplier(slot.rarity) * (1f + 0.05f * GetAugmentRank(AugmentId.HollowPoint));
+                float gExpMult = 1f + 0.18f * GetAugmentRank(AugmentId.Demolitionist);
+                float gStructMult = def.structureDamageMultiplier * (1f + 0.25f * GetAugmentRank(AugmentId.Breacher));
+                float gKbForce = def.knockbackForce * (1f + 0.30f * GetAugmentRank(AugmentId.HeavyImpact));
+                float gSpeed = def.projectileSpeed * (1f + 0.15f * GetAugmentRank(AugmentId.LongBarrel));
+                Projectile.SpawnGrenade(this, muzzle, AimDirection, gSpeed, gDmg * gExpMult, def.fuseTime, def.explosionRadius * gExpMult, gKbForce, gStructMult, def.selfDamageFactor, def.grenadeEffect, def.specialEffect, def.specialPower, isVisualOnly: false, detonateOnImpact: def.detonateOnImpact);
 #if UNITY_RELAY_ENABLED
                 if (RelayMatchSync.Instance != null && NetworkSessionManager.Instance != null && NetworkSessionManager.Instance.Role != NetSessionRole.Offline &&
                     GameManager.Instance != null && !GameManager.Instance.IsLobbyDemo)
@@ -2429,8 +2473,12 @@ namespace CircleRoyale
                     return;
                 }
                 int saverRank = GetAugmentRank(AugmentId.AmmoSaver);
-                if (saverRank <= 0 || Random.value >= 0.14f * saverRank)
-                    slot.ammoInMag--;
+                float saveChance = saverRank > 0 ? (1f - Mathf.Pow(0.86f, saverRank)) : 0f;
+                if (saverRank <= 0 || Random.value >= saveChance)
+                {
+                    int ammoCost = def.id == "pistol_akimbo" ? 2 : 1;
+                    slot.ammoInMag = Mathf.Max(0, slot.ammoInMag - ammoCost);
+                }
                 Inventory.NotifyChanged();
             }
 
@@ -2438,9 +2486,9 @@ namespace CircleRoyale
             LastFireTime = Time.time;
 
             float dmg = def.baseDamage * RarityUtility.GetDamageMultiplier(slot.rarity) * (1f + 0.05f * GetAugmentRank(AugmentId.HollowPoint));
-            float structMult = def.structureDamageMultiplier * (1f + 0.20f * GetAugmentRank(AugmentId.Breacher));
-            float kbForce = def.knockbackForce * (1f + 0.20f * GetAugmentRank(AugmentId.HeavyImpact));
-            float expMult = 1f + 0.14f * GetAugmentRank(AugmentId.Demolitionist);
+            float structMult = def.structureDamageMultiplier * (1f + 0.25f * GetAugmentRank(AugmentId.Breacher));
+            float kbForce = def.knockbackForce * (1f + 0.30f * GetAugmentRank(AugmentId.HeavyImpact));
+            float expMult = 1f + 0.18f * GetAugmentRank(AugmentId.Demolitionist);
             Vector2 aimDir = AimDirection.normalized;
             float muzzleDist = 0.55f + def.barrelLength * 0.5f;
             Vector2 muzzlePos = (Vector2)transform.position + aimDir * muzzleDist;
@@ -2708,6 +2756,10 @@ namespace CircleRoyale
             bool isShieldBash = def.category == WeaponCategory.HandShield;
             ItemRarity usedRarity = slot != null ? slot.rarity : Inventory.ActiveSlot.rarity;
             float dmg = def.baseDamage * RarityUtility.GetDamageMultiplier(usedRarity) * (1f + 0.05f * GetAugmentRank(AugmentId.HollowPoint));
+            float meleeStructMult = def.structureDamageMultiplier * (1f + 0.25f * GetAugmentRank(AugmentId.Breacher));
+            int heavyRank = GetAugmentRank(AugmentId.HeavyImpact);
+            float meleeKb = def.knockbackForce * (1f + 0.30f * heavyRank);
+            float meleeShieldBreakMult = 1f + 0.20f * heavyRank;
             Vector2 origin = transform.position;
             Vector2 aim = AimDirection.normalized;
             _weaponRecoilOffset = isShieldBash ? -0.30f : (isChainsaw ? Random.Range(-0.10f, -0.02f) : -0.22f);
@@ -2749,12 +2801,11 @@ namespace CircleRoyale
 #if UNITY_RELAY_ENABLED
                     if (IsClientSession && IsHumanPlayer && RelayMatchSync.Instance != null)
                     {
-                        RelayMatchSync.Instance.ReportClientHitServerRpc(CombatantIndex, ce.CombatantIndex, origin, aim, LagCompensationSystem.GetSyncTime(), dmg, def.range, def.knockbackForce, (byte)def.specialEffect, def.specialPower, isExplosion: false);
+                        RelayMatchSync.Instance.ReportClientHitServerRpc(CombatantIndex, ce.CombatantIndex, origin, aim, LagCompensationSystem.GetSyncTime(), dmg, def.range, meleeKb, (byte)def.specialEffect, def.specialPower, isExplosion: false);
                         bool visBlocked = ce.TryBlockIncomingAttack(origin, dmg, false, this, isVisualOnly: true, out _);
                         if (!visBlocked)
                         {
-                            ShotsHit++;
-                            DamageDealt += dmg;
+                            RecordHumanDamageDealt(dmg);
                             bool pureShield = ce.Shield > 0.5f || ce.Overshield > 0.5f;
                             SoundLibrary.Play2D(pureShield ? "hit_shield" : "hit_flesh", 0.56f, 0.05f);
                             GameManager.Instance?.UI?.TriggerHitmarker(pureShield, false, false);
@@ -2768,7 +2819,7 @@ namespace CircleRoyale
                         bool blocked = ce.TryBlockIncomingAttack(origin, dmg, false, this, isVisualOnly: false, out float bleedDmg);
                         if (!blocked || bleedDmg > 0.5f)
                         {
-                            ce.TakeDamage(blocked ? bleedDmg : dmg, this, toTarget * def.knockbackForce, false);
+                            ce.TakeDamage(blocked ? bleedDmg : dmg, this, toTarget * meleeKb, false);
                             if (isVoidKatana && !blocked)
                                 HealFromLifesteal(5f, overflowToShield: true);
                         }
@@ -2776,10 +2827,10 @@ namespace CircleRoyale
                 }
 
                 var sh = h.GetComponent<DeployableShield>();
-                if (sh != null) { hitAnything = true; sh.TakeDamage(dmg * def.structureDamageMultiplier); }
+                if (sh != null) { hitAnything = true; sh.TakeDamage(dmg * meleeStructMult * meleeShieldBreakMult); }
 
                 var pr = h.GetComponent<DestructibleProp>();
-                if (pr != null) { hitAnything = true; pr.TakeDamage(dmg * def.structureDamageMultiplier); }
+                if (pr != null) { hitAnything = true; pr.TakeDamage(dmg * meleeStructMult, false, false, this); }
             }
 
             if (isVoidKatana)
@@ -2789,7 +2840,7 @@ namespace CircleRoyale
                 for (int w = 0; w < waveAngles.Length; w++)
                 {
                     Vector2 wDir = (Quaternion.Euler(0f, 0f, waveAngles[w]) * aim).normalized;
-                    Projectile.SpawnBullet(this, waveOrigin, wDir, def.projectileSpeed, dmg * 0.65f, 12.0f, def.knockbackForce, def.structureDamageMultiplier, new Color(1.0f, 0.72f, 0.16f), 1.6f, 2.8f, def.specialEffect, def.specialPower, def.pierceCount, false, 1f, 1f, _tracerIndex, pierceWalls: true, isRelicShot: true, relicId: def.id);
+                    Projectile.SpawnBullet(this, waveOrigin, wDir, def.projectileSpeed, dmg * 0.65f, 12.0f, meleeKb, meleeStructMult, new Color(1.0f, 0.72f, 0.16f), 1.6f, 2.8f, def.specialEffect, def.specialPower, def.pierceCount, false, 1f, 1f, _tracerIndex, pierceWalls: true, isRelicShot: true, relicId: def.id);
                 }
                 if (_isVisibleToLocalPlayer || IsHumanPlayer)
                     Projectile.SpawnImpactSparks(waveOrigin, aim, new Color(0.84f, 0.32f, 1f), 8);
@@ -2838,6 +2889,7 @@ namespace CircleRoyale
 
         private void PerformFistPunch()
         {
+            LastUsedCombatWeaponDef = null;
             _nextFireTime = Time.time + 0.40f;
             _weaponRecoilOffset = -0.18f;
             LastFireTime = Time.time;
@@ -2874,8 +2926,7 @@ namespace CircleRoyale
                     if (IsClientSession && IsHumanPlayer && RelayMatchSync.Instance != null)
                     {
                         RelayMatchSync.Instance.ReportClientHitServerRpc(CombatantIndex, ce.CombatantIndex, origin, aim, LagCompensationSystem.GetSyncTime(), dmg, range, 3.5f, 0, 0f, isExplosion: false);
-                        ShotsHit++;
-                        DamageDealt += dmg;
+                        RecordHumanDamageDealt(dmg);
                         bool pureShield = ce.Shield > 0.5f || ce.Overshield > 0.5f;
                         SoundLibrary.Play2D(pureShield ? "hit_shield" : "hit_flesh", 0.56f, 0.05f);
                         GameManager.Instance?.UI?.TriggerHitmarker(pureShield, false, false);
@@ -2888,10 +2939,10 @@ namespace CircleRoyale
                 }
 
                 var sh = h.GetComponent<DeployableShield>();
-                if (sh != null) sh.TakeDamage(structureDmg);
+                if (sh != null) sh.TakeDamage(structureDmg * (1f + 0.25f * GetAugmentRank(AugmentId.Breacher)) * (1f + 0.20f * GetAugmentRank(AugmentId.HeavyImpact)));
 
                 var pr = h.GetComponent<DestructibleProp>();
-                if (pr != null) pr.TakeDamage(structureDmg);
+                if (pr != null) pr.TakeDamage(structureDmg * (1f + 0.25f * GetAugmentRank(AugmentId.Breacher)), false, false, this);
             }
 
             if (IsHumanPlayer) SoundLibrary.Play2D("melee_swing", 0.45f, 0.10f);
@@ -3029,7 +3080,7 @@ namespace CircleRoyale
             ActiveHealName = heal.displayName;
             ActiveHealColor = heal.iconColor;
             HealProgress = 0f;
-            float castDur = heal.castTime / (1f + 0.12f * GetAugmentRank(AugmentId.FieldMedic));
+            float castDur = heal.castTime / (1f + 0.18f * GetAugmentRank(AugmentId.FieldMedic));
             float elapsed = 0f;
             float nextParticleTime = 0f;
             while (elapsed < castDur)
@@ -3054,6 +3105,8 @@ namespace CircleRoyale
             }
 
             ApplyHealEffect(heal);
+            if (IsHumanPlayer)
+                ProgressionQuestSystem.RecordHealUsed();
 #if UNITY_RELAY_ENABLED
             if (IsClientSession && IsHumanPlayer)
             {
@@ -3256,7 +3309,8 @@ namespace CircleRoyale
             if (isVisualOnly)
                 return true;
 
-            _knockbackVel += (-outNormal) * (isExplosion ? 2.6f : 0.85f);
+            int attackerHeavyRank = attacker != null ? attacker.GetAugmentRank(AugmentId.HeavyImpact) : 0;
+            _knockbackVel += (-outNormal) * (isExplosion ? 2.6f : 0.85f) * (1f + 0.30f * attackerHeavyRank);
 
             if (GameManager.Instance != null && GameManager.Instance.IsShootingRange)
             {
@@ -3271,7 +3325,9 @@ namespace CircleRoyale
             float rarScale = Mathf.Lerp(0.92f, 1.32f, (int)rarity / 5f);
             float maxPool = Mathf.Max(20f, def.shieldDurabilityPool * rarScale);
             float dmgMult = isExplosion ? Mathf.Max(1.0f, def.shieldExplosionDamageMultiplier) : 1.0f;
-            float effectiveShieldDmg = Mathf.Max(1f, rawDamage) * dmgMult;
+            float effectiveShieldDmg = Mathf.Max(1f, rawDamage) * dmgMult * (1f + 0.20f * attackerHeavyRank);
+            if (IsHumanPlayer)
+                ProgressionQuestSystem.RecordShieldBlocked(rawDamage);
 
             if (slot != null)
             {
@@ -3388,7 +3444,7 @@ namespace CircleRoyale
 
             if (isStormDamage)
             {
-                amount *= Mathf.Pow(0.82f, GetAugmentRank(AugmentId.StormWalker));
+                amount *= Mathf.Pow(0.76f, GetAugmentRank(AugmentId.StormWalker));
             }
             else
             {
@@ -3398,18 +3454,18 @@ namespace CircleRoyale
                     float hitDist = Vector2.Distance(attacker.transform.position, transform.position);
                     if (hitDist > 14f) amount *= 1f + 0.08f * attacker.GetAugmentRank(AugmentId.Headhunter);
                     if (hitDist < 7f) amount *= 1f + 0.08f * attacker.GetAugmentRank(AugmentId.CloseQuarters);
-                    if ((Health / MaxHealth) < 0.40f)
-                        amount *= 1f + 0.12f * attacker.GetAugmentRank(AugmentId.Executioner);
-                    if ((attacker.Health / MaxHealth) < 0.45f)
-                        amount *= 1f + 0.12f * attacker.GetAugmentRank(AugmentId.LastStand);
+                    if ((Health / MaxHealth) < 0.50f)
+                        amount *= 1f + 0.18f * attacker.GetAugmentRank(AugmentId.Executioner);
+                    if ((attacker.Health / MaxHealth) < 0.50f)
+                        amount *= 1f + 0.18f * attacker.GetAugmentRank(AugmentId.LastStand);
                     int vamp = attacker.GetAugmentRank(AugmentId.VampireTouch);
-                    if (vamp > 0) attacker.HealFromLifesteal(amount * 0.05f * vamp);
+                    if (vamp > 0) attacker.HealFromLifesteal(amount * 0.08f * vamp);
                     if (!isDotTick)
                     {
                         int cryoRank = attacker.GetAugmentRank(AugmentId.CryoTip);
-                        if (cryoRank > 0) ApplyFrostSlow(Mathf.Min(0.32f, 0.12f * cryoRank), 1.6f);
+                        if (cryoRank > 0) ApplyFrostSlow(Mathf.Min(0.26f, 0.10f * cryoRank), 1.1f);
                         int emberRank = attacker.GetAugmentRank(AugmentId.EmberTip);
-                        if (emberRank > 0) ApplyBurn(3.5f * emberRank, 2.2f, attacker);
+                        if (emberRank > 0) ApplyBurn(2.4f + 1.4f * (emberRank - 1), 1.8f, attacker);
                     }
                 }
             }
@@ -3452,8 +3508,7 @@ namespace CircleRoyale
                     _lastDirectDamageTime = Time.time;
                     RecordAssistDamage(attacker, totalEffectiveDealt);
 
-                    attacker.DamageDealt += amount;
-                    attacker.ShotsHit++;
+                    attacker.RecordHumanDamageDealt(amount);
                     if (!IsHumanPlayer)
                     {
                         var bot = GetComponent<BotController>();
@@ -3540,13 +3595,15 @@ namespace CircleRoyale
             if (IsHumanPlayer) SoundLibrary.Play2D("downed", 0.55f, 0.0f);
         }
 
-        public void AddReviveProgress(float deltaProgress)
+        public void AddReviveProgress(float deltaProgress, CharacterEntity reviver = null)
         {
             if (!IsAlive || !IsDowned) return;
             ReviveProgress = Mathf.Clamp01(ReviveProgress + deltaProgress);
             if (ReviveProgress >= 1f)
             {
                 IsDowned = false;
+                if (reviver != null && reviver.IsHumanPlayer)
+                    ProgressionQuestSystem.RecordRevive();
                 float prevH = Health;
                 Health = 35f;
                 OnEffectiveHealedForAssists(Mathf.Max(0f, Health - prevH));

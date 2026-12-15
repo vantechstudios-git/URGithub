@@ -96,7 +96,7 @@ namespace CircleRoyale
                     NetworkSessionManager.Instance.Role != NetSessionRole.Offline &&
                     GameManager.Instance != null && !GameManager.Instance.IsLobbyDemo)
                 {
-                    if (owner.IsClientSession && owner.IsHumanPlayer)
+                    if (NetworkSessionManager.Instance.Role == NetSessionRole.Client && owner.IsHumanPlayer)
                         RelayMatchSync.Instance.SendClientFire(owner.CombatantIndex, def.id, (int)rarity, broadcastPos, dir);
                     else if (NetworkSessionManager.Instance.Role == NetSessionRole.Host)
                         RelayMatchSync.Instance.BroadcastHostShotVfx(owner.CombatantIndex, def.id, (int)rarity, broadcastPos, dir);
@@ -176,8 +176,7 @@ namespace CircleRoyale
                         bool visBlocked = ce.TryBlockIncomingAttack(origin, dmg, false, owner, isVisualOnly: true, out _);
                         if (!visBlocked)
                         {
-                            owner.ShotsHit++;
-                            owner.DamageDealt += dmg;
+                            owner.RecordHumanDamageDealt(dmg);
                             bool pureShield = ce.Shield > 0.5f || ce.Overshield > 0.5f;
                             SoundLibrary.Play2D(pureShield ? "hit_shield" : "hit_flesh", 0.56f, 0.05f);
                             GameManager.Instance?.UI?.TriggerHitmarker(pureShield, false, false);
@@ -213,7 +212,7 @@ namespace CircleRoyale
                 var prop = h.GetComponent<DestructibleProp>();
                 if (prop != null)
                 {
-                    prop.TakeDamage(structDmg, fromNetwork: false, isExplosive: true);
+                    prop.TakeDamage(structDmg, fromNetwork: false, isExplosive: true, attacker: owner);
                     Projectile.SpawnImpactSparks(h.transform.position, -dir, new Color(1f, 0.62f, 0.14f), 5);
                 }
             }
@@ -561,8 +560,7 @@ namespace CircleRoyale
                             bool visBlocked = ce.TryBlockIncomingAttack(transform.position, _dmg, false, _owner, isVisualOnly: true, out _);
                             if (!visBlocked)
                             {
-                                _owner.ShotsHit++;
-                                _owner.DamageDealt += _dmg;
+                                _owner.RecordHumanDamageDealt(_dmg);
                                 bool pureShield = ce.Shield > 0.5f || ce.Overshield > 0.5f;
                                 SoundLibrary.Play2D(pureShield ? "hit_shield" : "hit_flesh", 0.56f, 0.05f);
                                 GameManager.Instance?.UI?.TriggerHitmarker(pureShield, false, false);
@@ -593,7 +591,7 @@ namespace CircleRoyale
                 if (!_isVisualOnly)
                 {
                     if (shield != null) shield.TakeDamage(_dmg * _structMult);
-                    else if (prop != null) prop.TakeDamage(_dmg * _structMult, fromNetwork: false, isExplosive: true);
+                    else if (prop != null) prop.TakeDamage(_dmg * _structMult, fromNetwork: false, isExplosive: true, attacker: _owner);
                 }
                 if (shield != null || prop != null)
                     Projectile.SpawnImpactSparks(c.ClosestPoint(transform.position), -_dir, new Color(0.76f, 0.32f, 1f), 4);
@@ -783,8 +781,7 @@ namespace CircleRoyale
                             bool visBlocked = ce.TryBlockIncomingAttack(_targetPos, effDmg, isExplosion: true, _owner, isVisualOnly: true, out _);
                             if (!visBlocked)
                             {
-                                _owner.ShotsHit++;
-                                _owner.DamageDealt += effDmg;
+                                _owner.RecordHumanDamageDealt(effDmg);
                                 bool pureShield = ce.Shield > 0.5f || ce.Overshield > 0.5f;
                                 SoundLibrary.Play2D(pureShield ? "hit_shield" : "hit_flesh", 0.56f, 0.05f);
                                 GameManager.Instance?.UI?.TriggerHitmarker(pureShield, false, false);
@@ -810,7 +807,7 @@ namespace CircleRoyale
                     if (sh != null) { sh.TakeDamage(structDmg); continue; }
 
                     var dp = h.GetComponent<DestructibleProp>();
-                    if (dp != null) dp.TakeDamage(structDmg, fromNetwork: false, isExplosive: true);
+                    if (dp != null) dp.TakeDamage(structDmg, fromNetwork: false, isExplosive: true, attacker: _owner);
                 }
 
                 // 4 bouncing solar shards bursting out from the crater
@@ -962,8 +959,7 @@ namespace CircleRoyale
                         bool visBlocked = ce.TryBlockIncomingAttack(center, _dmg, isExplosion: true, _owner, isVisualOnly: true, out _);
                         if (!visBlocked)
                         {
-                            _owner.ShotsHit++;
-                            _owner.DamageDealt += _dmg;
+                            _owner.RecordHumanDamageDealt(_dmg);
                             bool pureShield = ce.Shield > 0.5f || ce.Overshield > 0.5f;
                             SoundLibrary.Play2D(pureShield ? "hit_shield" : "hit_flesh", 0.56f, 0.05f);
                             GameManager.Instance?.UI?.TriggerHitmarker(pureShield, false, false);
@@ -991,7 +987,7 @@ namespace CircleRoyale
                     var sh = h.GetComponent<DeployableShield>();
                     if (sh != null) { sh.TakeDamage(structDmg); continue; }
                     var dp = h.GetComponent<DestructibleProp>();
-                    if (dp != null) dp.TakeDamage(structDmg, fromNetwork: false, isExplosive: true);
+                    if (dp != null) dp.TakeDamage(structDmg, fromNetwork: false, isExplosive: true, attacker: _owner);
                 }
             }
         }

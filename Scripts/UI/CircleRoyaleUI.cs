@@ -220,6 +220,37 @@ namespace CircleRoyale
         private GameObject _endRankedRoot;
         private Image _endRankedFill;
         private Text _endRankedLabel;
+        private GameObject _endXpRoot;
+        private Image _endXpFill;
+        private Text _endXpLabel;
+        private Text _endXpLevelUpText;
+
+        // Player Level & Quests UI
+        private Text _lobbyLevelBadgeText;
+        private Image _lobbyXpFill;
+        private Text _lobbyXpText;
+        private Text _lobbyNextRewardText;
+        private Text _lobbyQuestsBtnText;
+        private Image _lobbyQuestsBtnImg;
+        private GameObject _questsPanel;
+        private Text _questsLevelHeaderText;
+        private Text _questsLevelSubText;
+        private Image _questsLevelXpFill;
+        private Text _questsWeeklyTimerText;
+        private Text _questsDailyTimerText;
+        private struct QuestCardUi
+        {
+            public Image bg;
+            public Outline outline;
+            public Text titleTxt;
+            public Text descTxt;
+            public Text rewardTxt;
+            public Image rewardBg;
+            public Image progressFill;
+            public Text progressTxt;
+        }
+        private readonly QuestCardUi[] _weeklyQuestCards = new QuestCardUi[ProgressionQuestSystem.WeeklyQuestCount];
+        private readonly QuestCardUi[] _dailyQuestCards = new QuestCardUi[ProgressionQuestSystem.DailyQuestCount];
         private GameObject _augmentPickerPanel;
         private RectTransform _augmentPickerRt;
         private Text _augHeaderText;
@@ -453,6 +484,26 @@ namespace CircleRoyale
             titleShadow.effectColor = new Color(0f, 0f, 0f, 0.65f);
             titleShadow.effectDistance = new Vector2(0f, -3f);
 
+            // Player Level & XP Bar + Quests Button (sits cleanly between Title & NameLbl)
+            GameObject lvlStrip = CreateRoundedBox("LobbyLevelStrip", card.transform, new Vector2(-76f, 184f), new Vector2(308f, 34f), new Color(0.05f, 0.07f, 0.10f, 0.94f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.14f);
+            GameObject lvlPill = CreateRoundedBox("LvPill", lvlStrip.transform, new Vector2(-119f, 0f), new Vector2(62f, 24f), new Color(0.14f, 0.36f, 0.56f, 1f), ProceduralAssetFactory.UiRoundedPillSprite);
+            _lobbyLevelBadgeText = CreateText("LvTxt", lvlPill.transform, Vector2.zero, new Vector2(58f, 22f), "LV. 1", 12, FontStyle.Bold, new Color(0.96f, 0.98f, 1f), TextAnchor.MiddleCenter);
+            _lobbyXpText = CreateText("LobbyXpTxt", lvlStrip.transform, new Vector2(-4f, 7f), new Vector2(136f, 14f), "0 / 100 XP", 10, FontStyle.Bold, new Color(0.86f, 0.92f, 0.98f), TextAnchor.MiddleLeft);
+            _lobbyXpText.resizeTextForBestFit = true;
+            _lobbyXpText.resizeTextMinSize = 8;
+            _lobbyXpText.resizeTextMaxSize = 10;
+            _lobbyNextRewardText = CreateText("LobbyNextRewTxt", lvlStrip.transform, new Vector2(104f, 7f), new Vector2(80f, 14f), "+35 Coins", 9, FontStyle.Bold, new Color(1f, 0.84f, 0.30f), TextAnchor.MiddleRight);
+            _lobbyNextRewardText.resizeTextForBestFit = true;
+            _lobbyNextRewardText.resizeTextMinSize = 7;
+            _lobbyNextRewardText.resizeTextMaxSize = 9;
+            GameObject lvlBarBg = CreateRoundedBox("LobbyXpBarBg", lvlStrip.transform, new Vector2(31f, -8f), new Vector2(226f, 8f), new Color(0.02f, 0.03f, 0.05f, 1f), ProceduralAssetFactory.UiRoundedPillSprite);
+            lvlBarBg.AddComponent<Mask>().showMaskGraphic = true;
+            _lobbyXpFill = CreateFillBar(lvlBarBg.transform, new Color(0.32f, 0.84f, 0.96f));
+
+            var questsBtn = CreateButton("QuestsBtn", card.transform, new Vector2(157f, 184f), new Vector2(146f, 34f), "Quests (0/8)", 12, new Color(0.24f, 0.44f, 0.72f), Color.white, OpenQuestsPanel);
+            _lobbyQuestsBtnImg = questsBtn.GetComponent<Image>();
+            _lobbyQuestsBtnText = questsBtn.GetComponentInChildren<Text>();
+
             // Player Name Label & Rounded Input
             CreateText("NameLbl", card.transform, new Vector2(-115, 146), new Vector2(230, 24), "Dein Spielername:", 15, FontStyle.Bold, new Color(0.82f, 0.86f, 0.92f), TextAnchor.MiddleLeft);
             _nameInput = CreateInputField("NameInput", card.transform, new Vector2(0, 108), new Vector2(460, 44), PlayerPrefs.GetString("CR_PlayerName", "Spieler_1"), "Spielername eingeben...");
@@ -631,6 +682,7 @@ namespace CircleRoyale
             {
                 if (_lobbyBrowserPanel != null) _lobbyBrowserPanel.SetActive(false);
                 if (_itemCustomPanel != null) _itemCustomPanel.SetActive(false);
+                if (_questsPanel != null) _questsPanel.SetActive(false);
                 if (_guidePanel != null)
                 {
                     bool nextActive = !_guidePanel.activeSelf;
@@ -646,6 +698,7 @@ namespace CircleRoyale
 
             BuildLobbyBrowserPanel();
             BuildItemCustomizationPanel();
+            BuildQuestsPanel();
 
             // Scrollable Mineshaft-framed Guide Popover
             _guidePanel = CreateRoundedBox("GuidePanel", _lobbyPanel.transform, new Vector2(0, 0), new Vector2(780, 596), new Color(0.08f, 0.09f, 0.13f, 0.98f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.18f, addShadow: true);
@@ -701,27 +754,30 @@ namespace CircleRoyale
                 "<b><color=#5CE1FF>TASTATUR & MAUS</color></b>\n" +
                 "• <b>WASD / Pfeile:</b> Bewegen  |  <b>Shift:</b> Sprint  |  <b>Leertaste:</b> Dash\n" +
                 "• <b>Maus:</b> Zielen & Schießen  |  <b>R:</b> Nachladen  |  <b>G:</b> Ablegen\n" +
-                "• <b>E:</b> Kisten, Türen, Loot & Revive  |  <b>Q / MMB:</b> Ping\n" +
+                "• <b>E:</b> Kisten, Türen, Werkbank, Loot & Revive  |  <b>Q / MMB:</b> Ping\n" +
                 "• <b>1-5 / Mausrad:</b> Slots  |  <b>TAB / I:</b> Inventar  |  <b>M:</b> Karte  |  <b>F:</b> Killstreak\n\n" +
                 "<b><color=#FFD15C>CONTROLLER-STEUERUNG (Automatisch)</color></b>\n" +
                 "• <b>Linker Stick:</b> Bewegen  |  <b>L3 (drücken):</b> Sprint  |  <b>A:</b> Dash\n" +
                 "• <b>Rechter Stick:</b> Zielen (inkl. Aim-Assist)  |  <b>LT:</b> Präzision  |  <b>RT:</b> Schießen\n" +
-                "• <b>B:</b> Aufheben / Kisten / Türen / Revive / Zurück  |  <b>X:</b> Nachladen\n" +
+                "• <b>B:</b> Aufheben / Kisten / Türen / Werkbank / Revive / Zurück  |  <b>X:</b> Nachladen\n" +
                 "• <b>Y:</b> Inventar  |  <b>LB / RB:</b> Waffen-Slots  |  <b>D-Pad ↓:</b> Waffe ablegen\n" +
                 "• <b>D-Pad ↑:</b> Ping  |  <b>D-Pad ← / Select:</b> Karte  |  <b>D-Pad →:</b> Killstreak  |  <b>Start:</b> Pause & Sens\n\n" +
-                "<b><color=#FFD15C>SPIELMODI</color></b>\n" +
+                "<b><color=#FFD15C>SPIELMODI & BIOME</color></b>\n" +
                 "• <b>Battle Royale (Solo / Duo / Trio / Squad):</b> 72 Spieler, Sturm ab 30s, " +
                 "Augments, 20s-Zone-Kills & Squad-Respawn solange ein Teammate lebt.\n" +
                 "• <b>FFA Endlos:</b> Alle gegen alle mit Sofort-Respawn.\n" +
                 "• <b>TDM (2er / 4er):</b> Team-Deathmatch bis <b>140 Kills</b>.\n" +
-                "• <b>Zonenkontrolle (A / B / C):</b> Drei Kontrollpunkte einnehmen, Ziel: <b>200 Punkte</b>.\n\n" +
+                "• <b>Zonenkontrolle (A / B / C):</b> Drei Kontrollpunkte einnehmen, Ziel: <b>200 Punkte</b>.\n" +
+                "• <b>Untergrund-Biome:</b> 10 Biome insgesamt (4–5 aktiv pro Runde). Biomeffekte wie Eis-Slide oder Wasser gelten nur draußen – nicht auf Gebäudeböden.\n\n" +
                 "<b><color=#FF6B8B>KILLSTREAKS (TDM & ZONEN)</color></b>\n" +
                 "• <b>3:</b> UAV  |  <b>5:</b> Care-Package  |  <b>7:</b> Luftschlag  |  <b>9:</b> Overdrive  |  <b>12:</b> Orbital-Schlag\n\n" +
-                "<b><color=#7CF59A>WAFFEN & COINS</color></b>\n" +
+                "<b><color=#7CF59A>WAFFEN, WERKBÄNKE, LEVEL & COINS</color></b>\n" +
                 "• <b>Seltenheiten:</b> Grau < Blau < Grün < Gelb < Rot < Lila < Schwarz-Weiß < Relikt.\n" +
+                "• <b>Werkbänke (Cyan auf der Karte):</b> Werte deine ausgerüstete Waffe mit <b>Coins</b> um +1 Stufe bis <b>Schwarz-Weiß</b> auf (im Schießstand kostenlos).\n" +
                 "• <b>Reliktwaffen:</b> 11 einzigartige Artefakte (nur Relikt-Seltenheit, 1x pro Runde, %‑Energie bis 0%).\n" +
                 "• <b>Arena-Loot:</b> In TDM, Zonen (ABC) & FFA wechseln Boden-Waffen/Items alle 60s.\n" +
                 "• <b>Item-Setup:</b> Waffen & Seltenheiten lassen sich in der Lobby an/ausschalten.\n" +
+                "• <b>Level & Quests:</b> 5 tägliche & 3 wöchentliche Quests sowie Match-Aktionen geben <b>XP</b> — jedes Level-Up belohnt dich mit <b>Coins</b>!\n" +
                 "• <b>Coins:</b> Battle Royale <b>2x Coins</b> • TDM/Zonen/FFA <b>+15% Coins</b> • " +
                 "Assists 50% (90s bis weggehealt) • Match +15 • Sieg +45 (Basis).";
 
@@ -744,6 +800,7 @@ namespace CircleRoyale
             if (_guidePanel != null) ScalePanelCrisp(_guidePanel.GetComponent<RectTransform>(), MainMenuUiScale);
             if (_lobbyBrowserPanel != null) ScalePanelCrisp(_lobbyBrowserPanel.GetComponent<RectTransform>(), MainMenuUiScale);
             if (_itemCustomPanel != null) ScalePanelCrisp(_itemCustomPanel.GetComponent<RectTransform>(), MainMenuUiScale);
+            if (_questsPanel != null) ScalePanelCrisp(_questsPanel.GetComponent<RectTransform>(), MainMenuUiScale);
         }
 
         private void RefreshTeamButtons()
@@ -1889,6 +1946,7 @@ namespace CircleRoyale
         {
             if (_guidePanel != null) _guidePanel.SetActive(false);
             if (_itemCustomPanel != null) _itemCustomPanel.SetActive(false);
+            if (_questsPanel != null) _questsPanel.SetActive(false);
             NetworkSessionManager.Instance?.StartLanListener();
             _lobbyBrowserPanel.transform.SetAsLastSibling();
             _lobbyBrowserPanel.SetActive(true);
@@ -2029,6 +2087,7 @@ namespace CircleRoyale
         {
             if (_guidePanel != null) _guidePanel.SetActive(false);
             if (_lobbyBrowserPanel != null) _lobbyBrowserPanel.SetActive(false);
+            if (_questsPanel != null) _questsPanel.SetActive(false);
             if (_itemCustomWarnText != null) _itemCustomWarnText.text = "";
             RebuildItemCustomWeaponGrid();
             RefreshItemCustomizationVisuals();
@@ -2037,6 +2096,180 @@ namespace CircleRoyale
                 _itemCustomPanel.transform.SetAsLastSibling();
                 _itemCustomPanel.SetActive(true);
             }
+        }
+
+        private void BuildQuestsPanel()
+        {
+            _questsPanel = CreateRoundedBox("QuestsPanel", _lobbyPanel.transform, Vector2.zero, new Vector2(860f, 610f), new Color(0.08f, 0.09f, 0.13f, 0.98f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.18f, addShadow: true);
+            DecorateMineshaftBox(_questsPanel.transform, new Vector2(860f, 610f), includeLanterns: false);
+
+            CreateText("QuestsTitle", _questsPanel.transform, new Vector2(0f, 274f), new Vector2(780f, 34f), "SPIELERLEVEL & QUESTS", 22, FontStyle.Bold, new Color(0.98f, 0.82f, 0.34f), TextAnchor.MiddleCenter);
+
+            // Top Level Summary Card
+            GameObject lvlBox = CreateRoundedBox("QuestsLevelBox", _questsPanel.transform, new Vector2(0f, 224f), new Vector2(800f, 54f), new Color(0.05f, 0.07f, 0.10f, 0.94f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.12f);
+            _questsLevelHeaderText = CreateText("QuestsLvlHdr", lvlBox.transform, new Vector2(-286f, 0f), new Vector2(190f, 32f), "LEVEL 1", 20, FontStyle.Bold, new Color(0.42f, 0.90f, 1f), TextAnchor.MiddleLeft);
+            _questsLevelSubText = CreateText("QuestsLvlSub", lvlBox.transform, new Vector2(96f, 11f), new Vector2(560f, 18f), "0 / 100 XP   •   Nächstes Level: +35 Coins", 12, FontStyle.Bold, new Color(0.90f, 0.94f, 0.98f), TextAnchor.MiddleLeft);
+            GameObject lvlBarBg = CreateRoundedBox("QuestsLvlBarBg", lvlBox.transform, new Vector2(96f, -10f), new Vector2(560f, 12f), new Color(0.02f, 0.03f, 0.06f, 1f), ProceduralAssetFactory.UiRoundedPillSprite);
+            lvlBarBg.AddComponent<Mask>().showMaskGraphic = true;
+            _questsLevelXpFill = CreateFillBar(lvlBarBg.transform, new Color(0.30f, 0.84f, 0.96f));
+
+            // Left Column: 3 Weekly Quests (large XP)
+            CreateText("WeeklySecHdr", _questsPanel.transform, new Vector2(-276f, 174f), new Vector2(246f, 22f), "WÖCHENTLICHE QUESTS (3)", 13, FontStyle.Bold, new Color(1f, 0.80f, 0.30f), TextAnchor.MiddleLeft);
+            _questsWeeklyTimerText = CreateText("WeeklyTimer", _questsPanel.transform, new Vector2(-84f, 174f), new Vector2(138f, 20f), "Reset: 0d 00h", 11, FontStyle.Bold, new Color(0.68f, 0.78f, 0.88f), TextAnchor.MiddleRight);
+
+            for (int i = 0; i < ProgressionQuestSystem.WeeklyQuestCount; i++)
+            {
+                float cy = 102f - i * 108f;
+                _weeklyQuestCards[i] = CreateQuestCard(_questsPanel.transform, $"WeeklyQuest_{i}", new Vector2(-204f, cy), new Vector2(390f, 98f), isWeekly: true);
+            }
+
+            GameObject tipBox = CreateRoundedBox("QuestsTipBox", _questsPanel.transform, new Vector2(-204f, -206f), new Vector2(390f, 50f), new Color(0.05f, 0.07f, 0.11f, 0.88f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.08f);
+            CreateText("QuestsTipTxt", tipBox.transform, Vector2.zero, new Vector2(368f, 44f), "XP gibt es für alle Match-Aktionen (wie Coins) sowie über\nWöchentliche & Tägliche Quests. Jedes Level-Up gibt Coins!", 11, FontStyle.Normal, new Color(0.76f, 0.84f, 0.92f), TextAnchor.MiddleCenter);
+
+            // Right Column: 5 Daily Quests
+            CreateText("DailySecHdr", _questsPanel.transform, new Vector2(132f, 174f), new Vector2(246f, 22f), "TÄGLICHE QUESTS (5)", 13, FontStyle.Bold, new Color(0.46f, 0.92f, 0.98f), TextAnchor.MiddleLeft);
+            _questsDailyTimerText = CreateText("DailyTimer", _questsPanel.transform, new Vector2(324f, 174f), new Vector2(138f, 20f), "Reset: 0h 00m", 11, FontStyle.Bold, new Color(0.68f, 0.78f, 0.88f), TextAnchor.MiddleRight);
+
+            for (int i = 0; i < ProgressionQuestSystem.DailyQuestCount; i++)
+            {
+                float cy = 115f - i * 80f;
+                _dailyQuestCards[i] = CreateQuestCard(_questsPanel.transform, $"DailyQuest_{i}", new Vector2(204f, cy), new Vector2(390f, 72f), isWeekly: false);
+            }
+
+            CreateButton("CloseQuestsBtn", _questsPanel.transform, new Vector2(0f, -274f), new Vector2(220f, 38f), "Schließen", 15, new Color(0.28f, 0.34f, 0.42f), Color.white, () => _questsPanel.SetActive(false));
+            _questsPanel.SetActive(false);
+        }
+
+        private QuestCardUi CreateQuestCard(Transform parent, string name, Vector2 pos, Vector2 size, bool isWeekly)
+        {
+            Color baseBg = isWeekly ? new Color(0.12f, 0.11f, 0.16f, 0.95f) : new Color(0.09f, 0.11f, 0.15f, 0.95f);
+            GameObject box = CreateRoundedBox(name, parent, pos, size, baseBg, ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: isWeekly ? 0.18f : 0.12f);
+            var outline = box.AddComponent<Outline>();
+            outline.effectColor = new Color(1f, 1f, 1f, isWeekly ? 0.18f : 0.12f);
+            outline.effectDistance = new Vector2(1.2f, 1.2f);
+
+            float halfH = size.y * 0.5f;
+            float titleY = halfH - 17f;
+            float descY = isWeekly ? 4f : -1f;
+            float barY = -halfH + 14f;
+
+            Text titleTxt = CreateText("Title", box.transform, new Vector2(-48f, titleY), new Vector2(268f, 20f), "Quest", isWeekly ? 14 : 12, FontStyle.Bold, Color.white, TextAnchor.MiddleLeft);
+            titleTxt.resizeTextForBestFit = true;
+            titleTxt.resizeTextMinSize = 9;
+            titleTxt.resizeTextMaxSize = isWeekly ? 14 : 12;
+
+            Color pillCol = isWeekly ? new Color(0.76f, 0.52f, 0.14f, 0.95f) : new Color(0.18f, 0.46f, 0.68f, 0.95f);
+            GameObject rewPill = CreateRoundedBox("RewardPill", box.transform, new Vector2(138f, titleY), new Vector2(90f, 20f), pillCol, ProceduralAssetFactory.UiRoundedPillSprite);
+            Text rewTxt = CreateText("RewardTxt", rewPill.transform, Vector2.zero, new Vector2(86f, 18f), "+100 XP", 10, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+
+            Text descTxt = CreateText("Desc", box.transform, new Vector2(0f, descY), new Vector2(364f, isWeekly ? 34f : 18f), "", isWeekly ? 12 : 10, FontStyle.Normal, new Color(0.78f, 0.84f, 0.90f), TextAnchor.MiddleLeft);
+            descTxt.horizontalOverflow = HorizontalWrapMode.Wrap;
+            descTxt.resizeTextForBestFit = true;
+            descTxt.resizeTextMinSize = 8;
+            descTxt.resizeTextMaxSize = isWeekly ? 12 : 10;
+
+            GameObject pBg = CreateRoundedBox("ProgBg", box.transform, new Vector2(-42f, barY), new Vector2(278f, isWeekly ? 11f : 9f), new Color(0.03f, 0.04f, 0.07f, 1f), ProceduralAssetFactory.UiRoundedPillSprite);
+            pBg.AddComponent<Mask>().showMaskGraphic = true;
+            Image pFill = CreateFillBar(pBg.transform, isWeekly ? new Color(0.96f, 0.74f, 0.22f) : new Color(0.32f, 0.86f, 0.96f));
+            Text pTxt = CreateText("ProgTxt", box.transform, new Vector2(142f, barY), new Vector2(78f, 18f), "0 / 1", 10, FontStyle.Bold, new Color(0.88f, 0.92f, 0.96f), TextAnchor.MiddleRight);
+
+            return new QuestCardUi
+            {
+                bg = box.GetComponent<Image>(),
+                outline = outline,
+                titleTxt = titleTxt,
+                descTxt = descTxt,
+                rewardTxt = rewTxt,
+                rewardBg = rewPill.GetComponent<Image>(),
+                progressFill = pFill,
+                progressTxt = pTxt
+            };
+        }
+
+        private void OpenQuestsPanel()
+        {
+            if (_guidePanel != null) _guidePanel.SetActive(false);
+            if (_lobbyBrowserPanel != null) _lobbyBrowserPanel.SetActive(false);
+            if (_itemCustomPanel != null) _itemCustomPanel.SetActive(false);
+            RefreshQuestsPanel();
+            if (_questsPanel != null)
+            {
+                _questsPanel.transform.SetAsLastSibling();
+                _questsPanel.SetActive(true);
+            }
+        }
+
+        private void RefreshLobbyProgressionStrip()
+        {
+            var data = ProgressionQuestSystem.Data;
+            int req = ProgressionQuestSystem.GetXpRequiredForLevel(data.level);
+            int nextRew = ProgressionQuestSystem.GetLevelUpCoinReward(data.level + 1);
+            if (_lobbyLevelBadgeText != null) _lobbyLevelBadgeText.text = $"LV. {data.level}";
+            if (_lobbyXpText != null) _lobbyXpText.text = $"{data.xpIntoLevel} / {req} XP";
+            if (_lobbyNextRewardText != null) _lobbyNextRewardText.text = $"+{nextRew} Coins";
+            if (_lobbyXpFill != null) _lobbyXpFill.fillAmount = req > 0 ? Mathf.Clamp01(data.xpIntoLevel / (float)req) : 0f;
+
+            int done = ProgressionQuestSystem.GetCompletedQuestCount();
+            int total = ProgressionQuestSystem.GetTotalActiveQuestCount();
+            if (_lobbyQuestsBtnText != null)
+                _lobbyQuestsBtnText.text = $"Quests ({done}/{total})";
+            if (_lobbyQuestsBtnImg != null)
+                _lobbyQuestsBtnImg.color = done >= total && total > 0 ? new Color(0.18f, 0.56f, 0.36f) : new Color(0.24f, 0.44f, 0.72f);
+        }
+
+        private void RefreshQuestsPanel()
+        {
+            var data = ProgressionQuestSystem.Data;
+            int req = ProgressionQuestSystem.GetXpRequiredForLevel(data.level);
+            int nextCoins = ProgressionQuestSystem.GetLevelUpCoinReward(data.level + 1);
+
+            if (_questsLevelHeaderText != null) _questsLevelHeaderText.text = $"LEVEL {data.level}";
+            if (_questsLevelSubText != null) _questsLevelSubText.text = $"{data.xpIntoLevel} / {req} XP   •   Nächstes Level: +{nextCoins} Coins   •   Gesamt: {data.totalXpEarned} XP";
+            if (_questsLevelXpFill != null) _questsLevelXpFill.fillAmount = req > 0 ? Mathf.Clamp01(data.xpIntoLevel / (float)req) : 0f;
+            if (_questsWeeklyTimerText != null) _questsWeeklyTimerText.text = $"Reset: {ProgressionQuestSystem.GetTimeUntilWeeklyResetText()}";
+            if (_questsDailyTimerText != null) _questsDailyTimerText.text = $"Reset: {ProgressionQuestSystem.GetTimeUntilDailyResetText()}";
+
+            for (int i = 0; i < _weeklyQuestCards.Length; i++)
+            {
+                var q = i < data.weeklyQuests.Count ? data.weeklyQuests[i] : null;
+                ApplyQuestCardData(_weeklyQuestCards[i], q, isWeekly: true);
+            }
+            for (int i = 0; i < _dailyQuestCards.Length; i++)
+            {
+                var q = i < data.dailyQuests.Count ? data.dailyQuests[i] : null;
+                ApplyQuestCardData(_dailyQuestCards[i], q, isWeekly: false);
+            }
+        }
+
+        private static void ApplyQuestCardData(QuestCardUi card, ActiveQuestEntry q, bool isWeekly)
+        {
+            if (q == null) return;
+            bool done = q.completed;
+            if (card.titleTxt != null)
+            {
+                card.titleTxt.text = q.title;
+                card.titleTxt.color = done ? new Color(0.56f, 0.96f, 0.66f) : Color.white;
+            }
+            if (card.descTxt != null)
+                card.descTxt.text = q.description;
+            if (card.rewardTxt != null)
+                card.rewardTxt.text = done ? "ERLEDIGT" : $"+{q.xpReward} XP";
+            if (card.rewardBg != null)
+                card.rewardBg.color = done ? new Color(0.18f, 0.56f, 0.34f, 0.95f) : (isWeekly ? new Color(0.76f, 0.52f, 0.14f, 0.95f) : new Color(0.18f, 0.46f, 0.68f, 0.95f));
+            if (card.progressFill != null)
+            {
+                card.progressFill.fillAmount = q.target > 0 ? Mathf.Clamp01(q.progress / (float)q.target) : 0f;
+                card.progressFill.color = done ? new Color(0.28f, 0.86f, 0.46f) : (isWeekly ? new Color(0.96f, 0.74f, 0.22f) : new Color(0.32f, 0.86f, 0.96f));
+            }
+            if (card.progressTxt != null)
+            {
+                card.progressTxt.text = done ? $"{q.target} / {q.target}" : $"{q.progress} / {q.target}";
+                card.progressTxt.color = done ? new Color(0.56f, 0.96f, 0.66f) : new Color(0.88f, 0.92f, 0.96f);
+            }
+            if (card.bg != null)
+                card.bg.color = done ? new Color(0.08f, 0.16f, 0.12f, 0.96f) : (isWeekly ? new Color(0.12f, 0.11f, 0.16f, 0.95f) : new Color(0.09f, 0.11f, 0.15f, 0.95f));
+            if (card.outline != null)
+                card.outline.effectColor = done ? new Color(0.28f, 0.86f, 0.46f, 0.42f) : new Color(1f, 1f, 1f, isWeekly ? 0.18f : 0.12f);
         }
 
         private bool MatchesItemCategoryFilter(WeaponCategory cat, int filter)
@@ -2804,11 +3037,11 @@ namespace CircleRoyale
             _endVictoryGlow.sprite = ProceduralAssetFactory.SoftGlowSprite;
             _endVictoryGlow.raycastTarget = false;
 
-            GameObject card = CreateRoundedBox("EndCard", _endPanel.transform, Vector2.zero, new Vector2(560, 496), new Color(0.10f, 0.12f, 0.17f, 0.97f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.15f, addShadow: true);
+            GameObject card = CreateRoundedBox("EndCard", _endPanel.transform, Vector2.zero, new Vector2(560, 552), new Color(0.10f, 0.12f, 0.17f, 0.97f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.15f, addShadow: true);
             _endCardRt = card.GetComponent<RectTransform>();
             _endCardCg = card.AddComponent<CanvasGroup>();
 
-            GameObject banner = CreateRoundedBox("Banner", card.transform, new Vector2(0, 182), new Vector2(524, 92), new Color(0.94f, 0.66f, 0.16f), ProceduralAssetFactory.UiRoundedCardSprite);
+            GameObject banner = CreateRoundedBox("Banner", card.transform, new Vector2(0, 210), new Vector2(524, 92), new Color(0.94f, 0.66f, 0.16f), ProceduralAssetFactory.UiRoundedCardSprite);
             _endBannerImg = banner.GetComponent<Image>();
             banner.AddComponent<Mask>().showMaskGraphic = true;
 
@@ -2828,41 +3061,55 @@ namespace CircleRoyale
             _endVictoryCrown = new GameObject("VictoryCrown");
             _endVictoryCrown.transform.SetParent(card.transform, false);
             var cRt = _endVictoryCrown.AddComponent<RectTransform>();
-            cRt.anchoredPosition = new Vector2(0f, 252f);
+            cRt.anchoredPosition = new Vector2(0f, 280f);
             cRt.sizeDelta = new Vector2(74f, 74f);
             var cImg = _endVictoryCrown.AddComponent<Image>();
             cImg.sprite = ProceduralAssetFactory.UiCrownSprite;
             cImg.preserveAspect = true;
             cImg.raycastTarget = false;
 
-            _endSubtitleText = CreateText("EndSub", card.transform, new Vector2(0, 108), new Vector2(490, 34), "", 18, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+            _endSubtitleText = CreateText("EndSub", card.transform, new Vector2(0, 136), new Vector2(490, 34), "", 18, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
 
             // Ranked Progress / Decrease Bar (only shown in Ranked mode)
-            _endRankedRoot = CreateRoundedBox("EndRankedBox", card.transform, new Vector2(0f, 64f), new Vector2(486f, 44f), new Color(0.06f, 0.08f, 0.12f, 0.94f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.12f);
+            _endRankedRoot = CreateRoundedBox("EndRankedBox", card.transform, new Vector2(0f, 94f), new Vector2(486f, 44f), new Color(0.06f, 0.08f, 0.12f, 0.94f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.12f);
             _endRankedLabel = CreateText("EndRankedLbl", _endRankedRoot.transform, new Vector2(0f, 10f), new Vector2(464f, 20f), "RANKED", 12, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
             GameObject rBarBg = CreateRoundedBox("EndRankedBarBg", _endRankedRoot.transform, new Vector2(0f, -10f), new Vector2(452f, 12f), new Color(0.03f, 0.04f, 0.07f, 1f), ProceduralAssetFactory.UiRoundedPillSprite);
             rBarBg.AddComponent<Mask>().showMaskGraphic = true;
             _endRankedFill = CreateFillBar(rBarBg.transform, new Color(0.96f, 0.76f, 0.22f));
             _endRankedRoot.SetActive(false);
 
-            // 5 sleek rounded stat cards (3 top + 2 bottom)
-            _endKillsValText = CreateEndStatBox(card.transform, -162f, "KILLS / ASSISTS", new Color(0.96f, 0.42f, 0.36f), -16f);
-            _endDmgValText = CreateEndStatBox(card.transform, 0f, "SCHADEN", new Color(0.42f, 0.84f, 1.0f), -16f);
-            _endTimeValText = CreateEndStatBox(card.transform, 162f, "ÜBERLEBENSZEIT", new Color(0.96f, 0.78f, 0.28f), -16f);
-            _endAccValText = CreateEndStatBox(card.transform, -84f, "TREFFERQUOTE", new Color(0.46f, 0.92f, 0.56f), -100f, 70f);
-            _endChestsValText = CreateEndStatBox(card.transform, 84f, "KISTEN", new Color(0.86f, 0.54f, 1.0f), -100f, 70f);
+            // Player Level & XP Progress Box
+            _endXpRoot = CreateRoundedBox("EndXpBox", card.transform, new Vector2(0f, 38f), new Vector2(486f, 52f), new Color(0.06f, 0.08f, 0.12f, 0.94f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.12f);
+            _endXpLabel = CreateText("EndXpLbl", _endXpRoot.transform, new Vector2(-72f, 12f), new Vector2(316f, 18f), "LEVEL 1  •  +0 XP", 12, FontStyle.Bold, new Color(0.46f, 0.90f, 1f), TextAnchor.MiddleLeft);
+            _endXpLabel.resizeTextForBestFit = true;
+            _endXpLabel.resizeTextMinSize = 8;
+            _endXpLabel.resizeTextMaxSize = 12;
+            _endXpLevelUpText = CreateText("EndXpLvUp", _endXpRoot.transform, new Vector2(158f, 12f), new Vector2(148f, 18f), "0 / 100 XP", 11, FontStyle.Bold, new Color(0.96f, 0.84f, 0.30f), TextAnchor.MiddleRight);
+            _endXpLevelUpText.resizeTextForBestFit = true;
+            _endXpLevelUpText.resizeTextMinSize = 8;
+            _endXpLevelUpText.resizeTextMaxSize = 11;
+            GameObject xpBarBg = CreateRoundedBox("EndXpBarBg", _endXpRoot.transform, new Vector2(0f, -11f), new Vector2(452f, 12f), new Color(0.03f, 0.04f, 0.07f, 1f), ProceduralAssetFactory.UiRoundedPillSprite);
+            xpBarBg.AddComponent<Mask>().showMaskGraphic = true;
+            _endXpFill = CreateFillBar(xpBarBg.transform, new Color(0.30f, 0.84f, 0.96f));
 
-            _endSpectateBtn = CreateButton("SpectateBtn", card.transform, new Vector2(-168f, -196f), new Vector2(152f, 46f), "ZUSCHAUEN", 15, new Color(0.24f, 0.48f, 0.78f), Color.white, () =>
+            // 5 sleek rounded stat cards (3 top + 2 bottom)
+            _endKillsValText = CreateEndStatBox(card.transform, -162f, "KILLS / ASSISTS", new Color(0.96f, 0.42f, 0.36f), -36f, 88f);
+            _endDmgValText = CreateEndStatBox(card.transform, 0f, "SCHADEN", new Color(0.42f, 0.84f, 1.0f), -36f, 88f);
+            _endTimeValText = CreateEndStatBox(card.transform, 162f, "ÜBERLEBENSZEIT", new Color(0.96f, 0.78f, 0.28f), -36f, 88f);
+            _endAccValText = CreateEndStatBox(card.transform, -84f, "TREFFERQUOTE", new Color(0.46f, 0.92f, 0.56f), -118f, 68f);
+            _endChestsValText = CreateEndStatBox(card.transform, 84f, "KISTEN", new Color(0.86f, 0.54f, 1.0f), -118f, 68f);
+
+            _endSpectateBtn = CreateButton("SpectateBtn", card.transform, new Vector2(-168f, -216f), new Vector2(152f, 46f), "ZUSCHAUEN", 15, new Color(0.24f, 0.48f, 0.78f), Color.white, () =>
             {
                 _endPanel.SetActive(false);
                 _hudPanel.SetActive(true);
             }).gameObject;
-            CreateButton("NextTryBtn", card.transform, new Vector2(0f, -196f), new Vector2(168f, 46f), "NÄCHSTER VERSUCH", 15, new Color(0.18f, 0.78f, 0.42f), new Color(0.06f, 0.12f, 0.08f), () =>
+            CreateButton("NextTryBtn", card.transform, new Vector2(0f, -216f), new Vector2(168f, 46f), "NÄCHSTER VERSUCH", 15, new Color(0.18f, 0.78f, 0.42f), new Color(0.06f, 0.12f, 0.08f), () =>
             {
                 if (_endAnimCoroutine != null) { StopCoroutine(_endAnimCoroutine); _endAnimCoroutine = null; }
                 GameManager.Instance.RestartMatchInstant();
             });
-            CreateButton("BackLobbyBtn", card.transform, new Vector2(168f, -196f), new Vector2(156f, 46f), "ZUR LOBBY", 15, new Color(0.94f, 0.66f, 0.16f), new Color(0.09f, 0.10f, 0.12f), () =>
+            CreateButton("BackLobbyBtn", card.transform, new Vector2(168f, -216f), new Vector2(156f, 46f), "ZUR LOBBY", 15, new Color(0.94f, 0.66f, 0.16f), new Color(0.09f, 0.10f, 0.12f), () =>
             {
                 if (_endAnimCoroutine != null) { StopCoroutine(_endAnimCoroutine); _endAnimCoroutine = null; }
                 GameManager.Instance.ReturnToLobby();
@@ -2887,6 +3134,7 @@ namespace CircleRoyale
             _guidePanel.SetActive(false);
             if (_lobbyBrowserPanel != null) _lobbyBrowserPanel.SetActive(false);
             if (_itemCustomPanel != null) _itemCustomPanel.SetActive(false);
+            if (_questsPanel != null) _questsPanel.SetActive(false);
             if (_shootingRangeBar != null) _shootingRangeBar.SetActive(false);
             if (_spectatorBannerObj != null) _spectatorBannerObj.SetActive(false);
             if (_augmentPickerPanel != null) _augmentPickerPanel.SetActive(false);
@@ -2906,6 +3154,7 @@ namespace CircleRoyale
             RefreshRankedPanel();
             RefreshLeftShopPanel();
             RefreshOnlinePanel();
+            RefreshLobbyProgressionStrip();
             _lastActiveMenuRoot = null;
             _savedLobbyFocus = null;
             _currentMenuFocus = null;
@@ -2923,6 +3172,7 @@ namespace CircleRoyale
             if (_guidePanel != null) _guidePanel.transform.SetAsLastSibling();
             if (_lobbyBrowserPanel != null) _lobbyBrowserPanel.transform.SetAsLastSibling();
             if (_itemCustomPanel != null) _itemCustomPanel.transform.SetAsLastSibling();
+            if (_questsPanel != null) _questsPanel.transform.SetAsLastSibling();
 
             Vector2 cardEnd = new Vector2(0f, 0f);
             Vector2 cardStart = new Vector2(0f, -960f);
@@ -3488,8 +3738,80 @@ namespace CircleRoyale
                 }
             }
 
+            if (_endXpRoot != null)
+            {
+                var xpRep = ProgressionQuestSystem.LastMatchReport;
+                if (!xpRep.active)
+                {
+                    var d = ProgressionQuestSystem.Data;
+                    int req = ProgressionQuestSystem.GetXpRequiredForLevel(d.level);
+                    _endXpLabel.text = $"LEVEL {d.level}  •  +0 XP";
+                    _endXpLevelUpText.text = $"{d.xpIntoLevel} / {req} XP";
+                    _endXpLevelUpText.color = new Color(0.76f, 0.84f, 0.92f);
+                    if (_endXpFill != null)
+                    {
+                        _endXpFill.color = new Color(0.30f, 0.84f, 0.96f);
+                        _endXpFill.fillAmount = req > 0 ? Mathf.Clamp01(d.xpIntoLevel / (float)req) : 0f;
+                    }
+                }
+                else
+                {
+                    string qTag = xpRep.questXpEarned > 0 ? $" (Match +{xpRep.gameplayXpEarned} / Quests +{xpRep.questXpEarned})" : "";
+                    _endXpLabel.text = $"LEVEL {xpRep.newLevel}  •  +{xpRep.totalXpEarned} XP{qTag}";
+                    bool leveledUp = xpRep.newLevel > xpRep.oldLevel;
+                    if (leveledUp)
+                    {
+                        _endXpLevelUpText.text = $"LEVEL UP! {xpRep.oldLevel}→{xpRep.newLevel} (+{xpRep.coinsFromLevelUps} Coins)";
+                        _endXpLevelUpText.color = new Color(1f, 0.86f, 0.28f);
+                    }
+                    else
+                    {
+                        _endXpLevelUpText.text = $"{xpRep.newXpIntoLevel} / {xpRep.newXpRequired} XP";
+                        _endXpLevelUpText.color = new Color(0.84f, 0.92f, 0.98f);
+                    }
+                    if (_endXpFill != null)
+                    {
+                        _endXpFill.color = leveledUp ? new Color(1f, 0.82f, 0.24f) : new Color(0.30f, 0.84f, 0.96f);
+                        _endXpFill.fillAmount = xpRep.oldXpRequired > 0 ? Mathf.Clamp01(xpRep.oldXpIntoLevel / (float)xpRep.oldXpRequired) : 0f;
+                        StartCoroutine(AnimateEndXpBarRoutine(xpRep));
+                    }
+                }
+            }
+
             if (_endAnimCoroutine != null) StopCoroutine(_endAnimCoroutine);
             _endAnimCoroutine = StartCoroutine(EndScreenPopAndShineRoutine(victory));
+        }
+
+        private System.Collections.IEnumerator AnimateEndXpBarRoutine(MatchXpReport rep)
+        {
+            if (_endXpFill == null) yield break;
+            float startFill = rep.oldXpRequired > 0 ? Mathf.Clamp01(rep.oldXpIntoLevel / (float)rep.oldXpRequired) : 0f;
+            float endFill = rep.newXpRequired > 0 ? Mathf.Clamp01(rep.newXpIntoLevel / (float)rep.newXpRequired) : 0f;
+            yield return new WaitForSecondsRealtime(0.28f);
+
+            if (rep.newLevel > rep.oldLevel)
+            {
+                float t1 = 0f;
+                const float dur1 = 0.42f;
+                while (t1 < dur1 && _endXpFill != null && _endPanel.activeSelf)
+                {
+                    t1 += Time.unscaledDeltaTime;
+                    _endXpFill.fillAmount = Mathf.Lerp(startFill, 1f, Mathf.Clamp01(t1 / dur1));
+                    yield return null;
+                }
+                startFill = 0f;
+            }
+
+            float t = 0f;
+            const float dur = 0.65f;
+            while (t < dur && _endXpFill != null && _endPanel.activeSelf)
+            {
+                t += Time.unscaledDeltaTime;
+                float p = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / dur));
+                _endXpFill.fillAmount = Mathf.Lerp(startFill, endFill, p);
+                yield return null;
+            }
+            if (_endXpFill != null) _endXpFill.fillAmount = endFill;
         }
 
         private System.Collections.IEnumerator AnimateEndRankedBarRoutine(RankedDeltaReport rep)
@@ -5115,6 +5437,7 @@ namespace CircleRoyale
         private GameObject GetActiveMenuRoot()
         {
             if (_crateModalOverlay != null && _crateModalOverlay.activeSelf) return _crateModalOverlay;
+            if (_questsPanel != null && _questsPanel.activeSelf) return _questsPanel;
             if (_guidePanel != null && _guidePanel.activeSelf) return _guidePanel;
             if (_lobbyBrowserPanel != null && _lobbyBrowserPanel.activeSelf) return _lobbyBrowserPanel;
             if (_itemCustomPanel != null && _itemCustomPanel.activeSelf) return _itemCustomPanel;
@@ -5159,6 +5482,8 @@ namespace CircleRoyale
                     return _crateOkayBtnObj.GetComponent<Selectable>();
                 return FindFirstNavigable(root);
             }
+            if (root == _questsPanel)
+                return FindSelectableByName(root, "CloseQuestsBtn") ?? FindFirstNavigable(root);
             if (root == _guidePanel)
                 return FindSelectableByName(root, "CloseGuide") ?? FindFirstNavigable(root);
             if (root == _lobbyBrowserPanel)
@@ -5338,7 +5663,8 @@ namespace CircleRoyale
             {
                 bool returningToLobby = activeRoot == _lobbyPanel &&
                     (_lastActiveMenuRoot == _guidePanel || _lastActiveMenuRoot == _lobbyBrowserPanel ||
-                     _lastActiveMenuRoot == _itemCustomPanel || _lastActiveMenuRoot == _crateModalOverlay);
+                     _lastActiveMenuRoot == _itemCustomPanel || _lastActiveMenuRoot == _questsPanel ||
+                     _lastActiveMenuRoot == _crateModalOverlay);
 
                 _lastActiveMenuRoot = activeRoot;
                 _lastCrateRevealState = false;
@@ -5365,6 +5691,13 @@ namespace CircleRoyale
             {
                 if (_uiFocusRingObj != null && _uiFocusRingObj.activeSelf)
                     _uiFocusRingObj.SetActive(false);
+                if (InputAdapter.GetCancelDown())
+                {
+                    if (activeRoot == _questsPanel) _questsPanel.SetActive(false);
+                    else if (activeRoot == _guidePanel) _guidePanel.SetActive(false);
+                    else if (activeRoot == _lobbyBrowserPanel) _lobbyBrowserPanel.SetActive(false);
+                    else if (activeRoot == _itemCustomPanel) _itemCustomPanel.SetActive(false);
+                }
                 return;
             }
 
@@ -5491,6 +5824,11 @@ namespace CircleRoyale
                         RefreshLeftShopPanel();
                         SoundLibrary.PlayUi("crate_tick", 0.18f, 0.02f);
                     }
+                }
+                else if (activeRoot == _questsPanel)
+                {
+                    _questsPanel.SetActive(false);
+                    SoundLibrary.PlayUi("crate_tick", 0.18f, 0.02f);
                 }
                 else if (activeRoot == _guidePanel)
                 {

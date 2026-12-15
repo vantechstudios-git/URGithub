@@ -214,16 +214,21 @@ namespace CircleRoyale
             if (disconnectIfClient && NetSession != null && NetSession.Role == NetSessionRole.Client)
                 NetSession.Disconnect();
 
-            if (IsFfaMode && State == GameState.Playing && CosmeticShopSystem.HasCommittedBet)
+            if (IsFfaMode && State == GameState.Playing)
             {
                 int myKills = LocalPlayer != null ? LocalPlayer.Kills : 0;
-                int better = 0;
-                for (int i = 0; i < AllCombatants.Count; i++)
+                if (CosmeticShopSystem.HasCommittedBet)
                 {
-                    var c = AllCombatants[i];
-                    if (c != null && c != LocalPlayer && c.Kills > myKills) better++;
+                    int better = 0;
+                    for (int i = 0; i < AllCombatants.Count; i++)
+                    {
+                        var c = AllCombatants[i];
+                        if (c != null && c != LocalPlayer && c.Kills > myKills) better++;
+                    }
+                    CosmeticShopSystem.SettleFfaBetOnExit(myKills, 1 + better);
                 }
-                CosmeticShopSystem.SettleFfaBetOnExit(myKills, 1 + better);
+                if (myKills >= 3 || (Time.time - _matchStartTime) >= 90f)
+                    ProgressionQuestSystem.RecordMatchFinished(false, false);
             }
 
             StormZone.StopZone();
@@ -423,6 +428,7 @@ namespace CircleRoyale
         {
             CleanupMatchObjects();
             MapGenerator.ClearMap();
+            ProgressionQuestSystem.BeginMatchReport();
             State = GameState.Generating;
             // Wait one frame so Destroy() from LobbyDemo / previous match clears all Physics2D colliders cleanly before seeded map gen
             yield return null;
@@ -1096,6 +1102,11 @@ namespace CircleRoyale
                 SpawnRangeDummy(dummyPos[i], i + 1);
             }
 
+            GameObject wsGo = new GameObject("ShootingRangeUpgradeStation");
+            wsGo.transform.SetParent(_matchRoot);
+            wsGo.transform.position = new Vector2(-18.5f, 5.5f);
+            wsGo.AddComponent<WeaponUpgradeStation>().Initialize();
+
             if (Camera.main != null)
             {
                 Camera.main.orthographicSize = 11.5f;
@@ -1255,9 +1266,16 @@ namespace CircleRoyale
             if (!IsDominationMode || owners == null || progressPct == null) return;
             for (int i = 0; i < 3; i++)
             {
+                sbyte prevOwner = DominationZones[i].ownerTeam;
                 DominationZones[i].ownerTeam = owners[i];
                 DominationZones[i].progress = Mathf.Clamp01(progressPct[i] / 100f);
                 DominationZones[i].contested = (contestedMask & (1 << i)) != 0;
+                if (prevOwner != owners[i] && LocalPlayer != null && LocalPlayer.IsAlive && !LocalPlayer.IsDropping &&
+                    owners[i] == LocalPlayer.TeamId &&
+                    ((Vector2)LocalPlayer.transform.position - DominationZones[i].position).sqrMagnitude <= DominationZoneRadius * DominationZoneRadius)
+                {
+                    ProgressionQuestSystem.RecordDominationCapture();
+                }
             }
             UpdateDominationVisuals();
         }
@@ -1404,7 +1422,14 @@ namespace CircleRoyale
                                     string capMsg = $"{GetTdmTeamName(capTeam)} erobert Zone {zone.label}!";
                                     UI.PushKillFeed(capMsg);
                                     if (LocalPlayer != null && LocalPlayer.TeamId == capTeam)
+                                    {
                                         SoundLibrary.PlayUi("pickup", 0.62f, 0.03f);
+                                        if (LocalPlayer.IsAlive && !LocalPlayer.IsDropping &&
+                                            ((Vector2)LocalPlayer.transform.position - zone.position).sqrMagnitude <= rSq)
+                                        {
+                                            ProgressionQuestSystem.RecordDominationCapture();
+                                        }
+                                    }
 #if UNITY_RELAY_ENABLED
                                     if (NetSession != null && NetSession.Role == NetSessionRole.Host)
                                         RelayMatchSync.Instance?.BroadcastKillFeed(capMsg, AliveCount);
@@ -2103,7 +2128,9 @@ namespace CircleRoyale
             else
                 RankedSystem.ClearLastMatchReport();
 
+            ProgressionQuestSystem.RecordMatchFinished(victory, !IsTdmMode && !IsFfaMode && !IsDominationMode);
             CosmeticShopSystem.AwardMatchCoins(victory, kills, SelectedDifficulty, placement, IsTdmMode, assists, IsFfaMode);
+            ProgressionQuestSystem.FinalizeMatchReport();
         }
 
         public void ActivateTdmKillstreak(CharacterEntity caller, TdmKillstreakType type, Vector2 targetPos, bool fromNetwork = false)

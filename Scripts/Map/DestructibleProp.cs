@@ -209,9 +209,12 @@ namespace CircleRoyale
             }
         }
 
-        public void TakeDamage(float dmg, bool fromNetwork = false, bool isExplosive = false)
+        private CharacterEntity _lastAttacker;
+
+        public void TakeDamage(float dmg, bool fromNetwork = false, bool isExplosive = false, CharacterEntity attacker = null)
         {
             if (currentHealth <= 0f || _destroyedHandled) return;
+            if (attacker != null) _lastAttacker = attacker;
             if (isExplosive && isBreachableStructure)
                 dmg *= 2.5f;
 
@@ -263,6 +266,9 @@ namespace CircleRoyale
             if (currentHealth <= 0f)
             {
                 _destroyedHandled = true;
+                var creditedAttacker = attacker != null ? attacker : _lastAttacker;
+                if (!fromNetwork && creditedAttacker != null && creditedAttacker.IsHumanPlayer)
+                    ProgressionQuestSystem.RecordStructureDestroyed();
                 if (isExplosiveBarrel && !_exploded)
                 {
                     _exploded = true;
@@ -507,7 +513,7 @@ namespace CircleRoyale
                 var dp = h.GetComponent<DestructibleProp>();
                 if (dp != null && dp.currentHealth > 0f)
                 {
-                    dp.TakeDamage(170f * Mathf.Max(0.45f, falloff), fromNetwork, isExplosive: true);
+                    dp.TakeDamage(170f * Mathf.Max(0.45f, falloff), fromNetwork, isExplosive: true, _lastAttacker);
                     continue;
                 }
 

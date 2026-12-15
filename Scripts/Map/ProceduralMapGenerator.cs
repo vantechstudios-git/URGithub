@@ -30,7 +30,12 @@ namespace CircleRoyale
         CrystalGrotto,
         AshBasalt,
         MushroomHollow,
-        SandstoneRuin
+        SandstoneRuin,
+        FrostTundra,
+        ToxicMire,
+        ObsidianRift,
+        AmberSteppe,
+        BioluminescentReef
     }
 
     public class PoiZone
@@ -73,7 +78,18 @@ namespace CircleRoyale
         public List<PoiZone> Pois { get; } = new List<PoiZone>();
         public List<Rect> PlazaRects { get; } = new List<Rect>();
         public List<Rect> HouseBounds { get; } = new List<Rect>();
+        public List<Rect> BuildingFloorRects { get; } = new List<Rect>();
         public List<Rect> CaveWallRects { get; } = new List<Rect>();
+
+        public bool IsOnBuildingFloor(Vector2 pos)
+        {
+            for (int i = 0; i < BuildingFloorRects.Count; i++)
+            {
+                if (BuildingFloorRects[i].Contains(pos))
+                    return true;
+            }
+            return false;
+        }
         public List<RoadSegment> RoadSegments { get; } = new List<RoadSegment>();
         public List<Vector2> TreePositions { get; } = new List<Vector2>();
         public List<Vector2> Waypoints { get; } = new List<Vector2>();
@@ -109,6 +125,15 @@ namespace CircleRoyale
             Bunker
         }
 
+        private enum HouseShape
+        {
+            Rect,
+            LShape,
+            TShape,
+            Cross,
+            Octagon
+        }
+
         private Transform _mapRoot;
         private readonly List<TreeCanopyEntry> _treeCanopies = new List<TreeCanopyEntry>();
         private readonly List<BiomeSite> _biomes = new List<BiomeSite>();
@@ -117,6 +142,8 @@ namespace CircleRoyale
         private float _cavePhaseB;
         private Texture2D _biomeGroundTex;
         private Sprite _biomeGroundSprite;
+        private int _houseSequence;
+        private int _shapeSeedOffset;
 
         public void ClearMap()
         {
@@ -126,6 +153,7 @@ namespace CircleRoyale
             Pois.Clear();
             PlazaRects.Clear();
             HouseBounds.Clear();
+            BuildingFloorRects.Clear();
             CaveWallRects.Clear();
             RoadSegments.Clear();
             TreePositions.Clear();
@@ -138,6 +166,8 @@ namespace CircleRoyale
             TdmCenter = Vector2.zero;
             _treeCanopies.Clear();
             _biomes.Clear();
+            _houseSequence = 0;
+            _shapeSeedOffset = 0;
         }
 
         public void GenerateMap(int seed = -1)
@@ -146,6 +176,7 @@ namespace CircleRoyale
 
             if (seed >= 0) Random.InitState(seed);
             ClearMap();
+            _shapeSeedOffset = Random.Range(0, 5);
             MapGenerationVersion++;
             _mapRoot = new GameObject("GeneratedMap").transform;
             _mapRoot.SetParent(transform);
@@ -224,20 +255,34 @@ namespace CircleRoyale
             _cavePhaseA = Random.Range(0f, Mathf.PI * 2f);
             _cavePhaseB = Random.Range(0f, Mathf.PI * 2f);
 
-            // Place 8 organic Voronoi biome centers across the map (CrystalGrotto kept rare)
-            BiomeType[] pool =
+            // Pick a rotating subset of 4-5 biomes from the full 10-biome pool so each match feels fresh
+            // while keeping the in-match biome count balanced (8 Voronoi centers total)
+            BiomeType[] allBiomes = (BiomeType[])System.Enum.GetValues(typeof(BiomeType));
+            for (int i = allBiomes.Length - 1; i > 0; i--)
             {
-                BiomeType.MossCavern,
-                BiomeType.MossCavern,
-                BiomeType.AshBasalt,
-                BiomeType.AshBasalt,
-                BiomeType.MushroomHollow,
-                BiomeType.MushroomHollow,
-                BiomeType.SandstoneRuin,
-                BiomeType.CrystalGrotto
-            };
+                int j = Random.Range(0, i + 1);
+                (allBiomes[i], allBiomes[j]) = (allBiomes[j], allBiomes[i]);
+            }
 
-            // Shuffle pool deterministically
+            int activeBiomeTypes = Mathf.Min(allBiomes.Length, Random.Range(4, 6));
+            var chosenTypes = new List<BiomeType>(activeBiomeTypes);
+            for (int i = 0; i < activeBiomeTypes; i++)
+                chosenTypes.Add(allBiomes[i]);
+
+            const int siteCount = 8;
+            var pool = new BiomeType[siteCount];
+            for (int i = 0; i < siteCount; i++)
+            {
+                BiomeType picked = chosenTypes[i % chosenTypes.Count];
+                // Keep CrystalGrotto rare (at most 1 site if present in this match's rotation)
+                if (i >= chosenTypes.Count && picked == BiomeType.CrystalGrotto && chosenTypes.Count > 1)
+                {
+                    int fallbackIdx = (i + 1) % chosenTypes.Count;
+                    picked = chosenTypes[fallbackIdx];
+                }
+                pool[i] = picked;
+            }
+
             for (int i = pool.Length - 1; i > 0; i--)
             {
                 int j = Random.Range(0, i + 1);
@@ -298,6 +343,11 @@ namespace CircleRoyale
                 BiomeType.AshBasalt => new Color(0.21f, 0.18f, 0.17f),
                 BiomeType.MushroomHollow => new Color(0.14f, 0.29f, 0.27f),
                 BiomeType.SandstoneRuin => new Color(0.45f, 0.37f, 0.24f),
+                BiomeType.FrostTundra => new Color(0.22f, 0.33f, 0.43f),
+                BiomeType.ToxicMire => new Color(0.19f, 0.31f, 0.14f),
+                BiomeType.ObsidianRift => new Color(0.13f, 0.11f, 0.19f),
+                BiomeType.AmberSteppe => new Color(0.38f, 0.27f, 0.15f),
+                BiomeType.BioluminescentReef => new Color(0.10f, 0.24f, 0.31f),
                 _ => new Color(0.20f, 0.34f, 0.19f)
             };
         }
@@ -422,6 +472,11 @@ namespace CircleRoyale
                     BiomeType.AshBasalt => i % 2 == 0 ? new Color(0.88f, 0.34f, 0.12f, 0.20f) : new Color(0.10f, 0.09f, 0.10f, 0.36f),
                     BiomeType.MushroomHollow => i % 2 == 0 ? new Color(0.18f, 0.78f, 0.66f, 0.22f) : new Color(0.45f, 0.30f, 0.78f, 0.18f),
                     BiomeType.SandstoneRuin => i % 2 == 0 ? new Color(0.62f, 0.50f, 0.30f, 0.30f) : new Color(0.36f, 0.29f, 0.18f, 0.26f),
+                    BiomeType.FrostTundra => i % 2 == 0 ? new Color(0.58f, 0.84f, 0.98f, 0.24f) : new Color(0.36f, 0.56f, 0.78f, 0.22f),
+                    BiomeType.ToxicMire => i % 2 == 0 ? new Color(0.46f, 0.86f, 0.20f, 0.24f) : new Color(0.22f, 0.42f, 0.14f, 0.28f),
+                    BiomeType.ObsidianRift => i % 2 == 0 ? new Color(0.56f, 0.20f, 0.88f, 0.22f) : new Color(0.08f, 0.06f, 0.14f, 0.38f),
+                    BiomeType.AmberSteppe => i % 2 == 0 ? new Color(0.82f, 0.54f, 0.18f, 0.26f) : new Color(0.48f, 0.32f, 0.14f, 0.26f),
+                    BiomeType.BioluminescentReef => i % 2 == 0 ? new Color(0.14f, 0.84f, 0.90f, 0.24f) : new Color(0.92f, 0.36f, 0.64f, 0.18f),
                     _ => i % 2 == 0 ? new Color(0.22f, 0.46f, 0.20f, 0.32f) : new Color(0.34f, 0.55f, 0.25f, 0.26f)
                 };
                 psr.sortingOrder = -49;
@@ -910,6 +965,7 @@ namespace CircleRoyale
             TdmSpawnZones.Add(new TdmSpawnZone { defaultTeamId = teamId, label = label, center = center, pads = pads });
             SpawnTdmBalancedPickups(center + new Vector2(forwardDirX * 4.5f, 3.6f), highTier: false);
             SpawnTdmBalancedPickups(center + new Vector2(forwardDirX * 4.5f, -3.6f), highTier: false);
+            SpawnUpgradeStation(center + new Vector2(forwardDirX * 2.2f, 6.2f));
         }
 
         private void BuildTdm4TeamCornerBase(int teamId, string label, Vector2 center, Color teamCol)
@@ -943,6 +999,7 @@ namespace CircleRoyale
             TdmHomeSpawns.Add(center);
             TdmSpawnZones.Add(new TdmSpawnZone { defaultTeamId = teamId, label = label, center = center, pads = pads });
             SpawnTdmBalancedPickups(center + toCenter * 5.8f, highTier: false);
+            SpawnUpgradeStation(center + new Vector2(sx * 4.2f, -sy * 3.8f));
         }
 
         private void BuildTdmCornerFlipZone(int defaultTeamId, string label, Vector2 center)
@@ -965,6 +1022,7 @@ namespace CircleRoyale
         {
             Rect r = new Rect(center.x - w * 0.5f, center.y - h * 0.5f, w, h);
             HouseBounds.Add(r);
+            BuildingFloorRects.Add(r);
 
             GameObject pav = new GameObject(name);
             pav.transform.SetParent(_mapRoot);
@@ -1133,17 +1191,20 @@ namespace CircleRoyale
             }
 
             int guaranteed = Mathf.Min(shuffled.Count, 28);
+            int refreshRelicsSpawned = 0;
             for (int i = 0; i < guaranteed; i++)
             {
                 var w = shuffled[i];
                 ItemRarity rar;
                 if (w.isRelic)
                 {
-                    if (!ItemCustomizationSystem.IsRarityEnabled(ItemRarity.Relic) ||
+                    if (refreshRelicsSpawned >= 1 ||
+                        !ItemCustomizationSystem.IsRarityEnabled(ItemRarity.Relic) ||
                         WeaponDatabase.Instance.IsRelicWeaponInMatch(w.id) ||
-                        Random.value > 0.30f)
+                        Random.value > 0.08f)
                         continue;
                     rar = ItemRarity.Relic;
+                    refreshRelicsSpawned++;
                 }
                 else
                 {
@@ -1690,17 +1751,22 @@ namespace CircleRoyale
 
             for (int i = 0; i < offsets.Length; i++)
             {
-                float w = Random.Range(12.5f, 16.5f);
-                float h = Random.Range(10.5f, 14.5f);
+                float w = Random.Range(13.0f, 16.5f);
+                float h = Random.Range(11.0f, 14.5f);
                 Vector2 hc = c + offsets[i];
                 Rect r = new Rect(hc.x - w * 0.5f, hc.y - h * 0.5f, w, h);
                 if (!OverlapsAnyHouse(r, 2.5f))
                 {
-                    HouseBounds.Add(r);
+                    int hIdx = ++_houseSequence;
                     if (i == 0)
-                        BuildBunkerBuilding(r, HouseBounds.Count, highTierLoot: true);
+                    {
+                        HouseBounds.Add(r);
+                        BuildBunkerBuilding(r, hIdx, highTierLoot: true);
+                    }
                     else
-                        BuildHouse(r, HouseBounds.Count, highTierLoot: true);
+                    {
+                        BuildHouse(r, hIdx, highTierLoot: true, addBounds: true);
+                    }
                 }
             }
 
@@ -1709,6 +1775,7 @@ namespace CircleRoyale
             // Central City Plaza Kisten & Barriers
             SpawnChest(c + new Vector2(3.5f, 3.5f));
             SpawnChest(c + new Vector2(-4.2f, -3.5f));
+            SpawnUpgradeStation(c + new Vector2(5.5f, -5.5f));
             SpawnFurniture(_mapRoot, c + new Vector2(0f, 5.5f), new Vector2(3.2f, 0.9f), new Color(0.46f, 0.48f, 0.52f), 140f);
             SpawnFurniture(_mapRoot, c + new Vector2(0f, -5.5f), new Vector2(3.2f, 0.9f), new Color(0.46f, 0.48f, 0.52f), 140f);
 
@@ -1752,6 +1819,7 @@ namespace CircleRoyale
                 {
                     // Kiosk: three walls and a roof tint
                     Color kc = new Color(0.42f, 0.46f, 0.52f);
+                    BuildingFloorRects.Add(new Rect(pos.x - 1.9f, pos.y - 1.6f, 3.8f, 3.2f));
                     CreateTiledBox("KioskFloor", pos, new Vector2(3.8f, 3.2f), ProceduralAssetFactory.StoneTileFloorSprite, new Color(0.36f, 0.38f, 0.42f), -41, false);
                     CreateWallSegment(_mapRoot, pos + new Vector2(0f, 1.6f), new Vector2(3.8f, 0.4f), kc, 200f);
                     CreateWallSegment(_mapRoot, pos + new Vector2(-1.9f, 0f), new Vector2(0.4f, 3.2f), kc, 200f);
@@ -1816,14 +1884,13 @@ namespace CircleRoyale
             int count = Random.Range(3, 5);
             for (int i = 0; i < count; i++)
             {
-                float w = Random.Range(10.0f, 13.0f);
-                float h = Random.Range(9.0f, 12.0f);
+                float w = Random.Range(11.2f, 14.0f);
+                float h = Random.Range(10.2f, 12.8f);
                 Vector2 hc = c + slots[i] + Random.insideUnitCircle * 1.1f;
                 Rect r = new Rect(hc.x - w * 0.5f, hc.y - h * 0.5f, w, h);
                 if (!OverlapsAnyHouse(r, 2.2f))
                 {
-                    HouseBounds.Add(r);
-                    BuildHouse(r, HouseBounds.Count, highTierLoot: false);
+                    BuildHouse(r, ++_houseSequence, highTierLoot: false, addBounds: true);
                 }
             }
 
@@ -1840,6 +1907,7 @@ namespace CircleRoyale
             well.AddComponent<CircleCollider2D>().radius = 0.9f;
 
             SpawnChest(c + new Vector2(2.2f, 0f));
+            SpawnUpgradeStation(c + new Vector2(-3.2f, -3.2f));
             SpawnRandomLooseHeal(c + new Vector2(-2.4f, 1.5f));
             SpawnRandomLooseAmmo(c + new Vector2(0f, -2.5f));
         }
@@ -1926,12 +1994,11 @@ namespace CircleRoyale
             CreateTiledBox($"GroveMoss_{poi.name}", c, new Vector2(size, size), ProceduralAssetFactory.GrassTileSprite, new Color(0.72f, 0.88f, 0.68f, 0.88f), -44, false);
 
             // Central Hunter Cabin / Ruin
-            float w = 10.5f, h = 9.5f;
+            float w = 11.2f, h = 10.0f;
             Rect cabin = new Rect(c.x - w * 0.5f, c.y - h * 0.5f, w, h);
             if (!OverlapsAnyHouse(cabin, 2f))
             {
-                HouseBounds.Add(cabin);
-                BuildHouse(cabin, HouseBounds.Count, highTierLoot: true);
+                BuildHouse(cabin, ++_houseSequence, highTierLoot: true, addBounds: true);
             }
 
             // Extra outdoor chest & loose loot among rocks
@@ -1951,13 +2018,14 @@ namespace CircleRoyale
         private void CreateWildernessHouses()
         {
             // Scatter lone cabins, field bunkers, and mini-camps outside POIs for extra map richness
-            int target = HouseBounds.Count + (denseFfaLayout ? 8 : 10);
+            int targetCount = denseFfaLayout ? 8 : 10;
+            int placedCount = 0;
             int tries = 0;
-            while (HouseBounds.Count < target && tries < 220)
+            while (placedCount < targetCount && tries < 220)
             {
                 tries++;
-                float w = Random.Range(10.5f, 14f);
-                float h = Random.Range(9.5f, 13f);
+                float w = Random.Range(10.8f, 14.2f);
+                float h = Random.Range(9.8f, 13.0f);
                 float x = Random.Range(-HalfSize + w, HalfSize - w);
                 float y = Random.Range(-HalfSize + h, HalfSize - h);
                 Rect candidate = new Rect(x - w * 0.5f, y - h * 0.5f, w, h);
@@ -1968,16 +2036,18 @@ namespace CircleRoyale
                 if (roll < 0.35f)
                 {
                     HouseBounds.Add(candidate);
-                    BuildBunkerBuilding(candidate, HouseBounds.Count, highTierLoot: true);
+                    BuildBunkerBuilding(candidate, ++_houseSequence, highTierLoot: true);
+                    placedCount++;
                 }
                 else if (roll < 0.60f)
                 {
                     BuildWildernessCamp(candidate);
+                    placedCount++;
                 }
                 else
                 {
-                    HouseBounds.Add(candidate);
-                    BuildHouse(candidate, HouseBounds.Count, highTierLoot: false);
+                    BuildHouse(candidate, ++_houseSequence, highTierLoot: false, addBounds: true);
+                    placedCount++;
                 }
             }
         }
@@ -2061,6 +2131,7 @@ namespace CircleRoyale
             SpawnFurniture(_mapRoot, c + new Vector2(-9f, -9f), new Vector2(2.4f, 2.4f), new Color(0.32f, 0.40f, 0.26f), 140f);
             SpawnChest(c + new Vector2(2.2f, 2.2f));
             SpawnChest(c + new Vector2(-2.5f, -2.2f));
+            SpawnUpgradeStation(c + new Vector2(4.2f, 4.2f));
             SpawnRandomLooseAmmo(c + new Vector2(4.5f, -3.5f));
             SpawnRandomLooseLoot(c + new Vector2(-4.5f, 3.5f), true);
             SpawnExplosiveBarrel(_mapRoot, c + new Vector2(7.5f, 6.5f));
@@ -2108,6 +2179,7 @@ namespace CircleRoyale
             SpawnFurniture(_mapRoot, c + new Vector2(11f, 10f), new Vector2(3.6f, 0.9f), new Color(0.50f, 0.46f, 0.33f), 190f);
             SpawnFurniture(_mapRoot, c + new Vector2(-11f, -10f), new Vector2(3.6f, 0.9f), new Color(0.50f, 0.46f, 0.33f), 190f);
             SpawnChest(c + new Vector2(11f, 12f));
+            SpawnUpgradeStation(c + new Vector2(-6.5f, -8.5f));
             SpawnRandomLooseLoot(c + new Vector2(-11f, -12f), true);
             SpawnRandomLooseAmmo(c + new Vector2(0f, 11f));
             SpawnExplosiveBarrel(_mapRoot, c + new Vector2(12.5f, 6.5f));
@@ -2151,6 +2223,7 @@ namespace CircleRoyale
             SpawnFurniture(_mapRoot, c + new Vector2(6.5f, -6.5f), new Vector2(2.6f, 1.4f), new Color(0.36f, 0.42f, 0.32f), 140f);
             SpawnFurniture(_mapRoot, c + new Vector2(-9.5f, -2.5f), new Vector2(1.6f, 1.6f), new Color(0.52f, 0.40f, 0.22f), 95f);
             SpawnChest(c + new Vector2(6.5f, -9.2f));
+            SpawnUpgradeStation(c + new Vector2(0f, -9.2f));
             SpawnRandomLooseLoot(c + new Vector2(-5.5f, -9.2f), true);
             SpawnRandomLooseHeal(c + new Vector2(0f, -6.5f));
             SpawnRandomLooseAmmo(c + new Vector2(9.2f, -3.5f));
@@ -2193,6 +2266,7 @@ namespace CircleRoyale
 
             SpawnChest(c);
             SpawnChest(c + new Vector2(-6.5f, 10.6f));
+            SpawnUpgradeStation(c + new Vector2(5.0f, 0f));
             for (int i = 0; i < 3; i++)
                 SpawnRandomLooseLoot(c + Random.insideUnitCircle * 12f, true);
         }
@@ -2217,6 +2291,7 @@ namespace CircleRoyale
 
             SpawnChest(c + new Vector2(1.8f, 0f));
             SpawnChest(c + new Vector2(-1.8f, 0f));
+            SpawnUpgradeStation(c + new Vector2(-4.5f, 0f));
             SpawnRandomLooseHeal(c + new Vector2(0f, 3.2f));
             SpawnRandomLooseLoot(c + new Vector2(0f, -3.2f), true);
         }
@@ -2239,8 +2314,7 @@ namespace CircleRoyale
             Rect station = new Rect(c.x - 8f, c.y + 7.5f, 16f, 10.5f);
             if (!OverlapsAnyHouse(station, 2f))
             {
-                HouseBounds.Add(station);
-                BuildHouse(station, HouseBounds.Count, highTierLoot: true);
+                BuildHouse(station, ++_houseSequence, highTierLoot: true, addBounds: true);
             }
 
             // Freight train cars (destructible steel cover)
@@ -2250,6 +2324,7 @@ namespace CircleRoyale
 
             SpawnChest(c + new Vector2(-4.5f, -5.5f));
             SpawnChest(c + new Vector2(7.5f, -5.5f));
+            SpawnUpgradeStation(c + new Vector2(2.2f, -5.5f));
             SpawnRandomLooseLoot(c + new Vector2(0f, -6.0f), true);
             SpawnRandomLooseAmmo(c + new Vector2(-12f, -5.5f));
         }
@@ -2277,19 +2352,18 @@ namespace CircleRoyale
             Rect rightWing = new Rect(c.x + 5f, c.y - 6f, 11f, 12f);
             if (!OverlapsAnyHouse(leftWing, 1.5f))
             {
-                HouseBounds.Add(leftWing);
-                BuildHouse(leftWing, HouseBounds.Count, highTierLoot: true);
+                BuildHouse(leftWing, ++_houseSequence, highTierLoot: true, addBounds: true);
             }
             if (!OverlapsAnyHouse(rightWing, 1.5f))
             {
-                HouseBounds.Add(rightWing);
-                BuildHouse(rightWing, HouseBounds.Count, highTierLoot: true);
+                BuildHouse(rightWing, ++_houseSequence, highTierLoot: true, addBounds: true);
             }
 
             SpawnFurniture(_mapRoot, c + new Vector2(0f, 8.5f), new Vector2(3.6f, 1.0f), new Color(0.45f, 0.72f, 0.85f), 150f);
             SpawnFurniture(_mapRoot, c + new Vector2(0f, -8.5f), new Vector2(3.6f, 1.0f), new Color(0.45f, 0.72f, 0.85f), 150f);
             SpawnChest(c + new Vector2(0f, 2.2f));
             SpawnChest(c + new Vector2(0f, -2.2f));
+            SpawnUpgradeStation(c + new Vector2(0f, 5.2f));
             SpawnRandomLooseHeal(c + new Vector2(2.6f, 0f));
             SpawnRandomLooseLoot(c + new Vector2(-2.6f, 0f), true);
         }
@@ -2315,6 +2389,7 @@ namespace CircleRoyale
             if (!OverlapsAnyHouse(mineBunker, 1.5f)) { HouseBounds.Add(mineBunker); BuildBunkerBuilding(mineBunker, HouseBounds.Count, true); }
             SpawnChest(c + new Vector2(-3f, -5f));
             SpawnChest(c + new Vector2(4f, -5f));
+            SpawnUpgradeStation(c + new Vector2(0f, -8.0f));
             SpawnRandomLooseLoot(c, true);
         }
 
@@ -2330,12 +2405,14 @@ namespace CircleRoyale
             for (int i = 0; i < 4; i++)
             {
                 Vector2 sp = c + stallPos[i];
+                BuildingFloorRects.Add(new Rect(sp.x - 3.25f, sp.y - 2.25f, 6.5f, 4.5f));
                 CreateTiledBox($"StallFloor_{i}", sp, new Vector2(6.5f, 4.5f), ProceduralAssetFactory.WoodPlankFloorTileSprite, new Color(0.32f, 0.26f, 0.20f), -41, false);
                 SpawnFurniture(_mapRoot, sp + new Vector2(0f, 1.8f), new Vector2(6.2f, 0.9f), stallCols[i], 90f);
                 if (i % 2 == 0) SpawnChest(sp);
                 else SpawnRandomLooseLoot(sp, true);
             }
             SpawnChest(c);
+            SpawnUpgradeStation(c + new Vector2(-3.2f, 0f));
             SpawnRandomLooseHeal(c + new Vector2(2.5f, 0f));
         }
 
@@ -2355,6 +2432,7 @@ namespace CircleRoyale
             SpawnExplosiveBarrel(_mapRoot, c + new Vector2(-4.5f, -4.5f));
             SpawnChest(c + new Vector2(8f, 0f));
             SpawnChest(c + new Vector2(-4f, 8f));
+            SpawnUpgradeStation(c + new Vector2(4.2f, -8.0f));
         }
 
         private void BuildSubwayHubPoi(PoiZone poi)
@@ -2367,9 +2445,10 @@ namespace CircleRoyale
             CreateTiledBox("SubwayTrackS", c + new Vector2(0f, -8f), new Vector2(size + 8f, 4.2f), ProceduralAssetFactory.CobbleDirtGroundTileSprite, new Color(0.18f, 0.19f, 0.22f), -43, false);
 
             Rect ticketHall = new Rect(c.x - 6f, c.y - 4.5f, 12f, 9f);
-            if (!OverlapsAnyHouse(ticketHall, 1.5f)) { HouseBounds.Add(ticketHall); BuildHouse(ticketHall, HouseBounds.Count, true); }
+            if (!OverlapsAnyHouse(ticketHall, 1.5f)) BuildHouse(ticketHall, ++_houseSequence, true, addBounds: true);
             SpawnChest(c + new Vector2(-12f, 0f));
             SpawnChest(c + new Vector2(12f, 0f));
+            SpawnUpgradeStation(c + new Vector2(-8.0f, 0f));
             SpawnRandomLooseAmmo(c + new Vector2(0f, 12f));
         }
 
@@ -2388,6 +2467,7 @@ namespace CircleRoyale
                 SpawnStealthBush(bp, BiomeType.MushroomHollow);
             }
             SpawnChest(c + new Vector2(3.5f, 3.5f));
+            SpawnUpgradeStation(c + new Vector2(-3.8f, 3.8f));
             SpawnRandomLooseHeal(c + new Vector2(-3.5f, -3.5f));
             SpawnRandomLooseLoot(c + new Vector2(3.5f, -3.5f), true);
         }
@@ -2412,6 +2492,7 @@ namespace CircleRoyale
             SpawnExplosiveBarrel(_mapRoot, c + new Vector2(-10f, -10f));
             SpawnChest(c + new Vector2(-10f, 10f));
             SpawnChest(c + new Vector2(10f, -10f));
+            SpawnUpgradeStation(c + new Vector2(0f, -9.5f));
         }
 
         private void CreateIntermediateLandmarks()
@@ -2485,7 +2566,9 @@ namespace CircleRoyale
 
             // Guard booth (3 walls, door faces road)
             Vector2 booth = mid + P(-2.4f, 5.2f);
-            CreateTiledBox("BoothFloor", booth, P(3.6f, 3.2f), ProceduralAssetFactory.WoodPlankFloorTileSprite, new Color(0.47f, 0.41f, 0.33f), -41, false);
+            Vector2 boothSz = P(3.6f, 3.2f);
+            BuildingFloorRects.Add(new Rect(booth.x - boothSz.x * 0.5f, booth.y - boothSz.y * 0.5f, boothSz.x, boothSz.y));
+            CreateTiledBox("BoothFloor", booth, boothSz, ProceduralAssetFactory.WoodPlankFloorTileSprite, new Color(0.47f, 0.41f, 0.33f), -41, false);
             Color boothWall = new Color(0.36f, 0.36f, 0.40f);
             CreateWallSegment(_mapRoot, booth + P(0f, 1.6f), P(3.6f, 0.4f), boothWall, 210f);
             CreateWallSegment(_mapRoot, booth + P(-1.8f, 0f), P(0.4f, 3.2f), boothWall, 210f);
@@ -2503,6 +2586,7 @@ namespace CircleRoyale
         {
             Color wood = new Color(0.38f, 0.27f, 0.17f);
             CreateStaticBox("TowerShadow", p + new Vector2(0.5f, -0.5f), new Vector2(8f, 8f), new Color(0f, 0f, 0f, 0.28f), -42, false);
+            BuildingFloorRects.Add(new Rect(p.x - 3.2f, p.y - 3.2f, 6.4f, 6.4f));
             CreateTiledBox("TowerFloor", p, new Vector2(6.4f, 6.4f), ProceduralAssetFactory.WoodPlankFloorTileSprite, new Color(0.58f, 0.43f, 0.26f), -41, false);
 
             const float s = 3.0f;
@@ -2784,6 +2868,11 @@ namespace CircleRoyale
                 case BiomeType.AshBasalt: return Random.value < 0.5f ? new Color(1f, 0.48f, 0.16f) : new Color(0.96f, 0.30f, 0.20f);
                 case BiomeType.MushroomHollow: return new Color(0.28f, 0.92f, 0.76f);
                 case BiomeType.SandstoneRuin: return new Color(0.98f, 0.78f, 0.34f);
+                case BiomeType.FrostTundra: return new Color(0.62f, 0.92f, 1.0f);
+                case BiomeType.ToxicMire: return new Color(0.58f, 0.98f, 0.24f);
+                case BiomeType.ObsidianRift: return new Color(0.84f, 0.32f, 1.0f);
+                case BiomeType.AmberSteppe: return new Color(1.0f, 0.68f, 0.20f);
+                case BiomeType.BioluminescentReef: return Random.value < 0.5f ? new Color(0.22f, 0.96f, 0.92f) : new Color(1.0f, 0.44f, 0.74f);
                 default: return new Color(0.42f, 0.92f, 0.58f);
             }
         }
@@ -2796,6 +2885,11 @@ namespace CircleRoyale
                 case BiomeType.AshBasalt: return new Color(0.21f, 0.18f, 0.19f);
                 case BiomeType.MushroomHollow: return new Color(0.22f, 0.30f, 0.32f);
                 case BiomeType.SandstoneRuin: return new Color(0.50f, 0.42f, 0.30f);
+                case BiomeType.FrostTundra: return new Color(0.40f, 0.54f, 0.66f);
+                case BiomeType.ToxicMire: return new Color(0.24f, 0.32f, 0.20f);
+                case BiomeType.ObsidianRift: return new Color(0.18f, 0.14f, 0.26f);
+                case BiomeType.AmberSteppe: return new Color(0.46f, 0.34f, 0.20f);
+                case BiomeType.BioluminescentReef: return new Color(0.18f, 0.32f, 0.40f);
                 default: return new Color(0.28f, 0.31f, 0.28f);
             }
         }
@@ -2811,6 +2905,11 @@ namespace CircleRoyale
             float[] ash = { 4f, 1.5f, 0.3f, 2.5f, 1.2f, 1.2f, 1.2f, 1.5f, 1f, 1.5f };
             float[] mush = { 2f, 1f, 4.5f, 1f, 0.6f, 0.5f, 1f, 0.6f, 2.5f, 0.5f };
             float[] sand = { 2.5f, 1f, 0.3f, 3f, 1.2f, 1f, 0.8f, 3f, 0.5f, 1f };
+            float[] frost = { 3.5f, 3.2f, 0.4f, 1.2f, 0.8f, 0.7f, 1.0f, 1.4f, 1.8f, 0.6f };
+            float[] mire = { 1.8f, 1.2f, 4.2f, 1.4f, 0.8f, 0.5f, 0.9f, 0.8f, 3.2f, 1.0f };
+            float[] obsidian = { 3.5f, 3.6f, 0.4f, 1.6f, 0.8f, 0.9f, 1.1f, 1.2f, 1.4f, 0.9f };
+            float[] amber = { 2.5f, 2.2f, 0.6f, 2.4f, 1.4f, 1.2f, 1.0f, 2.2f, 0.6f, 1.2f };
+            float[] reef = { 2.0f, 3.4f, 2.8f, 0.8f, 0.6f, 0.4f, 1.2f, 0.8f, 3.0f, 0.5f };
 
             const float cell = 12.5f;
             int placed = 0;
@@ -2831,6 +2930,11 @@ namespace CircleRoyale
                         BiomeType.AshBasalt => ash,
                         BiomeType.MushroomHollow => mush,
                         BiomeType.SandstoneRuin => sand,
+                        BiomeType.FrostTundra => frost,
+                        BiomeType.ToxicMire => mire,
+                        BiomeType.ObsidianRift => obsidian,
+                        BiomeType.AmberSteppe => amber,
+                        BiomeType.BioluminescentReef => reef,
                         _ => moss
                     };
 
@@ -2902,7 +3006,7 @@ namespace CircleRoyale
                 }
                 case 3: // Rubble & bones
                 {
-                    bool bones = biome == BiomeType.SandstoneRuin || Random.value < 0.25f;
+                    bool bones = biome == BiomeType.SandstoneRuin || biome == BiomeType.AmberSteppe || Random.value < 0.25f;
                     int n = Random.Range(4, 8);
                     for (int i = 0; i < n; i++)
                     {
@@ -2938,7 +3042,9 @@ namespace CircleRoyale
                     break;
                 case 7: // Ruined wall corner
                 {
-                    Color wc = biome == BiomeType.SandstoneRuin ? new Color(0.58f, 0.48f, 0.34f) : new Color(0.34f, 0.34f, 0.38f);
+                    Color wc = (biome == BiomeType.SandstoneRuin || biome == BiomeType.AmberSteppe)
+                        ? new Color(0.58f, 0.48f, 0.34f)
+                        : (biome == BiomeType.FrostTundra ? new Color(0.46f, 0.56f, 0.66f) : new Color(0.34f, 0.34f, 0.38f));
                     bool flip = Random.value < 0.5f;
                     CreateWallSegment(_mapRoot, p + new Vector2(0f, 0f), new Vector2(Random.Range(2.6f, 3.8f), 0.6f), wc, 170f);
                     CreateWallSegment(_mapRoot, p + new Vector2(flip ? 1.6f : -1.6f, -1.1f), new Vector2(0.6f, Random.Range(1.6f, 2.4f)), wc, 170f);
@@ -2948,9 +3054,17 @@ namespace CircleRoyale
                 }
                 case 8: // Glowing puddle / moss pool
                 {
-                    Color pc = biome == BiomeType.AshBasalt ? new Color(1f, 0.44f, 0.14f, 0.30f)
-                        : (biome == BiomeType.CrystalGrotto ? new Color(0.30f, 0.62f, 1f, 0.30f)
-                        : (biome == BiomeType.SandstoneRuin ? new Color(0.66f, 0.52f, 0.28f, 0.30f) : new Color(0.28f, 0.80f, 0.66f, 0.28f)));
+                    Color pc = biome switch
+                    {
+                        BiomeType.AshBasalt => new Color(1f, 0.44f, 0.14f, 0.30f),
+                        BiomeType.CrystalGrotto => new Color(0.30f, 0.62f, 1f, 0.30f),
+                        BiomeType.SandstoneRuin or BiomeType.AmberSteppe => new Color(0.66f, 0.52f, 0.28f, 0.30f),
+                        BiomeType.FrostTundra => new Color(0.56f, 0.86f, 1f, 0.32f),
+                        BiomeType.ToxicMire => new Color(0.44f, 0.88f, 0.22f, 0.32f),
+                        BiomeType.ObsidianRift => new Color(0.76f, 0.28f, 0.96f, 0.30f),
+                        BiomeType.BioluminescentReef => new Color(0.20f, 0.90f, 0.92f, 0.32f),
+                        _ => new Color(0.28f, 0.80f, 0.66f, 0.28f)
+                    };
                     GroundDecor("Puddle", p, new Vector2(Random.Range(3.2f, 5.2f), Random.Range(2.4f, 4.0f)), ProceduralAssetFactory.SoftGlowSprite, pc, -48, Random.Range(0f, 180f));
                     break;
                 }
@@ -2989,8 +3103,49 @@ namespace CircleRoyale
             return false;
         }
 
-        private void BuildHouse(Rect rect, int index, bool highTierLoot)
+        private HouseShape PickHouseShape(Rect rect, int index)
         {
+            if (rect.width < 10.2f || rect.height < 9.0f)
+                return HouseShape.Rect;
+
+            int pick = (index + _shapeSeedOffset) % 5;
+            switch (pick)
+            {
+                case 0: return HouseShape.LShape;
+                case 1: return HouseShape.TShape;
+                case 2: return HouseShape.Octagon;
+                case 3: return (rect.width >= 10.6f && rect.height >= 9.6f) ? HouseShape.Cross : HouseShape.LShape;
+                default: return HouseShape.Rect;
+            }
+        }
+
+        private void RegisterHouseSubRect(Rect sub, bool addBounds)
+        {
+            BuildingFloorRects.Add(sub);
+            if (addBounds) HouseBounds.Add(sub);
+        }
+
+        private void SpawnCornerCap(Transform parent, Vector2 pos, float wallThick, Color cornerCol)
+        {
+            CreateTiledBox("HouseCorner", pos, new Vector2(wallThick * 1.14f, wallThick * 1.14f), ProceduralAssetFactory.BrickWallTileSprite, cornerCol, 6, false, parent);
+        }
+
+        private void CreateWallOrWindow(Transform parent, Vector2 center, float length, float thickness, bool horizontal, float winWidth, Color color, float wallHp, WallStyle wallStyle = WallStyle.Brick)
+        {
+            if (length >= winWidth + 1.1f)
+                CreateWallWithWindow(parent, center, length, thickness, horizontal, winWidth, color, wallHp, wallStyle);
+            else if (length > 0.35f)
+                CreateWallSegment(parent, center, horizontal ? new Vector2(length, thickness) : new Vector2(thickness, length), color, wallHp, wallStyle);
+        }
+
+        private void BuildHouse(Rect rect, int index, bool highTierLoot, bool addBounds = false)
+        {
+            HouseShape shape = PickHouseShape(rect, index);
+            if (shape == HouseShape.LShape) { BuildLShapeHouse(rect, index, highTierLoot, addBounds); return; }
+            if (shape == HouseShape.TShape) { BuildTShapeHouse(rect, index, highTierLoot, addBounds); return; }
+            if (shape == HouseShape.Cross) { BuildCrossHouse(rect, index, highTierLoot, addBounds); return; }
+            if (shape == HouseShape.Octagon) { BuildOctagonHouse(rect, index, highTierLoot, addBounds); return; }
+
             GameObject house = new GameObject($"House_{index}");
             house.transform.SetParent(_mapRoot);
             Vector2 center = rect.center;
@@ -3000,6 +3155,7 @@ namespace CircleRoyale
             bool woodFloor = index % 2 == 0;
             Sprite floorSprite = woodFloor ? ProceduralAssetFactory.WoodPlankFloorTileSprite : ProceduralAssetFactory.StoneTileFloorSprite;
             Color floorCol = woodFloor ? new Color(0.63f, 0.48f, 0.32f) : new Color(0.65f, 0.65f, 0.61f);
+            RegisterHouseSubRect(rect, addBounds);
             CreateStaticBox("HouseShadow", center + new Vector2(0.35f, -0.35f), new Vector2(w + 1.2f, h + 1.2f), new Color(0f, 0f, 0f, 0.28f), -42, false, house.transform);
             CreateTiledBox("Floor", center, new Vector2(w, h), floorSprite, floorCol, -40, false, house.transform);
 
@@ -3024,19 +3180,24 @@ namespace CircleRoyale
 
             // Architectural corner pillar caps so masonry wall intersections look cleanly mitered
             Color cornerCol = Color.Lerp(wallColor, Color.black, 0.14f);
-            Vector2 cornerSz = new Vector2(wallThick * 1.14f, wallThick * 1.14f);
-            CreateTiledBox("HouseCornerNW", new Vector2(rect.xMin, rect.yMax), cornerSz, ProceduralAssetFactory.BrickWallTileSprite, cornerCol, 6, false, house.transform);
-            CreateTiledBox("HouseCornerNE", new Vector2(rect.xMax, rect.yMax), cornerSz, ProceduralAssetFactory.BrickWallTileSprite, cornerCol, 6, false, house.transform);
-            CreateTiledBox("HouseCornerSW", new Vector2(rect.xMin, rect.yMin), cornerSz, ProceduralAssetFactory.BrickWallTileSprite, cornerCol, 6, false, house.transform);
-            CreateTiledBox("HouseCornerSE", new Vector2(rect.xMax, rect.yMin), cornerSz, ProceduralAssetFactory.BrickWallTileSprite, cornerCol, 6, false, house.transform);
+            SpawnCornerCap(house.transform, new Vector2(rect.xMin, rect.yMax), wallThick, cornerCol);
+            SpawnCornerCap(house.transform, new Vector2(rect.xMax, rect.yMax), wallThick, cornerCol);
+            SpawnCornerCap(house.transform, new Vector2(rect.xMin, rect.yMin), wallThick, cornerCol);
+            SpawnCornerCap(house.transform, new Vector2(rect.xMax, rect.yMin), wallThick, cornerCol);
 
             // Varied interior room layout (2 rooms / 3-room zigzag / T-split / serpentine stubs)
             BuildHouseInterior(house.transform, rect, wallThick, intWallHp);
 
             // Entrance porches + occasional exterior crate for a lived-in look
             Color porchCol = woodFloor ? new Color(0.47f, 0.35f, 0.23f, 0.94f) : new Color(0.43f, 0.43f, 0.42f, 0.94f);
-            CreateTiledBox("PorchTop", new Vector2(center.x, rect.yMax + 1.1f), new Vector2(doorWidth + 1.8f, 2.0f), floorSprite, porchCol, -41, false, house.transform);
-            CreateTiledBox("PorchLeft", new Vector2(rect.xMin - 1.1f, center.y), new Vector2(2.0f, doorWidth + 1.8f), floorSprite, porchCol, -41, false, house.transform);
+            Vector2 porchTopPos = new Vector2(center.x, rect.yMax + 1.1f);
+            Vector2 porchTopSz = new Vector2(doorWidth + 1.8f, 2.0f);
+            BuildingFloorRects.Add(new Rect(porchTopPos.x - porchTopSz.x * 0.5f, porchTopPos.y - porchTopSz.y * 0.5f, porchTopSz.x, porchTopSz.y));
+            CreateTiledBox("PorchTop", porchTopPos, porchTopSz, floorSprite, porchCol, -41, false, house.transform);
+            Vector2 porchLeftPos = new Vector2(rect.xMin - 1.1f, center.y);
+            Vector2 porchLeftSz = new Vector2(2.0f, doorWidth + 1.8f);
+            BuildingFloorRects.Add(new Rect(porchLeftPos.x - porchLeftSz.x * 0.5f, porchLeftPos.y - porchLeftSz.y * 0.5f, porchLeftSz.x, porchLeftSz.y));
+            CreateTiledBox("PorchLeft", porchLeftPos, porchLeftSz, floorSprite, porchCol, -41, false, house.transform);
             if (Random.value < 0.5f)
                 SpawnFurniture(house.transform, new Vector2(rect.xMax + 0.95f, rect.yMax - 1.6f), new Vector2(1.1f, 1.1f), new Color(0.46f, 0.33f, 0.18f), 65f);
             if (Random.value < 0.35f)
@@ -3065,6 +3226,460 @@ namespace CircleRoyale
             Waypoints.Add(new Vector2(center.x, rect.yMin - 2.2f));
         }
 
+        private void BuildLShapeHouse(Rect rect, int index, bool highTierLoot, bool addBounds)
+        {
+            GameObject house = new GameObject($"HouseL_{index}");
+            house.transform.SetParent(_mapRoot);
+            Vector2 c = rect.center;
+            float w = rect.width;
+            float h = rect.height;
+            float hw = w * 0.5f;
+            float hh = h * 0.5f;
+
+            float armW = Mathf.Max(5.2f, w * 0.56f);
+            float armH = Mathf.Max(5.2f, h * 0.56f);
+            float notchW = w - armW;
+            float notchH = h - armH;
+
+            int quad = index % 4;
+            float mx = (quad == 1 || quad == 2) ? -1f : 1f;
+            float my = (quad == 2 || quad == 3) ? -1f : 1f;
+
+            Vector2 P(float lx, float ly) => c + new Vector2(lx * mx, ly * my);
+            Rect R(float lx, float ly, float sx, float sy)
+            {
+                Vector2 p = P(lx, ly);
+                return new Rect(p.x - sx * 0.5f, p.y - sy * 0.5f, sx, sy);
+            }
+
+            bool woodFloor = index % 2 == 0;
+            Sprite floorSprite = woodFloor ? ProceduralAssetFactory.WoodPlankFloorTileSprite : ProceduralAssetFactory.StoneTileFloorSprite;
+            Color floorCol = woodFloor ? new Color(0.63f, 0.48f, 0.32f) : new Color(0.65f, 0.65f, 0.61f);
+            Color carpetBorderCol = woodFloor ? new Color(0.34f, 0.14f, 0.12f, 0.85f) : new Color(0.15f, 0.24f, 0.34f, 0.85f);
+            Color carpetCol = woodFloor ? new Color(0.62f, 0.26f, 0.23f, 0.86f) : new Color(0.28f, 0.42f, 0.56f, 0.86f);
+
+            Rect vertWing = R(-hw + armW * 0.5f, 0f, armW, h);
+            Rect horizWing = R(hw - notchW * 0.5f, -hh + armH * 0.5f, notchW, armH);
+            RegisterHouseSubRect(vertWing, addBounds);
+            RegisterHouseSubRect(horizWing, addBounds);
+
+            CreateStaticBox("LShadowA", vertWing.center + new Vector2(0.35f, -0.35f), new Vector2(vertWing.width + 1.2f, vertWing.height + 1.2f), new Color(0f, 0f, 0f, 0.28f), -42, false, house.transform);
+            CreateStaticBox("LShadowB", horizWing.center + new Vector2(0.35f, -0.35f), new Vector2(horizWing.width + 1.2f, horizWing.height + 1.2f), new Color(0f, 0f, 0f, 0.28f), -42, false, house.transform);
+            CreateTiledBox("LFloorA", vertWing.center, vertWing.size, floorSprite, floorCol, -40, false, house.transform);
+            CreateTiledBox("LFloorB", horizWing.center, horizWing.size, floorSprite, floorCol, -40, false, house.transform);
+
+            Vector2 cornerHub = P(-hw + armW * 0.5f, -hh + armH * 0.5f);
+            CreateStaticBox("CarpetBorder", cornerHub, new Vector2(armW * 0.56f + 0.26f, armH * 0.56f + 0.26f), carpetBorderCol, -39, false, house.transform);
+            CreateTiledBox("Carpet", cornerHub, new Vector2(armW * 0.56f, armH * 0.56f), ProceduralAssetFactory.CarpetTileSprite, carpetCol, -38, false, house.transform);
+
+            float wallThick = 0.55f;
+            Color wallColor = woodFloor ? new Color(0.41f, 0.35f, 0.31f) : new Color(0.35f, 0.37f, 0.40f);
+            Color cornerCol = Color.Lerp(wallColor, Color.black, 0.14f);
+            const float doorW = 2.4f;
+            const float winW = 2.1f;
+            const float extHp = 440f;
+            const float intHp = 300f;
+
+            // 6 Perimeter walls
+            CreateWallWithDoor(house.transform, P(-hw, 0f), h, wallThick, false, doorW, wallColor, extHp, addDoor: true, wallStyle: WallStyle.Brick);
+            CreateWallWithDoor(house.transform, P(-hw + armW * 0.5f, hh), armW, wallThick, true, doorW, wallColor, extHp, addDoor: true, wallStyle: WallStyle.Brick);
+            CreateWallOrWindow(house.transform, P(-hw + armW, -hh + armH + notchH * 0.5f), notchH, wallThick, false, winW, wallColor, extHp, WallStyle.Brick);
+            CreateWallOrWindow(house.transform, P(-hw + armW + notchW * 0.5f, -hh + armH), notchW, wallThick, true, winW, wallColor, extHp, WallStyle.Brick);
+            CreateWallOrWindow(house.transform, P(hw, -hh + armH * 0.5f), armH, wallThick, false, winW, wallColor, extHp, WallStyle.Brick);
+            CreateWallWithWindow(house.transform, P(0f, -hh), w, wallThick, true, winW, wallColor, extHp, WallStyle.Brick);
+
+            // 6 Corner caps
+            SpawnCornerCap(house.transform, P(-hw, hh), wallThick, cornerCol);
+            SpawnCornerCap(house.transform, P(-hw + armW, hh), wallThick, cornerCol);
+            SpawnCornerCap(house.transform, P(-hw + armW, -hh + armH), wallThick, cornerCol);
+            SpawnCornerCap(house.transform, P(hw, -hh + armH), wallThick, cornerCol);
+            SpawnCornerCap(house.transform, P(hw, -hh), wallThick, cornerCol);
+            SpawnCornerCap(house.transform, P(-hw, -hh), wallThick, cornerCol);
+
+            // Interior wing divider with doorway + optional perpendicular stub
+            Color intCol = new Color(0.47f, 0.44f, 0.41f);
+            CreateWallWithGap(house.transform, P(-hw + armW, -hh + armH * 0.5f), armH - wallThick, 0.42f, false, 0f, 2.2f, intCol, intHp, WallStyle.Interior);
+            if (index % 2 == 0)
+                CreateWallWithGap(house.transform, P(-hw + armW * 0.5f, -hh + armH), armW - wallThick, 0.42f, true, 0f, 2.2f, intCol, intHp, WallStyle.Interior);
+
+            // Exterior courtyard terrace detail inside notch
+            Vector2 courtyard = P(hw - notchW * 0.5f, hh - notchH * 0.5f);
+            if (notchW >= 2.8f && notchH >= 2.8f)
+            {
+                SpawnFurniture(house.transform, courtyard + new Vector2(-0.5f * mx, -0.5f * my), new Vector2(1.4f, 1.0f), new Color(0.46f, 0.33f, 0.18f), 75f);
+                if (Random.value < 0.55f)
+                    SpawnLampPost(courtyard + new Vector2(0.7f * mx, 0.7f * my), 4.5f);
+            }
+
+            // Interior furniture, chests & loose loot
+            SpawnFurniture(house.transform, P(-hw + 1.85f, hh - 1.95f), new Vector2(1.9f, 1.15f), new Color(0.48f, 0.31f, 0.16f), 90f);
+            SpawnFurniture(house.transform, P(hw - 1.85f, -hh + 1.75f), new Vector2(1.9f, 1.15f), new Color(0.72f, 0.28f, 0.27f), 105f);
+            SpawnChest(P(-hw + armW * 0.5f, hh - 1.85f));
+            if (highTierLoot || w * h > 140f)
+                SpawnChest(P(hw - 1.95f, -hh + armH * 0.55f));
+            SpawnRandomLooseLoot(cornerHub, true);
+            SpawnRandomLooseAmmo(P(hw - notchW * 0.5f, -hh + armH * 0.5f));
+            if (Random.value < 0.80f) SpawnRandomLooseHeal(P(-hw + armW * 0.5f, 0f));
+
+            Waypoints.Add(cornerHub);
+            Waypoints.Add(P(-hw + armW * 0.5f, hh - 2.0f));
+            Waypoints.Add(P(hw - 2.0f, -hh + armH * 0.5f));
+            Waypoints.Add(P(-hw - 2.2f, 0f));
+        }
+
+        private void BuildTShapeHouse(Rect rect, int index, bool highTierLoot, bool addBounds)
+        {
+            GameObject house = new GameObject($"HouseT_{index}");
+            house.transform.SetParent(_mapRoot);
+            Vector2 c = rect.center;
+            float w = rect.width;
+            float h = rect.height;
+            int rot = index % 4; // 0: Top crossbar, 1: Right crossbar, 2: Bottom crossbar, 3: Left crossbar
+            bool horizBar = (rot == 0 || rot == 2);
+            float sgn = (rot == 0 || rot == 1) ? 1f : -1f;
+
+            bool woodFloor = index % 2 == 0;
+            Sprite floorSprite = woodFloor ? ProceduralAssetFactory.WoodPlankFloorTileSprite : ProceduralAssetFactory.StoneTileFloorSprite;
+            Color floorCol = woodFloor ? new Color(0.63f, 0.48f, 0.32f) : new Color(0.65f, 0.65f, 0.61f);
+            Color carpetBorderCol = woodFloor ? new Color(0.34f, 0.14f, 0.12f, 0.85f) : new Color(0.15f, 0.24f, 0.34f, 0.85f);
+            Color carpetCol = woodFloor ? new Color(0.62f, 0.26f, 0.23f, 0.86f) : new Color(0.28f, 0.42f, 0.56f, 0.86f);
+            float wallThick = 0.55f;
+            Color wallColor = woodFloor ? new Color(0.41f, 0.35f, 0.31f) : new Color(0.35f, 0.37f, 0.40f);
+            Color cornerCol = Color.Lerp(wallColor, Color.black, 0.14f);
+            Color intCol = new Color(0.47f, 0.44f, 0.41f);
+            const float doorW = 2.4f;
+            const float winW = 2.1f;
+            const float extHp = 440f;
+            const float intHp = 300f;
+
+            float hw = w * 0.5f;
+            float hh = h * 0.5f;
+
+            if (horizBar)
+            {
+                float barD = Mathf.Max(5.0f, h * 0.50f);
+                float stemD = h - barD;
+                float stemW = Mathf.Max(5.4f, w * 0.56f);
+                float wingStep = (w - stemW) * 0.5f;
+                float yOut = c.y + sgn * hh;
+                float ySeam = c.y + sgn * (hh - barD);
+                float yTip = c.y - sgn * hh;
+
+                Rect barRect = new Rect(c.x - hw, Mathf.Min(yOut, ySeam), w, barD);
+                Rect stemRect = new Rect(c.x - stemW * 0.5f, Mathf.Min(ySeam, yTip), stemW, stemD);
+                RegisterHouseSubRect(barRect, addBounds);
+                RegisterHouseSubRect(stemRect, addBounds);
+
+                CreateStaticBox("TShadowA", barRect.center + new Vector2(0.35f, -0.35f), barRect.size + new Vector2(1.2f, 1.2f), new Color(0f, 0f, 0f, 0.28f), -42, false, house.transform);
+                CreateStaticBox("TShadowB", stemRect.center + new Vector2(0.35f, -0.35f), stemRect.size + new Vector2(1.2f, 1.2f), new Color(0f, 0f, 0f, 0.28f), -42, false, house.transform);
+                CreateTiledBox("TFloorA", barRect.center, barRect.size, floorSprite, floorCol, -40, false, house.transform);
+                CreateTiledBox("TFloorB", stemRect.center, stemRect.size, floorSprite, floorCol, -40, false, house.transform);
+
+                CreateStaticBox("CarpetBorder", barRect.center, new Vector2(w * 0.40f + 0.26f, barD * 0.56f + 0.26f), carpetBorderCol, -39, false, house.transform);
+                CreateTiledBox("Carpet", barRect.center, new Vector2(w * 0.40f, barD * 0.56f), ProceduralAssetFactory.CarpetTileSprite, carpetCol, -38, false, house.transform);
+
+                CreateWallWithDoor(house.transform, new Vector2(c.x, yOut), w, wallThick, true, doorW, wallColor, extHp, addDoor: true, wallStyle: WallStyle.Brick);
+                CreateWallWithDoor(house.transform, new Vector2(c.x, yTip), stemW, wallThick, true, doorW, wallColor, extHp, addDoor: true, wallStyle: WallStyle.Brick);
+                CreateWallOrWindow(house.transform, new Vector2(c.x - hw, barRect.center.y), barD, wallThick, false, winW, wallColor, extHp, WallStyle.Brick);
+                CreateWallOrWindow(house.transform, new Vector2(c.x + hw, barRect.center.y), barD, wallThick, false, winW, wallColor, extHp, WallStyle.Brick);
+                CreateWallOrWindow(house.transform, new Vector2(c.x - stemW * 0.5f, stemRect.center.y), stemD, wallThick, false, winW, wallColor, extHp, WallStyle.Brick);
+                CreateWallOrWindow(house.transform, new Vector2(c.x + stemW * 0.5f, stemRect.center.y), stemD, wallThick, false, winW, wallColor, extHp, WallStyle.Brick);
+                CreateWallSegment(house.transform, new Vector2(c.x - hw + wingStep * 0.5f, ySeam), new Vector2(wingStep, wallThick), wallColor, extHp, WallStyle.Brick);
+                CreateWallSegment(house.transform, new Vector2(c.x + hw - wingStep * 0.5f, ySeam), new Vector2(wingStep, wallThick), wallColor, extHp, WallStyle.Brick);
+
+                SpawnCornerCap(house.transform, new Vector2(c.x - hw, yOut), wallThick, cornerCol);
+                SpawnCornerCap(house.transform, new Vector2(c.x + hw, yOut), wallThick, cornerCol);
+                SpawnCornerCap(house.transform, new Vector2(c.x - hw, ySeam), wallThick, cornerCol);
+                SpawnCornerCap(house.transform, new Vector2(c.x + hw, ySeam), wallThick, cornerCol);
+                SpawnCornerCap(house.transform, new Vector2(c.x - stemW * 0.5f, ySeam), wallThick, cornerCol);
+                SpawnCornerCap(house.transform, new Vector2(c.x + stemW * 0.5f, ySeam), wallThick, cornerCol);
+                SpawnCornerCap(house.transform, new Vector2(c.x - stemW * 0.5f, yTip), wallThick, cornerCol);
+                SpawnCornerCap(house.transform, new Vector2(c.x + stemW * 0.5f, yTip), wallThick, cornerCol);
+
+                CreateWallWithGap(house.transform, new Vector2(c.x, ySeam), stemW - wallThick, 0.42f, true, 0f, 2.2f, intCol, intHp, WallStyle.Interior);
+
+                SpawnFurniture(house.transform, new Vector2(c.x - hw + 1.85f, barRect.center.y), new Vector2(1.7f, 1.4f), new Color(0.48f, 0.31f, 0.16f), 90f);
+                SpawnFurniture(house.transform, new Vector2(c.x + hw - 1.85f, barRect.center.y), new Vector2(1.7f, 1.4f), new Color(0.72f, 0.28f, 0.27f), 105f);
+                SpawnChest(new Vector2(c.x - hw + 2.0f, barRect.center.y + sgn * (barD * 0.25f)));
+                if (highTierLoot || w * h > 140f)
+                    SpawnChest(new Vector2(c.x + hw - 2.0f, barRect.center.y + sgn * (barD * 0.25f)));
+                SpawnRandomLooseLoot(barRect.center, true);
+                SpawnRandomLooseAmmo(stemRect.center);
+                if (Random.value < 0.80f) SpawnRandomLooseHeal(stemRect.center + new Vector2(0.8f, 0f));
+
+                Waypoints.Add(barRect.center);
+                Waypoints.Add(stemRect.center);
+                Waypoints.Add(new Vector2(c.x, yOut + sgn * 2.2f));
+                Waypoints.Add(new Vector2(c.x, yTip - sgn * 2.2f));
+            }
+            else
+            {
+                float barD = Mathf.Max(5.0f, w * 0.50f);
+                float stemD = w - barD;
+                float stemW = Mathf.Max(5.4f, h * 0.56f);
+                float wingStep = (h - stemW) * 0.5f;
+                float xOut = c.x + sgn * hw;
+                float xSeam = c.x + sgn * (hw - barD);
+                float xTip = c.x - sgn * hw;
+
+                Rect barRect = new Rect(Mathf.Min(xOut, xSeam), c.y - hh, barD, h);
+                Rect stemRect = new Rect(Mathf.Min(xSeam, xTip), c.y - stemW * 0.5f, stemD, stemW);
+                RegisterHouseSubRect(barRect, addBounds);
+                RegisterHouseSubRect(stemRect, addBounds);
+
+                CreateStaticBox("TShadowA", barRect.center + new Vector2(0.35f, -0.35f), barRect.size + new Vector2(1.2f, 1.2f), new Color(0f, 0f, 0f, 0.28f), -42, false, house.transform);
+                CreateStaticBox("TShadowB", stemRect.center + new Vector2(0.35f, -0.35f), stemRect.size + new Vector2(1.2f, 1.2f), new Color(0f, 0f, 0f, 0.28f), -42, false, house.transform);
+                CreateTiledBox("TFloorA", barRect.center, barRect.size, floorSprite, floorCol, -40, false, house.transform);
+                CreateTiledBox("TFloorB", stemRect.center, stemRect.size, floorSprite, floorCol, -40, false, house.transform);
+
+                CreateStaticBox("CarpetBorder", barRect.center, new Vector2(barD * 0.56f + 0.26f, h * 0.40f + 0.26f), carpetBorderCol, -39, false, house.transform);
+                CreateTiledBox("Carpet", barRect.center, new Vector2(barD * 0.56f, h * 0.40f), ProceduralAssetFactory.CarpetTileSprite, carpetCol, -38, false, house.transform);
+
+                CreateWallWithDoor(house.transform, new Vector2(xOut, c.y), h, wallThick, false, doorW, wallColor, extHp, addDoor: true, wallStyle: WallStyle.Brick);
+                CreateWallWithDoor(house.transform, new Vector2(xTip, c.y), stemW, wallThick, false, doorW, wallColor, extHp, addDoor: true, wallStyle: WallStyle.Brick);
+                CreateWallOrWindow(house.transform, new Vector2(barRect.center.x, c.y - hh), barD, wallThick, true, winW, wallColor, extHp, WallStyle.Brick);
+                CreateWallOrWindow(house.transform, new Vector2(barRect.center.x, c.y + hh), barD, wallThick, true, winW, wallColor, extHp, WallStyle.Brick);
+                CreateWallOrWindow(house.transform, new Vector2(stemRect.center.x, c.y - stemW * 0.5f), stemD, wallThick, true, winW, wallColor, extHp, WallStyle.Brick);
+                CreateWallOrWindow(house.transform, new Vector2(stemRect.center.x, c.y + stemW * 0.5f), stemD, wallThick, true, winW, wallColor, extHp, WallStyle.Brick);
+                CreateWallSegment(house.transform, new Vector2(xSeam, c.y - hh + wingStep * 0.5f), new Vector2(wallThick, wingStep), wallColor, extHp, WallStyle.Brick);
+                CreateWallSegment(house.transform, new Vector2(xSeam, c.y + hh - wingStep * 0.5f), new Vector2(wallThick, wingStep), wallColor, extHp, WallStyle.Brick);
+
+                SpawnCornerCap(house.transform, new Vector2(xOut, c.y - hh), wallThick, cornerCol);
+                SpawnCornerCap(house.transform, new Vector2(xOut, c.y + hh), wallThick, cornerCol);
+                SpawnCornerCap(house.transform, new Vector2(xSeam, c.y - hh), wallThick, cornerCol);
+                SpawnCornerCap(house.transform, new Vector2(xSeam, c.y + hh), wallThick, cornerCol);
+                SpawnCornerCap(house.transform, new Vector2(xSeam, c.y - stemW * 0.5f), wallThick, cornerCol);
+                SpawnCornerCap(house.transform, new Vector2(xSeam, c.y + stemW * 0.5f), wallThick, cornerCol);
+                SpawnCornerCap(house.transform, new Vector2(xTip, c.y - stemW * 0.5f), wallThick, cornerCol);
+                SpawnCornerCap(house.transform, new Vector2(xTip, c.y + stemW * 0.5f), wallThick, cornerCol);
+
+                CreateWallWithGap(house.transform, new Vector2(xSeam, c.y), stemW - wallThick, 0.42f, false, 0f, 2.2f, intCol, intHp, WallStyle.Interior);
+
+                SpawnFurniture(house.transform, new Vector2(barRect.center.x, c.y - hh + 1.85f), new Vector2(1.4f, 1.7f), new Color(0.48f, 0.31f, 0.16f), 90f);
+                SpawnFurniture(house.transform, new Vector2(barRect.center.x, c.y + hh - 1.85f), new Vector2(1.4f, 1.7f), new Color(0.72f, 0.28f, 0.27f), 105f);
+                SpawnChest(new Vector2(barRect.center.x + sgn * (barD * 0.25f), c.y - hh + 2.0f));
+                if (highTierLoot || w * h > 140f)
+                    SpawnChest(new Vector2(barRect.center.x + sgn * (barD * 0.25f), c.y + hh - 2.0f));
+                SpawnRandomLooseLoot(barRect.center, true);
+                SpawnRandomLooseAmmo(stemRect.center);
+                if (Random.value < 0.80f) SpawnRandomLooseHeal(stemRect.center + new Vector2(0f, 0.8f));
+
+                Waypoints.Add(barRect.center);
+                Waypoints.Add(stemRect.center);
+                Waypoints.Add(new Vector2(xOut + sgn * 2.2f, c.y));
+                Waypoints.Add(new Vector2(xTip - sgn * 2.2f, c.y));
+            }
+        }
+
+        private void BuildCrossHouse(Rect rect, int index, bool highTierLoot, bool addBounds)
+        {
+            GameObject house = new GameObject($"HouseCross_{index}");
+            house.transform.SetParent(_mapRoot);
+            Vector2 c = rect.center;
+            float w = rect.width;
+            float h = rect.height;
+            float hw = w * 0.5f;
+            float hh = h * 0.5f;
+
+            float barH = Mathf.Max(5.0f, h * 0.54f);
+            float barW = Mathf.Max(5.2f, w * 0.54f);
+            float hbh = barH * 0.5f;
+            float hbw = barW * 0.5f;
+            float armX = hw - hbw;
+            float armY = hh - hbh;
+
+            bool woodFloor = index % 2 == 0;
+            Sprite floorSprite = woodFloor ? ProceduralAssetFactory.WoodPlankFloorTileSprite : ProceduralAssetFactory.StoneTileFloorSprite;
+            Color floorCol = woodFloor ? new Color(0.63f, 0.48f, 0.32f) : new Color(0.65f, 0.65f, 0.61f);
+            Color carpetBorderCol = woodFloor ? new Color(0.34f, 0.14f, 0.12f, 0.85f) : new Color(0.15f, 0.24f, 0.34f, 0.85f);
+            Color carpetCol = woodFloor ? new Color(0.62f, 0.26f, 0.23f, 0.86f) : new Color(0.28f, 0.42f, 0.56f, 0.86f);
+
+            Rect hBar = new Rect(c.x - hw, c.y - hbh, w, barH);
+            Rect topCap = new Rect(c.x - hbw, c.y + hbh, barW, armY);
+            Rect botCap = new Rect(c.x - hbw, c.y - hh, barW, armY);
+            RegisterHouseSubRect(hBar, addBounds);
+            RegisterHouseSubRect(topCap, addBounds);
+            RegisterHouseSubRect(botCap, addBounds);
+
+            CreateStaticBox("CrossShadowH", c + new Vector2(0.35f, -0.35f), new Vector2(w + 1.2f, barH + 1.2f), new Color(0f, 0f, 0f, 0.28f), -42, false, house.transform);
+            CreateStaticBox("CrossShadowV", c + new Vector2(0.35f, -0.35f), new Vector2(barW + 1.2f, h + 1.2f), new Color(0f, 0f, 0f, 0.28f), -42, false, house.transform);
+            CreateTiledBox("CrossFloorH", hBar.center, hBar.size, floorSprite, floorCol, -40, false, house.transform);
+            CreateTiledBox("CrossFloorTop", topCap.center, topCap.size, floorSprite, floorCol, -40, false, house.transform);
+            CreateTiledBox("CrossFloorBot", botCap.center, botCap.size, floorSprite, floorCol, -40, false, house.transform);
+
+            CreateStaticBox("CarpetBorder", c, new Vector2(barW * 0.64f + 0.26f, barH * 0.64f + 0.26f), carpetBorderCol, -39, false, house.transform);
+            CreateTiledBox("Carpet", c, new Vector2(barW * 0.64f, barH * 0.64f), ProceduralAssetFactory.CarpetTileSprite, carpetCol, -38, false, house.transform);
+
+            float wallThick = 0.55f;
+            Color wallColor = woodFloor ? new Color(0.41f, 0.35f, 0.31f) : new Color(0.35f, 0.37f, 0.40f);
+            Color cornerCol = Color.Lerp(wallColor, Color.black, 0.14f);
+            const float doorW = 2.4f;
+            const float winW = 2.0f;
+            const float extHp = 440f;
+
+            // 4 Arm tips
+            CreateWallWithDoor(house.transform, new Vector2(c.x, c.y + hh), barW, wallThick, true, doorW, wallColor, extHp, addDoor: true, wallStyle: WallStyle.Brick);
+            CreateWallOrWindow(house.transform, new Vector2(c.x, c.y - hh), barW, wallThick, true, winW, wallColor, extHp, WallStyle.Brick);
+            CreateWallWithDoor(house.transform, new Vector2(c.x - hw, c.y), barH, wallThick, false, doorW, wallColor, extHp, addDoor: true, wallStyle: WallStyle.Brick);
+            CreateWallOrWindow(house.transform, new Vector2(c.x + hw, c.y), barH, wallThick, false, winW, wallColor, extHp, WallStyle.Brick);
+
+            // 8 Recessed corner walls
+            CreateWallSegment(house.transform, new Vector2(c.x - hw + armX * 0.5f, c.y + hbh), new Vector2(armX, wallThick), wallColor, extHp, WallStyle.Brick);
+            CreateWallSegment(house.transform, new Vector2(c.x + hw - armX * 0.5f, c.y + hbh), new Vector2(armX, wallThick), wallColor, extHp, WallStyle.Brick);
+            CreateWallSegment(house.transform, new Vector2(c.x - hw + armX * 0.5f, c.y - hbh), new Vector2(armX, wallThick), wallColor, extHp, WallStyle.Brick);
+            CreateWallSegment(house.transform, new Vector2(c.x + hw - armX * 0.5f, c.y - hbh), new Vector2(armX, wallThick), wallColor, extHp, WallStyle.Brick);
+            CreateWallSegment(house.transform, new Vector2(c.x - hbw, c.y + hh - armY * 0.5f), new Vector2(wallThick, armY), wallColor, extHp, WallStyle.Brick);
+            CreateWallSegment(house.transform, new Vector2(c.x + hbw, c.y + hh - armY * 0.5f), new Vector2(wallThick, armY), wallColor, extHp, WallStyle.Brick);
+            CreateWallSegment(house.transform, new Vector2(c.x - hbw, c.y - hh + armY * 0.5f), new Vector2(wallThick, armY), wallColor, extHp, WallStyle.Brick);
+            CreateWallSegment(house.transform, new Vector2(c.x + hbw, c.y - hh + armY * 0.5f), new Vector2(wallThick, armY), wallColor, extHp, WallStyle.Brick);
+
+            // 12 Corner caps
+            SpawnCornerCap(house.transform, new Vector2(c.x - hbw, c.y + hh), wallThick, cornerCol);
+            SpawnCornerCap(house.transform, new Vector2(c.x + hbw, c.y + hh), wallThick, cornerCol);
+            SpawnCornerCap(house.transform, new Vector2(c.x - hbw, c.y - hh), wallThick, cornerCol);
+            SpawnCornerCap(house.transform, new Vector2(c.x + hbw, c.y - hh), wallThick, cornerCol);
+            SpawnCornerCap(house.transform, new Vector2(c.x - hw, c.y + hbh), wallThick, cornerCol);
+            SpawnCornerCap(house.transform, new Vector2(c.x + hw, c.y + hbh), wallThick, cornerCol);
+            SpawnCornerCap(house.transform, new Vector2(c.x - hw, c.y - hbh), wallThick, cornerCol);
+            SpawnCornerCap(house.transform, new Vector2(c.x + hw, c.y - hbh), wallThick, cornerCol);
+            SpawnCornerCap(house.transform, new Vector2(c.x - hbw, c.y + hbh), wallThick, cornerCol);
+            SpawnCornerCap(house.transform, new Vector2(c.x + hbw, c.y + hbh), wallThick, cornerCol);
+            SpawnCornerCap(house.transform, new Vector2(c.x - hbw, c.y - hbh), wallThick, cornerCol);
+            SpawnCornerCap(house.transform, new Vector2(c.x + hbw, c.y - hbh), wallThick, cornerCol);
+
+            // Interior central tactical pillar + wing furniture & chests
+            Color intCol = new Color(0.47f, 0.44f, 0.41f);
+            CreateWallSegment(house.transform, c, new Vector2(1.15f, 1.15f), intCol, 300f, WallStyle.Brick);
+
+            SpawnFurniture(house.transform, new Vector2(c.x - hw + 1.85f, c.y + 1.25f), new Vector2(1.6f, 1.0f), new Color(0.48f, 0.31f, 0.16f), 90f);
+            SpawnFurniture(house.transform, new Vector2(c.x + hw - 1.85f, c.y - 1.25f), new Vector2(1.6f, 1.0f), new Color(0.72f, 0.28f, 0.27f), 105f);
+            SpawnChest(new Vector2(c.x + hw - 1.9f, c.y));
+            if (highTierLoot || w * h > 140f)
+                SpawnChest(new Vector2(c.x, c.y - hh + 1.8f));
+
+            SpawnRandomLooseLoot(c + new Vector2(-2.1f, 0f), true);
+            SpawnRandomLooseAmmo(c + new Vector2(2.1f, 0f));
+            if (Random.value < 0.80f) SpawnRandomLooseHeal(c + new Vector2(0f, 1.8f));
+
+            Waypoints.Add(c + new Vector2(-hw * 0.5f, 0f));
+            Waypoints.Add(c + new Vector2(hw * 0.5f, 0f));
+            Waypoints.Add(new Vector2(c.x, c.y + hh + 2.2f));
+            Waypoints.Add(new Vector2(c.x - hw - 2.2f, c.y));
+        }
+
+        private void BuildOctagonHouse(Rect rect, int index, bool highTierLoot, bool addBounds)
+        {
+            GameObject house = new GameObject($"HouseOct_{index}");
+            house.transform.SetParent(_mapRoot);
+            Vector2 c = rect.center;
+            float w = rect.width;
+            float h = rect.height;
+            float hw = w * 0.5f;
+            float hh = h * 0.5f;
+
+            float cham = Mathf.Clamp(Mathf.Min(w, h) * 0.27f, 2.2f, 3.6f);
+            float cardW = w - 2f * cham;
+            float cardH = h - 2f * cham;
+            float diagFloorSide = cham * 1.41421356f;
+
+            bool woodFloor = index % 2 == 0;
+            Sprite floorSprite = woodFloor ? ProceduralAssetFactory.WoodPlankFloorTileSprite : ProceduralAssetFactory.StoneTileFloorSprite;
+            Color floorCol = woodFloor ? new Color(0.63f, 0.48f, 0.32f) : new Color(0.65f, 0.65f, 0.61f);
+            Color carpetBorderCol = woodFloor ? new Color(0.34f, 0.14f, 0.12f, 0.85f) : new Color(0.15f, 0.24f, 0.34f, 0.85f);
+            Color carpetCol = woodFloor ? new Color(0.62f, 0.26f, 0.23f, 0.86f) : new Color(0.28f, 0.42f, 0.56f, 0.86f);
+
+            RegisterHouseSubRect(new Rect(c.x - cardW * 0.5f, c.y - hh, cardW, h), addBounds);
+            RegisterHouseSubRect(new Rect(c.x - hw, c.y - cardH * 0.5f, w, cardH), addBounds);
+            RegisterHouseSubRect(new Rect(c.x - (hw - cham * 0.55f), c.y - (hh - cham * 0.55f), w - cham * 1.1f, h - cham * 1.1f), addBounds);
+
+            // Octagonal Shadow
+            CreateStaticBox("OctShadowV", c + new Vector2(0.35f, -0.35f), new Vector2(cardW + 1.2f, h + 1.2f), new Color(0f, 0f, 0f, 0.28f), -42, false, house.transform);
+            CreateStaticBox("OctShadowH", c + new Vector2(0.35f, -0.35f), new Vector2(w + 1.2f, cardH + 1.2f), new Color(0f, 0f, 0f, 0.28f), -42, false, house.transform);
+            float shSide = (cham + 0.6f) * 1.41421356f;
+            for (int q = 0; q < 4; q++)
+            {
+                float sx = (q == 0 || q == 3) ? 1f : -1f;
+                float sy = (q == 0 || q == 1) ? 1f : -1f;
+                Vector2 qPos = c + new Vector2(sx * (hw - cham), sy * (hh - cham));
+                var sqSh = CreateStaticBox($"OctShadowD_{q}", qPos + new Vector2(0.35f, -0.35f), new Vector2(shSide, shSide), new Color(0f, 0f, 0f, 0.28f), -42, false, house.transform);
+                sqSh.transform.rotation = Quaternion.Euler(0f, 0f, 45f);
+            }
+
+            // Octagonal Floor (exact union with zero overhang outside 45° walls)
+            CreateTiledBox("OctFloorV", c, new Vector2(cardW, h), floorSprite, floorCol, -40, false, house.transform);
+            CreateTiledBox("OctFloorH", c, new Vector2(w, cardH), floorSprite, floorCol, -40, false, house.transform);
+            for (int q = 0; q < 4; q++)
+            {
+                float sx = (q == 0 || q == 3) ? 1f : -1f;
+                float sy = (q == 0 || q == 1) ? 1f : -1f;
+                Vector2 qPos = c + new Vector2(sx * (hw - cham), sy * (hh - cham));
+                var sqFl = CreateTiledBox($"OctFloorD_{q}", qPos, new Vector2(diagFloorSide, diagFloorSide), floorSprite, floorCol, -40, false, house.transform);
+                sqFl.transform.rotation = Quaternion.Euler(0f, 0f, 45f);
+            }
+
+            float capW = Mathf.Max(2.6f, cardW * 0.72f);
+            float capH = Mathf.Max(2.6f, cardH * 0.72f);
+            CreateStaticBox("CarpetBorder", c, new Vector2(capW + 0.26f, capH + 0.26f), carpetBorderCol, -39, false, house.transform);
+            CreateTiledBox("Carpet", c, new Vector2(capW, capH), ProceduralAssetFactory.CarpetTileSprite, carpetCol, -38, false, house.transform);
+
+            float wallThick = 0.55f;
+            Color wallColor = woodFloor ? new Color(0.41f, 0.35f, 0.31f) : new Color(0.35f, 0.37f, 0.40f);
+            Color cornerCol = Color.Lerp(wallColor, Color.black, 0.14f);
+            const float doorW = 2.4f;
+            const float winW = 2.0f;
+            const float extHp = 440f;
+
+            // 4 Cardinal walls
+            CreateWallWithDoor(house.transform, new Vector2(c.x, c.y + hh), cardW, wallThick, true, doorW, wallColor, extHp, addDoor: true, wallStyle: WallStyle.Brick);
+            CreateWallOrWindow(house.transform, new Vector2(c.x, c.y - hh), cardW, wallThick, true, winW, wallColor, extHp, WallStyle.Brick);
+            CreateWallWithDoor(house.transform, new Vector2(c.x - hw, c.y), cardH, wallThick, false, doorW, wallColor, extHp, addDoor: true, wallStyle: WallStyle.Brick);
+            CreateWallOrWindow(house.transform, new Vector2(c.x + hw, c.y), cardH, wallThick, false, winW, wallColor, extHp, WallStyle.Brick);
+
+            // 4 Diagonal 45-degree walls
+            float diagWallLen = diagFloorSide + wallThick * 0.36f;
+            var neWall = CreateWallSegment(house.transform, new Vector2(c.x + hw - cham * 0.5f, c.y + hh - cham * 0.5f), new Vector2(diagWallLen, wallThick), wallColor, extHp, WallStyle.Brick);
+            neWall.transform.rotation = Quaternion.Euler(0f, 0f, -45f);
+            var nwWall = CreateWallSegment(house.transform, new Vector2(c.x - hw + cham * 0.5f, c.y + hh - cham * 0.5f), new Vector2(diagWallLen, wallThick), wallColor, extHp, WallStyle.Brick);
+            nwWall.transform.rotation = Quaternion.Euler(0f, 0f, 45f);
+            var swWall = CreateWallSegment(house.transform, new Vector2(c.x - hw + cham * 0.5f, c.y - hh + cham * 0.5f), new Vector2(diagWallLen, wallThick), wallColor, extHp, WallStyle.Brick);
+            swWall.transform.rotation = Quaternion.Euler(0f, 0f, -45f);
+            var seWall = CreateWallSegment(house.transform, new Vector2(c.x + hw - cham * 0.5f, c.y - hh + cham * 0.5f), new Vector2(diagWallLen, wallThick), wallColor, extHp, WallStyle.Brick);
+            seWall.transform.rotation = Quaternion.Euler(0f, 0f, 45f);
+
+            // 8 Vertex corner caps
+            SpawnCornerCap(house.transform, new Vector2(c.x - hw + cham, c.y + hh), wallThick, cornerCol);
+            SpawnCornerCap(house.transform, new Vector2(c.x + hw - cham, c.y + hh), wallThick, cornerCol);
+            SpawnCornerCap(house.transform, new Vector2(c.x + hw, c.y + hh - cham), wallThick, cornerCol);
+            SpawnCornerCap(house.transform, new Vector2(c.x + hw, c.y - hh + cham), wallThick, cornerCol);
+            SpawnCornerCap(house.transform, new Vector2(c.x + hw - cham, c.y - hh), wallThick, cornerCol);
+            SpawnCornerCap(house.transform, new Vector2(c.x - hw + cham, c.y - hh), wallThick, cornerCol);
+            SpawnCornerCap(house.transform, new Vector2(c.x - hw, c.y - hh + cham), wallThick, cornerCol);
+            SpawnCornerCap(house.transform, new Vector2(c.x - hw, c.y + hh - cham), wallThick, cornerCol);
+
+            // Interior off-center partition / cover pillar
+            Color intCol = new Color(0.47f, 0.44f, 0.41f);
+            float partX = (index % 2 == 0 ? 1f : -1f) * 1.4f;
+            CreateWallSegment(house.transform, c + new Vector2(partX, 0f), new Vector2(0.42f, Mathf.Max(2.2f, cardH * 0.65f)), intCol, 300f, WallStyle.Interior);
+
+            // Interior furniture & chests
+            float safeX = hw - cham * 0.9f - 0.8f;
+            float safeY = hh - cham * 0.9f - 0.8f;
+            SpawnFurniture(house.transform, c + new Vector2(-safeX, safeY), new Vector2(1.5f, 1.1f), new Color(0.48f, 0.31f, 0.16f), 90f);
+            SpawnFurniture(house.transform, c + new Vector2(safeX, -safeY), new Vector2(1.5f, 1.1f), new Color(0.72f, 0.28f, 0.27f), 105f);
+            SpawnChest(c + new Vector2(-safeX, -safeY));
+            if (highTierLoot || w * h > 145f)
+                SpawnChest(c + new Vector2(safeX, safeY));
+
+            SpawnRandomLooseLoot(c + new Vector2(0f, -1.6f), true);
+            SpawnRandomLooseAmmo(c + new Vector2(1.8f, 1.2f));
+            if (Random.value < 0.80f) SpawnRandomLooseHeal(c + new Vector2(-1.6f, 1.2f));
+
+            Waypoints.Add(c + new Vector2(-cardW * 0.35f, 0f));
+            Waypoints.Add(c + new Vector2(cardW * 0.35f, 0f));
+            Waypoints.Add(new Vector2(c.x, c.y + hh + 2.2f));
+            Waypoints.Add(new Vector2(c.x - hw - 2.2f, c.y));
+        }
+
         private void BuildBunkerBuilding(Rect rect, int index, bool highTierLoot)
         {
             GameObject bunker = new GameObject($"Bunker_{index}");
@@ -3074,6 +3689,7 @@ namespace CircleRoyale
             float h = rect.height;
 
             // Riveted steel floor deck + industrial hazard stripe
+            BuildingFloorRects.Add(rect);
             CreateStaticBox("BunkerShadow", center + new Vector2(0.45f, -0.45f), new Vector2(w + 1.4f, h + 1.4f), new Color(0f, 0f, 0f, 0.38f), -42, false, bunker.transform);
             CreateTiledBox("BunkerFloor", center, new Vector2(w, h), ProceduralAssetFactory.MetalGrateFloorSprite, new Color(0.28f, 0.30f, 0.33f), -40, false, bunker.transform);
             CreateTiledBox("BunkerPlate", center, new Vector2(w * 0.56f, h * 0.56f), ProceduralAssetFactory.MetalGrateFloorSprite, new Color(0.21f, 0.23f, 0.26f), -39, false, bunker.transform);
@@ -3099,31 +3715,45 @@ namespace CircleRoyale
             CreateTiledBox("BunkerCornerSW", new Vector2(rect.xMin, rect.yMin), cornerSz, ProceduralAssetFactory.BunkerWallTileSprite, cornerCol, 6, false, bunker.transform);
             CreateTiledBox("BunkerCornerSE", new Vector2(rect.xMax, rect.yMin), cornerSz, ProceduralAssetFactory.BunkerWallTileSprite, cornerCol, 6, false, bunker.transform);
 
-            // Interior steel bulkhead divider
-            bool splitVertical = w >= h;
-            if (splitVertical)
+            // Clean interior bulkhead layouts that ALWAYS keep North & South blast door entryways unobstructed
+            Color intCol = new Color(0.33f, 0.36f, 0.39f);
+            float innerW = w - wallThick;
+            float innerH = h - wallThick;
+            int layout = index % 3;
+            if (layout == 0)
             {
-                float splitX = center.x + Random.Range(-0.8f, 0.8f);
-                CreateWallWithDoor(bunker.transform, new Vector2(splitX, center.y), h - wallThick, 0.52f, false, 2.3f, new Color(0.33f, 0.36f, 0.39f), intWallHp, addDoor: false, wallStyle: WallStyle.Bunker);
+                // Staggered S-Baffle: two opposite side-anchored horizontal bulkheads keeping N/S entrances wide open
+                float baffleLen = Mathf.Max(2.2f, innerW * 0.39f);
+                float offY = Mathf.Max(1.35f, innerH * 0.17f);
+                CreateWallSegment(bunker.transform, new Vector2(rect.xMin + wallThick * 0.5f + baffleLen * 0.5f, center.y + offY), new Vector2(baffleLen, 0.52f), intCol, intWallHp, WallStyle.Bunker);
+                CreateWallSegment(bunker.transform, new Vector2(rect.xMax - wallThick * 0.5f - baffleLen * 0.5f, center.y - offY), new Vector2(baffleLen, 0.52f), intCol, intWallHp, WallStyle.Bunker);
+            }
+            else if (layout == 1)
+            {
+                // Dual Side Bays: two vertical partial dividers flanking a wide central N-S corridor
+                float bayWallLen = Mathf.Max(2.4f, innerH * 0.44f);
+                float offsetX = Mathf.Max(2.15f, innerW * 0.24f);
+                CreateWallSegment(bunker.transform, new Vector2(center.x - offsetX, center.y), new Vector2(0.52f, bayWallLen), intCol, intWallHp, WallStyle.Bunker);
+                CreateWallSegment(bunker.transform, new Vector2(center.x + offsetX, center.y), new Vector2(0.52f, bayWallLen), intCol, intWallHp, WallStyle.Bunker);
             }
             else
             {
-                float splitY = center.y + Random.Range(-0.8f, 0.8f);
-                CreateWallWithDoor(bunker.transform, new Vector2(center.x, splitY), w - wallThick, 0.52f, true, 2.3f, new Color(0.33f, 0.36f, 0.39f), intWallHp, addDoor: false, wallStyle: WallStyle.Bunker);
+                // Winged Command Hall: horizontal bulkhead wings with a generous 3.4u central passage aligned with doors
+                CreateWallWithDoor(bunker.transform, new Vector2(center.x, center.y), innerW, 0.52f, true, 3.4f, intCol, intWallHp, addDoor: false, wallStyle: WallStyle.Bunker);
             }
 
-            // Military steel crates & server/console racks
-            SpawnFurniture(bunker.transform, new Vector2(rect.xMin + 2.2f, rect.yMax - 2.2f), new Vector2(2.2f, 1.3f), new Color(0.31f, 0.38f, 0.31f), 165f);
-            SpawnFurniture(bunker.transform, new Vector2(rect.xMax - 2.2f, rect.yMin + 2.1f), new Vector2(2.2f, 1.3f), new Color(0.35f, 0.39f, 0.45f), 165f);
+            // Military steel crates & console racks tucked cleanly into bunker corners
+            SpawnFurniture(bunker.transform, new Vector2(rect.xMin + 1.85f, rect.yMax - 1.85f), new Vector2(1.9f, 1.15f), new Color(0.31f, 0.38f, 0.31f), 165f);
+            SpawnFurniture(bunker.transform, new Vector2(rect.xMax - 1.85f, rect.yMin + 1.85f), new Vector2(1.9f, 1.15f), new Color(0.35f, 0.39f, 0.45f), 165f);
 
-            // Guaranteed Bunker Chest + optional second high-tier chest
-            SpawnChest(new Vector2(rect.xMin + 2.3f, rect.yMin + 2.3f));
+            // Guaranteed Bunker Chest + optional second high-tier chest in clear corner bays
+            SpawnChest(new Vector2(rect.xMin + 2.0f, rect.yMin + 2.0f));
             if (highTierLoot || w * h > 115f)
-                SpawnChest(new Vector2(rect.xMax - 2.3f, rect.yMax - 2.5f));
+                SpawnChest(new Vector2(rect.xMax - 2.0f, rect.yMax - 2.0f));
 
-            SpawnRandomLooseLoot(center + new Vector2(Random.Range(-1.8f, 1.8f), Random.Range(-1.8f, 1.8f)), true);
-            SpawnRandomLooseAmmo(center + new Vector2(Random.Range(-1.8f, 1.8f), Random.Range(-1.8f, 1.8f)));
-            SpawnRandomLooseHeal(center + new Vector2(Random.Range(-1.6f, 1.6f), Random.Range(-1.6f, 1.6f)));
+            SpawnRandomLooseLoot(center + new Vector2(Random.Range(-1.4f, 1.4f), Random.Range(-1.2f, 1.2f)), true);
+            SpawnRandomLooseAmmo(center + new Vector2(Random.Range(-1.4f, 1.4f), Random.Range(-1.2f, 1.2f)));
+            SpawnRandomLooseHeal(center + new Vector2(Random.Range(-1.2f, 1.2f), Random.Range(-1.2f, 1.2f)));
 
             Waypoints.Add(center + new Vector2(-w * 0.28f, 0));
             Waypoints.Add(center + new Vector2(w * 0.28f, 0));
@@ -3376,7 +4006,7 @@ namespace CircleRoyale
             hd.Init(hinge.transform, solidCol, badge);
         }
 
-        private void CreateWallSegment(Transform parent, Vector2 pos, Vector2 size, Color color, float destructibleHp = 0f, WallStyle wallStyle = WallStyle.Brick)
+        private GameObject CreateWallSegment(Transform parent, Vector2 pos, Vector2 size, Color color, float destructibleHp = 0f, WallStyle wallStyle = WallStyle.Brick)
         {
             bool vertical = size.y > size.x * 1.1f;
             Sprite wallSprite = wallStyle switch
@@ -3393,6 +4023,7 @@ namespace CircleRoyale
                 var dp = wall.AddComponent<DestructibleProp>();
                 dp.Init(destructibleHp, wall.GetComponent<SpriteRenderer>(), true, breachable: true);
             }
+            return wall;
         }
 
         private void SpawnFurniture(Transform parent, Vector2 pos, Vector2 size, Color color, float hp)
@@ -3441,9 +4072,11 @@ namespace CircleRoyale
 
             var sr = bush.AddComponent<SpriteRenderer>();
             sr.sprite = ProceduralAssetFactory.CircleSprite;
-            sr.color = biome == BiomeType.MushroomHollow
+            sr.color = (biome == BiomeType.MushroomHollow || biome == BiomeType.BioluminescentReef)
                 ? new Color(0.18f, 0.42f, 0.44f, 0.90f)
-                : new Color(0.16f, 0.40f, 0.20f, 0.90f);
+                : (biome == BiomeType.ToxicMire
+                    ? new Color(0.24f, 0.46f, 0.16f, 0.90f)
+                    : new Color(0.16f, 0.40f, 0.20f, 0.90f));
             sr.sortingOrder = 14;
 
             GameObject inner = new GameObject("BushHighlight");
@@ -3451,9 +4084,11 @@ namespace CircleRoyale
             inner.transform.localScale = new Vector3(0.66f, 0.66f, 1f);
             var isr = inner.AddComponent<SpriteRenderer>();
             isr.sprite = ProceduralAssetFactory.SoftGlowSprite;
-            isr.color = biome == BiomeType.MushroomHollow
+            isr.color = (biome == BiomeType.MushroomHollow || biome == BiomeType.BioluminescentReef)
                 ? new Color(0.32f, 0.68f, 0.66f, 0.55f)
-                : new Color(0.30f, 0.64f, 0.30f, 0.55f);
+                : (biome == BiomeType.ToxicMire
+                    ? new Color(0.46f, 0.82f, 0.24f, 0.55f)
+                    : new Color(0.30f, 0.64f, 0.30f, 0.55f));
             isr.sortingOrder = 15;
 
             var col = bush.AddComponent<CircleCollider2D>();
@@ -3491,6 +4126,11 @@ namespace CircleRoyale
                     BiomeType.AshBasalt => new Color(0.42f, 0.38f, 0.40f),
                     BiomeType.MushroomHollow => new Color(0.56f, 0.84f, 0.78f),
                     BiomeType.SandstoneRuin => new Color(0.92f, 0.80f, 0.56f),
+                    BiomeType.FrostTundra => new Color(0.70f, 0.88f, 0.98f),
+                    BiomeType.ToxicMire => new Color(0.58f, 0.76f, 0.42f),
+                    BiomeType.ObsidianRift => new Color(0.48f, 0.36f, 0.66f),
+                    BiomeType.AmberSteppe => new Color(0.90f, 0.68f, 0.38f),
+                    BiomeType.BioluminescentReef => new Color(0.44f, 0.84f, 0.88f),
                     _ => new Color(0.86f, 0.92f, 0.84f)
                 };
                 sr.sortingOrder = 2;
@@ -3522,21 +4162,23 @@ namespace CircleRoyale
                 if (!IsInsidePlayableMap(pos, 10f) || IsInsideAnyHouse(pos, 3.2f) || IsInsideSettlementPlaza(pos) || IsNearAnyRoad(pos, 3.8f)) continue;
 
                 BiomeType biome = GetBiomeAt(pos);
-                // Natural density variation per biome (AshBasalt & CrystalGrotto have fewer trees)
-                if ((biome == BiomeType.AshBasalt || biome == BiomeType.CrystalGrotto) && Random.value < 0.45f)
+                // Natural density variation per biome (barren & crystalline biomes have fewer trees)
+                if ((biome == BiomeType.AshBasalt || biome == BiomeType.CrystalGrotto || biome == BiomeType.ObsidianRift || biome == BiomeType.FrostTundra) && Random.value < 0.45f)
                     continue;
 
                 int variant = biome switch
                 {
                     BiomeType.MossCavern => Random.value < 0.35f ? 1 : (Random.value < 0.35f ? 3 : 0),
                     BiomeType.MushroomHollow => Random.value < 0.55f ? 2 : 0,
-                    BiomeType.SandstoneRuin => 3,
+                    BiomeType.SandstoneRuin or BiomeType.AmberSteppe => 3,
+                    BiomeType.FrostTundra => 1,
+                    BiomeType.ToxicMire => Random.value < 0.50f ? 2 : 0,
                     _ => Random.value < 0.5f ? 1 : 0
                 };
                 SpawnTree(pos, variant, biome);
             }
 
-            // Scatter Stealth Bushes in MossCavern & MushroomHollow biomes
+            // Scatter Stealth Bushes in vegetated biomes
             int bushCount = 0;
             int bushTries = 0;
             while (bushCount < 42 && bushTries < 320)
@@ -3545,7 +4187,8 @@ namespace CircleRoyale
                 Vector2 bpos = new Vector2(Random.Range(-HalfSize + 8f, HalfSize - 8f), Random.Range(-HalfSize + 8f, HalfSize - 8f));
                 if (!IsInsidePlayableMap(bpos, 10f) || IsInsideAnyHouse(bpos, 2.8f) || IsInsideSettlementPlaza(bpos) || IsNearAnyRoad(bpos, 3.0f)) continue;
                 BiomeType bBiome = GetBiomeAt(bpos);
-                if (bBiome != BiomeType.MossCavern && bBiome != BiomeType.MushroomHollow && Random.value < 0.75f) continue;
+                bool lushBiome = bBiome == BiomeType.MossCavern || bBiome == BiomeType.MushroomHollow || bBiome == BiomeType.ToxicMire || bBiome == BiomeType.BioluminescentReef;
+                if (!lushBiome && Random.value < 0.75f) continue;
                 SpawnStealthBush(bpos, bBiome);
                 bushCount++;
             }
@@ -3588,6 +4231,11 @@ namespace CircleRoyale
                 BiomeType.AshBasalt => new Color(0.56f, 0.48f, 0.46f),
                 BiomeType.MushroomHollow => new Color(0.46f, 0.96f, 0.86f),
                 BiomeType.SandstoneRuin => new Color(0.95f, 0.84f, 0.52f),
+                BiomeType.FrostTundra => new Color(0.74f, 0.92f, 1.0f),
+                BiomeType.ToxicMire => new Color(0.64f, 0.96f, 0.42f),
+                BiomeType.ObsidianRift => new Color(0.68f, 0.46f, 0.94f),
+                BiomeType.AmberSteppe => new Color(1.0f, 0.76f, 0.40f),
+                BiomeType.BioluminescentReef => new Color(0.40f, 0.94f, 0.96f),
                 _ => Color.white
             };
             cSr.color = new Color(biomeCanopyTint.r * tintVar, biomeCanopyTint.g * tintVar, biomeCanopyTint.b * tintVar, 1f);
@@ -3627,6 +4275,7 @@ namespace CircleRoyale
             {
                 // Guarantee every standard weapon is represented at least once on the FFA map floor, plus rare Relic chance
                 var allWeapons = WeaponDatabase.Instance.weapons;
+                int ffaStartRelicsSpawned = 0;
                 for (int i = 0; i < allWeapons.Count; i++)
                 {
                     var w = allWeapons[i];
@@ -3634,11 +4283,13 @@ namespace CircleRoyale
                     ItemRarity rar;
                     if (w.isRelic)
                     {
-                        if (!ItemCustomizationSystem.IsRarityEnabled(ItemRarity.Relic) ||
+                        if (ffaStartRelicsSpawned >= 1 ||
+                            !ItemCustomizationSystem.IsRarityEnabled(ItemRarity.Relic) ||
                             WeaponDatabase.Instance.IsRelicWeaponInMatch(w.id) ||
-                            Random.value > 0.25f)
+                            Random.value > 0.06f)
                             continue;
                         rar = ItemRarity.Relic;
+                        ffaStartRelicsSpawned++;
                     }
                     else
                     {
@@ -3682,6 +4333,16 @@ namespace CircleRoyale
         }
 
         private void SpawnRandomLooseAmmo(Vector2 pos) => SpawnRandomAmmo(pos);
+
+        public WeaponUpgradeStation SpawnUpgradeStation(Vector2 pos, Transform parent = null)
+        {
+            GameObject go = new GameObject("WeaponUpgradeStation");
+            go.transform.SetParent(parent != null ? parent : _mapRoot);
+            go.transform.position = pos;
+            var st = go.AddComponent<WeaponUpgradeStation>();
+            st.Initialize();
+            return st;
+        }
 
         private void BuildNavigationWaypoints()
         {

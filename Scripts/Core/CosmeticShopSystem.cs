@@ -876,6 +876,7 @@ namespace CircleRoyale
                 _ffaCoinCarry = Mathf.Max(0f, _ffaCoinCarry - grant);
                 AddCoins(grant);
             }
+            ProgressionQuestSystem.AwardFfaKillXp(difficulty);
             return grant;
         }
 
@@ -889,6 +890,7 @@ namespace CircleRoyale
                 _ffaCoinCarry = Mathf.Max(0f, _ffaCoinCarry - grant);
                 AddCoins(grant);
             }
+            ProgressionQuestSystem.AwardFfaAssistXp(difficulty);
             return grant;
         }
 
@@ -917,6 +919,8 @@ namespace CircleRoyale
             if (mult > 1)
                 ConsumeActiveBoosterCharge();
 
+            int gameplayCoinsEarned = earned;
+
             LastBetStake = _committedBetAmount;
             LastBetPayout = 0;
             LastBetWon = false;
@@ -934,6 +938,8 @@ namespace CircleRoyale
                 _committedBetGoal = 0;
             }
 
+            ProgressionQuestSystem.AwardMatchXpFromBaseCoins(gameplayCoinsEarned);
+
             Data.coins += earned;
             LastEarnedCoins = earned;
             Save();
@@ -945,6 +951,15 @@ namespace CircleRoyale
             if (amount <= 0) return;
             Data.coins += amount;
             Save();
+        }
+
+        public static bool TrySpendCoins(int amount)
+        {
+            if (amount <= 0) return true;
+            if (Data.coins < amount) return false;
+            Data.coins -= amount;
+            Save();
+            return true;
         }
 
         public static void Load()

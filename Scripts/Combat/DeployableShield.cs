@@ -104,6 +104,11 @@ namespace CircleRoyale
         public void TakeDamage(float dmg, bool fromNetwork = false)
         {
             if (currentHealth <= 0f || _destroyedHandled) return;
+            float absorbed = Mathf.Min(currentHealth, Mathf.Max(0f, dmg));
+            bool isClient = NetworkSessionManager.Instance != null && NetworkSessionManager.Instance.Role == NetSessionRole.Client &&
+                GameManager.Instance != null && !GameManager.Instance.IsLobbyDemo;
+            if (_owner != null && _owner.IsHumanPlayer && (!fromNetwork || isClient) && absorbed > 0f)
+                ProgressionQuestSystem.RecordShieldBlocked(absorbed);
             currentHealth -= dmg;
             float ratio = Mathf.Clamp01(currentHealth / Mathf.Max(1f, maxHealth));
 

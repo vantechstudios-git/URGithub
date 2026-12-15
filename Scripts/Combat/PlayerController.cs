@@ -13,6 +13,7 @@ namespace CircleRoyale
         private LootChest _nearestChest;
         private PickupItem _nearestPickup;
         private HouseDoor _nearestDoor;
+        private WeaponUpgradeStation _nearestUpgradeStation;
         private CharacterEntity _nearestDownedTeammate;
         private float _interactRadius = 2.25f;
         private float _shakeIntensity;
@@ -449,7 +450,7 @@ namespace CircleRoyale
                     if (InputAdapter.GetInteractHeld())
                     {
                         float deltaProg = Time.deltaTime / 3.5f;
-                        _nearestDownedTeammate.AddReviveProgress(deltaProg);
+                        _nearestDownedTeammate.AddReviveProgress(deltaProg, _entity);
 #if UNITY_RELAY_ENABLED
                         if (NetworkSessionManager.Instance != null && NetworkSessionManager.Instance.Role == NetSessionRole.Client &&
                             RelayMatchSync.Instance != null)
@@ -474,6 +475,7 @@ namespace CircleRoyale
             _nearestChest = null;
             _nearestPickup = null;
             _nearestDoor = null;
+            _nearestUpgradeStation = null;
             _nearestDownedTeammate = null;
             CurrentInteractPrompt = null;
 
@@ -515,6 +517,23 @@ namespace CircleRoyale
                         bestDist = d;
                         _nearestChest = chest;
                         _nearestPickup = null;
+                        _nearestDoor = null;
+                        _nearestUpgradeStation = null;
+                    }
+                    continue;
+                }
+
+                var station = c.GetComponent<WeaponUpgradeStation>();
+                if (station != null)
+                {
+                    float d = Vector2.Distance(transform.position, station.transform.position);
+                    if (d < bestDist)
+                    {
+                        bestDist = d;
+                        _nearestUpgradeStation = station;
+                        _nearestChest = null;
+                        _nearestPickup = null;
+                        _nearestDoor = null;
                     }
                     continue;
                 }
@@ -529,6 +548,7 @@ namespace CircleRoyale
                         _nearestPickup = pickup;
                         _nearestChest = null;
                         _nearestDoor = null;
+                        _nearestUpgradeStation = null;
                     }
                     continue;
                 }
@@ -543,12 +563,15 @@ namespace CircleRoyale
                         _nearestDoor = door;
                         _nearestChest = null;
                         _nearestPickup = null;
+                        _nearestUpgradeStation = null;
                     }
                 }
             }
 
             if (_nearestChest != null)
                 CurrentInteractPrompt = FormatInteractPrompt(_nearestChest.GetPromptLabel());
+            else if (_nearestUpgradeStation != null)
+                CurrentInteractPrompt = FormatInteractPrompt(_nearestUpgradeStation.GetPromptLabel(_entity));
             else if (_nearestPickup != null)
                 CurrentInteractPrompt = FormatInteractPrompt(_nearestPickup.GetPromptLabel());
             else if (_nearestDoor != null)
@@ -566,6 +589,12 @@ namespace CircleRoyale
             if (_nearestChest != null && !_nearestChest.IsOpened)
             {
                 _nearestChest.Open(_entity);
+                _scanTimer = 0f;
+                return;
+            }
+            if (_nearestUpgradeStation != null)
+            {
+                _nearestUpgradeStation.TryUpgrade(_entity);
                 _scanTimer = 0f;
                 return;
             }

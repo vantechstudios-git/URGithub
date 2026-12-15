@@ -8,32 +8,32 @@ namespace CircleRoyale
         QuickHands,       // +10% Nachladetempo
         LightFoot,        // +4% Bewegungstempo
         AdrenalineRush,   // +12 HP pro Kill
-        ShieldSiphon,     // +10 Schild pro Kill
+        ShieldSiphon,     // +12 Schild pro Kill
         PrecisionBarrel,  // -10% Streuung
         HollowPoint,      // +5% Waffenschaden
-        StormWalker,      // -18% Sturmschaden
+        StormWalker,      // -24% Sturmschaden
         KineticDash,      // -15% Dash-Cooldown
         IronSkin,         // -5% erlittener Schaden
-        FieldMedic,       // +12% schnelleres Heilen
+        FieldMedic,       // +18% schnelleres Heilen
         RapidFire,        // +6% Feuerrate
-        Breacher,         // +20% Struktur-/Wand-Schaden
-        AmmoSaver,        // 14% Chance keine Munition zu verbrauchen
-        VampireTouch,     // +5% Lebensraub auf Treffer
+        Breacher,         // +25% Struktur-/Wand-Schaden
+        AmmoSaver,        // 14% Basis-Chance auf Gratis-Schuss (abnehmend)
+        VampireTouch,     // +8% Lebensraub auf Treffer
         Headhunter,       // +8% Schaden ab 14m Distanz
         CloseQuarters,    // +8% Schaden unter 7m Distanz
-        HeavyImpact,      // +20% Knockback
-        Demolitionist,    // +14% Explosions-Schaden & Radius
+        HeavyImpact,      // +30% Knockback & +20% Schildbruch
+        Demolitionist,    // +18% Explosions-Schaden & Radius
         ShadowRunner,     // +8% Sprint-Tempo
         CombatRegen,      // +1.5 HP/s Regen nach 6s ohne Schaden
         KillMagRefund,    // +35% Magazin-Füllung pro Kill
-        Executioner,      // +12% Schaden gegen Ziele unter 40% HP
-        LastStand,        // +12% Schaden unter 45% eigenem Leben
+        Executioner,      // +18% Schaden gegen Ziele unter 50% HP
+        LastStand,        // +18% Schaden unter 50% eigenem Leben
         FortressShield,   // -12% Schild-Schaden erlitten
-        DashResetOnKill,  // -55% Dash-Cooldown pro Kill
+        DashResetOnKill,  // -70% Dash-Cooldown pro Kill
         LongBarrel,       // +15% Projektiltempo & +12% Reichweite
         QuickDraw,        // -25% Waffenwechsel-Zeit
-        Scavenger,        // +30% Munition beim Aufheben
-        OverchargeShield, // +18 Überschild pro Kill (12s)
+        Scavenger,        // +45% Munition beim Aufheben
+        OverchargeShield, // +15 Überschild pro Kill (12s)
         CryoTip,          // Treffer verlangsamen Ziele kurz
         EmberTip,         // Treffer verursachen Brandschaden
         TitanGrip         // +16% Magazingröße
@@ -54,32 +54,32 @@ namespace CircleRoyale
             new AugmentDefinition { id = AugmentId.QuickHands, title = "Schnellfinger", description = "+10% Nachladetempo", accentColor = new Color(0.35f, 0.85f, 1f) },
             new AugmentDefinition { id = AugmentId.LightFoot, title = "Leichtfuß", description = "+4% Bewegungstempo", accentColor = new Color(0.45f, 0.95f, 0.65f) },
             new AugmentDefinition { id = AugmentId.AdrenalineRush, title = "Adrenalin-Rausch", description = "+12 HP bei jedem Kill", accentColor = new Color(0.96f, 0.36f, 0.36f) },
-            new AugmentDefinition { id = AugmentId.ShieldSiphon, title = "Schild-Siphon", description = "+10 Schild bei jedem Kill", accentColor = new Color(0.96f, 0.36f, 0.78f) },
+            new AugmentDefinition { id = AugmentId.ShieldSiphon, title = "Schild-Siphon", description = "+12 Schild bei jedem Kill", accentColor = new Color(0.96f, 0.36f, 0.78f) },
             new AugmentDefinition { id = AugmentId.PrecisionBarrel, title = "Präzisionslauf", description = "-10% Waffenstreuung", accentColor = new Color(0.42f, 0.76f, 1f) },
             new AugmentDefinition { id = AugmentId.HollowPoint, title = "Hohlspitz", description = "+5% Waffenschaden", accentColor = new Color(1f, 0.56f, 0.24f) },
-            new AugmentDefinition { id = AugmentId.StormWalker, title = "Sturmwandler", description = "-18% Sturmschaden", accentColor = new Color(0.68f, 0.42f, 1f) },
+            new AugmentDefinition { id = AugmentId.StormWalker, title = "Sturmwandler", description = "-24% Sturmschaden", accentColor = new Color(0.68f, 0.42f, 1f) },
             new AugmentDefinition { id = AugmentId.KineticDash, title = "Kinetik-Dash", description = "-15% Dash-Cooldown", accentColor = new Color(0.32f, 0.92f, 0.96f) },
             new AugmentDefinition { id = AugmentId.IronSkin, title = "Eisenhaut", description = "-5% erlittener Schaden", accentColor = new Color(0.72f, 0.78f, 0.86f) },
-            new AugmentDefinition { id = AugmentId.FieldMedic, title = "Feldarzt", description = "+12% Heil- & Kristall-Tempo", accentColor = new Color(0.34f, 0.92f, 0.52f) },
+            new AugmentDefinition { id = AugmentId.FieldMedic, title = "Feldarzt", description = "+18% Heil- & Kristall-Tempo", accentColor = new Color(0.34f, 0.92f, 0.52f) },
             new AugmentDefinition { id = AugmentId.RapidFire, title = "Schnellfeuer", description = "+6% Feuerrate", accentColor = new Color(1f, 0.76f, 0.26f) },
-            new AugmentDefinition { id = AugmentId.Breacher, title = "Brecher", description = "+20% Wand- & Türschaden", accentColor = new Color(0.92f, 0.48f, 0.22f) },
-            new AugmentDefinition { id = AugmentId.AmmoSaver, title = "Munitions-Sparer", description = "14% Chance auf Gratis-Schuss", accentColor = new Color(0.88f, 0.82f, 0.36f) },
-            new AugmentDefinition { id = AugmentId.VampireTouch, title = "Vampir-Klingen", description = "+5% Lebensraub auf Treffer", accentColor = new Color(0.92f, 0.22f, 0.38f) },
+            new AugmentDefinition { id = AugmentId.Breacher, title = "Brecher", description = "+25% Wand- & Türschaden", accentColor = new Color(0.92f, 0.48f, 0.22f) },
+            new AugmentDefinition { id = AugmentId.AmmoSaver, title = "Munitions-Sparer", description = "+14% Gratis-Schuss-Chance (abnehmend)", accentColor = new Color(0.88f, 0.82f, 0.36f) },
+            new AugmentDefinition { id = AugmentId.VampireTouch, title = "Vampir-Klingen", description = "+8% Lebensraub auf Treffer", accentColor = new Color(0.92f, 0.22f, 0.38f) },
             new AugmentDefinition { id = AugmentId.Headhunter, title = "Kopfjäger", description = "+8% Schaden ab 14m Distanz", accentColor = new Color(0.36f, 0.88f, 1f) },
             new AugmentDefinition { id = AugmentId.CloseQuarters, title = "Nahkampf-Wut", description = "+8% Schaden unter 7m Distanz", accentColor = new Color(1f, 0.40f, 0.24f) },
-            new AugmentDefinition { id = AugmentId.HeavyImpact, title = "Schwerer Rückstoß", description = "+20% Treffer-Knockback", accentColor = new Color(0.78f, 0.62f, 0.36f) },
-            new AugmentDefinition { id = AugmentId.Demolitionist, title = "Sprengmeister", description = "+14% Explosions-Power", accentColor = new Color(1f, 0.46f, 0.14f) },
+            new AugmentDefinition { id = AugmentId.HeavyImpact, title = "Schwerer Rückstoß", description = "+30% Rückstoß & +20% Schildbruch", accentColor = new Color(0.78f, 0.62f, 0.36f) },
+            new AugmentDefinition { id = AugmentId.Demolitionist, title = "Sprengmeister", description = "+18% Explosions-Schaden & Radius", accentColor = new Color(1f, 0.46f, 0.14f) },
             new AugmentDefinition { id = AugmentId.ShadowRunner, title = "Schattenläufer", description = "+8% Sprint-Tempo", accentColor = new Color(0.56f, 0.74f, 1f) },
             new AugmentDefinition { id = AugmentId.CombatRegen, title = "Überlebenskünstler", description = "+1.5 HP/s außerhalb Kampf", accentColor = new Color(0.46f, 0.96f, 0.64f) },
             new AugmentDefinition { id = AugmentId.KillMagRefund, title = "Magazin-Erstattung", description = "+35% Magazin-Füllung pro Kill", accentColor = new Color(1f, 0.84f, 0.28f) },
-            new AugmentDefinition { id = AugmentId.Executioner, title = "Scharfrichter", description = "+12% Schaden unter 40% Ziel-HP", accentColor = new Color(0.96f, 0.24f, 0.30f) },
-            new AugmentDefinition { id = AugmentId.LastStand, title = "Letztes Gefecht", description = "+12% Schaden unter 45% HP", accentColor = new Color(1f, 0.42f, 0.18f) },
+            new AugmentDefinition { id = AugmentId.Executioner, title = "Scharfrichter", description = "+18% Schaden unter 50% Ziel-HP", accentColor = new Color(0.96f, 0.24f, 0.30f) },
+            new AugmentDefinition { id = AugmentId.LastStand, title = "Letztes Gefecht", description = "+18% Schaden unter 50% HP", accentColor = new Color(1f, 0.42f, 0.18f) },
             new AugmentDefinition { id = AugmentId.FortressShield, title = "Bollwerk", description = "-12% Schild-Schaden erlitten", accentColor = new Color(0.32f, 0.78f, 1f) },
-            new AugmentDefinition { id = AugmentId.DashResetOnKill, title = "Sprint-Refresh", description = "-55% Dash-Cooldown pro Kill", accentColor = new Color(0.26f, 0.96f, 0.88f) },
+            new AugmentDefinition { id = AugmentId.DashResetOnKill, title = "Sprint-Refresh", description = "-70% Dash-Cooldown pro Kill", accentColor = new Color(0.26f, 0.96f, 0.88f) },
             new AugmentDefinition { id = AugmentId.LongBarrel, title = "Langlauf", description = "+15% Tempo & +12% Reichweite", accentColor = new Color(0.52f, 0.84f, 1f) },
             new AugmentDefinition { id = AugmentId.QuickDraw, title = "Schnellzug", description = "-25% Waffenwechsel-Zeit", accentColor = new Color(0.92f, 0.74f, 0.40f) },
-            new AugmentDefinition { id = AugmentId.Scavenger, title = "Plünderer", description = "+30% Munition beim Aufheben", accentColor = new Color(0.84f, 0.88f, 0.32f) },
-            new AugmentDefinition { id = AugmentId.OverchargeShield, title = "Überladung", description = "+18 Überschild pro Kill (12s)", accentColor = new Color(0.76f, 0.40f, 1f) },
+            new AugmentDefinition { id = AugmentId.Scavenger, title = "Plünderer", description = "+45% Munition beim Aufheben", accentColor = new Color(0.84f, 0.88f, 0.32f) },
+            new AugmentDefinition { id = AugmentId.OverchargeShield, title = "Überladung", description = "+15 Überschild pro Kill (12s)", accentColor = new Color(0.76f, 0.40f, 1f) },
             new AugmentDefinition { id = AugmentId.CryoTip, title = "Kryo-Spitze", description = "Treffer verlangsamen Ziele kurz", accentColor = new Color(0.42f, 0.92f, 1f) },
             new AugmentDefinition { id = AugmentId.EmberTip, title = "Glut-Spitze", description = "Treffer verursachen Brandschaden", accentColor = new Color(1f, 0.48f, 0.14f) },
             new AugmentDefinition { id = AugmentId.TitanGrip, title = "Titan-Griff", description = "+16% Magazingröße", accentColor = new Color(0.78f, 0.82f, 0.92f) }
@@ -100,9 +100,13 @@ namespace CircleRoyale
 
         public static List<AugmentId> RollOptions(int count = 5)
         {
+            bool allowStorm = GameManager.Instance == null || !GameManager.Instance.IsFfaMode;
             var pool = new List<AugmentId>(All.Length);
             for (int i = 0; i < All.Length; i++)
+            {
+                if (!allowStorm && All[i].id == AugmentId.StormWalker) continue;
                 pool.Add(All[i].id);
+            }
 
             for (int i = pool.Count - 1; i > 0; i--)
             {

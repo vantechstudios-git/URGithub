@@ -264,7 +264,7 @@ namespace CircleRoyale
             var inv = picker.Inventory;
 
             int scavRank = picker.GetAugmentRank(AugmentId.Scavenger);
-            float scavMult = 1f + 0.30f * scavRank;
+            float scavMult = 1f + 0.45f * scavRank;
 
             if (kind == PickupKind.Ammo)
             {

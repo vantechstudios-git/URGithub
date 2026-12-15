@@ -276,8 +276,8 @@ namespace CircleRoyale
             ItemRarity.Common
         };
 
-        private static readonly float[] ChestRarityWeights = { 0.028f, 0.048f, 0.080f, 0.118f, 0.176f, 0.215f, 0.220f, 0.115f };
-        private static readonly float[] FloorRarityWeights = { 0.004f, 0.006f, 0.015f, 0.035f, 0.075f, 0.150f, 0.270f, 0.445f };
+        private static readonly float[] ChestRarityWeights = { 0.012f, 0.048f, 0.080f, 0.118f, 0.176f, 0.218f, 0.225f, 0.123f };
+        private static readonly float[] FloorRarityWeights = { 0.0015f, 0.0060f, 0.0150f, 0.0350f, 0.0750f, 0.1500f, 0.2700f, 0.4475f };
 
         public static ItemRarity RollRarity(bool isChest, bool allowRelic = true)
         {
@@ -311,7 +311,7 @@ namespace CircleRoyale
             bool rel = allowRelic && ItemCustomizationSystem.IsRarityEnabled(ItemRarity.Relic);
             bool leg = ItemCustomizationSystem.IsRarityEnabled(ItemRarity.Legendary);
             bool epi = ItemCustomizationSystem.IsRarityEnabled(ItemRarity.Epic);
-            if (rel && Random.value < (leg || epi ? 0.18f : 1f))
+            if (rel && Random.value < (leg || epi ? 0.12f : 1f))
                 return ItemRarity.Relic;
             if (leg && epi) return Random.value < 0.45f ? ItemRarity.Legendary : ItemRarity.Epic;
             if (leg) return ItemRarity.Legendary;
@@ -420,7 +420,7 @@ namespace CircleRoyale
             {
                 id = "hpistol_sniper", displayName = "Sniper-Revolver .454", category = WeaponCategory.HeavyPistol,
                 fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.Heavy,
-                baseDamage = 52f, fireRate = 1.05f, magazineSize = 5, reloadTime = 2.15f,
+                baseDamage = 48f, fireRate = 1.05f, magazineSize = 5, reloadTime = 2.15f,
                 projectileSpeed = 74f, range = 42f, spreadDegrees = 0.32f, knockbackForce = 4.2f,
                 moveSpeedMultiplier = 0.96f, noiseRadius = 35f, botPreferredMinRange = 10f, botPreferredMaxRange = 30f, dropWeight = 0.56f,
                 bodyColor = new Color(0.30f, 0.33f, 0.38f), barrelLength = 0.78f, barrelWidth = 0.14f
@@ -440,7 +440,7 @@ namespace CircleRoyale
             {
                 id = "apistol_viper", displayName = "Viper Burst-3", category = WeaponCategory.AutoPistol,
                 fireMode = WeaponFireMode.Burst, ammoType = AmmoType.Light,
-                baseDamage = 10.0f, fireRate = 4.0f, burstCount = 3, burstInterval = 0.055f,
+                baseDamage = 9.0f, fireRate = 3.6f, burstCount = 3, burstInterval = 0.055f,
                 magazineSize = 21, reloadTime = 1.4f, projectileSpeed = 38f, range = 18f, spreadDegrees = 3.8f,
                 moveSpeedMultiplier = 1.02f, noiseRadius = 21f, botPreferredMinRange = 2f, botPreferredMaxRange = 13f, dropWeight = 0.95f,
                 bodyColor = new Color(0.28f, 0.34f, 0.30f), barrelLength = 0.50f, barrelWidth = 0.12f
@@ -503,7 +503,7 @@ namespace CircleRoyale
                 id = "smg_cryo", displayName = "Frostbiss P90", category = WeaponCategory.SMG,
                 fireMode = WeaponFireMode.FullAuto, ammoType = AmmoType.Light,
                 specialEffect = WeaponSpecialEffect.FrostSlow, specialPower = 0.32f,
-                baseDamage = 8.4f, fireRate = 12.2f, magazineSize = 40, reloadTime = 1.80f,
+                baseDamage = 7.8f, fireRate = 12.0f, magazineSize = 40, reloadTime = 1.80f,
                 projectileSpeed = 41f, range = 19f, spreadDegrees = 4.5f, moveSpeedMultiplier = 1.01f,
                 noiseRadius = 21f, botPreferredMinRange = 2f, botPreferredMaxRange = 14f, dropWeight = 0.65f,
                 bodyColor = new Color(0.32f, 0.56f, 0.72f), accentColor = new Color(0.55f, 0.95f, 1.0f),
@@ -665,7 +665,7 @@ namespace CircleRoyale
                 id = "minigun_laser", displayName = "Aegis Laser-Gatling", category = WeaponCategory.Minigun,
                 fireMode = WeaponFireMode.SpinUpAuto, ammoType = AmmoType.Medium,
                 specialEffect = WeaponSpecialEffect.PiercingLaser, pierceCount = 1,
-                baseDamage = 9.2f, fireRate = 15.0f, spinUpTime = 0.42f, magazineSize = 150, reloadTime = 3.8f,
+                baseDamage = 8.4f, fireRate = 15.0f, spinUpTime = 0.42f, magazineSize = 150, reloadTime = 3.8f,
                 projectileSpeed = 68f, range = 28f, spreadDegrees = 3.5f, structureDamageMultiplier = 1.9f,
                 moveSpeedMultiplier = 0.76f, noiseRadius = 32f, botPreferredMinRange = 5f, botPreferredMaxRange = 21f, dropWeight = 0.24f,
                 bodyColor = new Color(0.22f, 0.22f, 0.30f), accentColor = new Color(1.0f, 0.28f, 0.55f),
@@ -706,7 +706,7 @@ namespace CircleRoyale
             {
                 id = "single_bloodmoon", displayName = "Blutmond-Repetierer", category = WeaponCategory.SingleShotRifle,
                 fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.Medium,
-                specialEffect = WeaponSpecialEffect.Lifesteal, specialPower = 0.32f,
+                specialEffect = WeaponSpecialEffect.Lifesteal, specialPower = 0.22f,
                 baseDamage = 27f, fireRate = 3.6f, magazineSize = 12, reloadTime = 1.95f,
                 projectileSpeed = 57f, range = 35f, spreadDegrees = 1.2f, moveSpeedMultiplier = 0.97f,
                 noiseRadius = 27f, botPreferredMinRange = 8f, botPreferredMaxRange = 28f, dropWeight = 0.52f,
@@ -790,8 +790,8 @@ namespace CircleRoyale
             {
                 id = "sniper_dragon", displayName = "Drachenzahn .50", category = WeaponCategory.SniperRifle,
                 fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.Heavy,
-                specialEffect = WeaponSpecialEffect.Burn, specialPower = 12f,
-                baseDamage = 58f, fireRate = 0.85f, magazineSize = 5, reloadTime = 2.75f,
+                specialEffect = WeaponSpecialEffect.Burn, specialPower = 8.5f,
+                baseDamage = 58f, fireRate = 0.76f, magazineSize = 5, reloadTime = 2.75f,
                 projectileSpeed = 78f, range = 52f, spreadDegrees = 0.25f, knockbackForce = 4.2f,
                 moveSpeedMultiplier = 0.87f, noiseRadius = 40f, botPreferredMinRange = 15f, botPreferredMaxRange = 36f, dropWeight = 0.28f,
                 bodyColor = new Color(0.46f, 0.18f, 0.14f), accentColor = new Color(1.0f, 0.50f, 0.12f),
@@ -821,7 +821,7 @@ namespace CircleRoyale
             {
                 id = "shotgun_combat", displayName = "Einsatzschrotflinte", category = WeaponCategory.Shotgun,
                 fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.Shells,
-                baseDamage = 7.8f, pelletsPerShot = 7, fireRate = 2.45f, magazineSize = 10, reloadTime = 2.30f,
+                baseDamage = 7.0f, pelletsPerShot = 7, fireRate = 2.25f, magazineSize = 10, reloadTime = 2.30f,
                 projectileSpeed = 44f, range = 14.5f, spreadDegrees = 4.4f, knockbackForce = 2.4f,
                 moveSpeedMultiplier = 0.97f, noiseRadius = 30f, botPreferredMinRange = 1.5f, botPreferredMaxRange = 11.0f, dropWeight = 0.85f,
                 bodyColor = new Color(0.19f, 0.22f, 0.24f), barrelLength = 0.86f, barrelWidth = 0.16f
@@ -851,7 +851,7 @@ namespace CircleRoyale
                 id = "shotgun_flak", displayName = "Flak-Querschläger", category = WeaponCategory.Shotgun,
                 fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.Shells,
                 specialEffect = WeaponSpecialEffect.Ricochet, specialPower = 2f,
-                baseDamage = 7.6f, pelletsPerShot = 7, fireRate = 1.35f, magazineSize = 6, reloadTime = 2.35f,
+                baseDamage = 8.2f, pelletsPerShot = 7, fireRate = 1.35f, magazineSize = 6, reloadTime = 2.35f,
                 projectileSpeed = 39f, range = 15.0f, spreadDegrees = 9.5f, knockbackForce = 3.0f,
                 moveSpeedMultiplier = 0.97f, noiseRadius = 31f, botPreferredMinRange = 1f, botPreferredMaxRange = 8.5f, dropWeight = 0.52f,
                 bodyColor = new Color(0.50f, 0.44f, 0.22f), accentColor = new Color(1.0f, 0.88f, 0.30f),
@@ -1037,8 +1037,8 @@ namespace CircleRoyale
             {
                 id = "flame_plasma", displayName = "Plasmabrenner X9", category = WeaponCategory.Flamethrower,
                 fireMode = WeaponFireMode.FullAuto, ammoType = AmmoType.Medium,
-                specialEffect = WeaponSpecialEffect.FlameStream, specialPower = 12.0f,
-                baseDamage = 8.4f, fireRate = 13.5f, magazineSize = 65, reloadTime = 2.7f,
+                specialEffect = WeaponSpecialEffect.FlameStream, specialPower = 11.0f,
+                baseDamage = 7.6f, fireRate = 13.5f, magazineSize = 65, reloadTime = 2.7f,
                 projectileSpeed = 20.5f, range = 12.2f, spreadDegrees = 6.5f, structureDamageMultiplier = 2.2f,
                 knockbackForce = 0.6f, moveSpeedMultiplier = 0.91f, noiseRadius = 24f,
                 botPreferredMinRange = 2.0f, botPreferredMaxRange = 10.0f, dropWeight = 0.34f,
@@ -1249,7 +1249,7 @@ namespace CircleRoyale
                 specialEffect = WeaponSpecialEffect.ChronoSurge, specialPower = 0.45f,
                 isRelic = true, relicDrainPercent = 0.83f,
                 relicTraitSummary = "Zwillings-Helixblitze: Chrono-Tempo-Boost & Zeit-Echo-Explosion alle 3 Treffer",
-                baseDamage = 9.5f, pelletsPerShot = 2, fireRate = 7.8f, magazineSize = 100, reloadTime = 0.1f,
+                baseDamage = 8.5f, pelletsPerShot = 2, fireRate = 7.8f, magazineSize = 100, reloadTime = 0.1f,
                 projectileSpeed = 56f, range = 32f, spreadDegrees = 0.6f, structureDamageMultiplier = 1.3f,
                 knockbackForce = 0.8f, moveSpeedMultiplier = 1.07f, noiseRadius = 22f,
                 botPreferredMinRange = 4f, botPreferredMaxRange = 26f, dropWeight = 1.0f,

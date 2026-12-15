@@ -382,6 +382,18 @@ namespace CircleRoyale
                 DrawDot(gx, gy, 2, new Color32(255, 78, 52, 255));
             }
 
+            // Weapon Upgrade Stations (gold-bordered cyan workbench marker)
+            var stations = WeaponUpgradeStation.ActiveStations;
+            for (int i = 0; i < stations.Count; i++)
+            {
+                var st = stations[i];
+                if (st == null) continue;
+                int sx = WorldToPix(st.transform.position.x);
+                int sy = WorldToPix(st.transform.position.y);
+                DrawDot(sx, sy, 3, new Color32(246, 200, 62, 255));
+                DrawDot(sx, sy, 1, new Color32(60, 232, 250, 255));
+            }
+
             // Supply Drop markers (bright cyan)
             if (GameManager.Instance != null)
             {

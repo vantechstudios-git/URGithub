@@ -43,6 +43,7 @@
             public static Sprite ArrowSprite => GetOrCreateArrow("Arrow_32", 32);
             public static Sprite ChestClosedSprite => GetOrCreateChest("ChestClosed", false);
             public static Sprite ChestOpenSprite => GetOrCreateChest("ChestOpen", true);
+            public static Sprite UpgradeStationSprite => GetOrCreateUpgradeStation("UpgradeStation");
             public static Sprite TreeTrunkSprite => GetOrCreateCircle("TreeTrunk_32", 32, false, 0f);
             public static Sprite TreeCanopySprite => GetTreeCanopySprite(0);
             public static Sprite CampfireSprite => GetOrCreateCampfire("Campfire_64");
@@ -1536,10 +1537,10 @@
                                 float by = 32f + Mathf.Sin(ang) * 26f;
                                 int ix = Mathf.RoundToInt(bx);
                                 int iy = Mathf.RoundToInt(by);
-                                int w = Mathf.RoundToInt(Mathf.Lerp(3f, 8f, Mathf.Sin(t * Mathf.PI)));
-                                FillRect(tex, ix - w / 2, iy - 2, w, 5, primary);
-                                FillRect(tex, ix + 1, iy - 1, Mathf.Max(2, w - 2), 3, relicSunYel);
-                                if (i % 5 < 2) FillRect(tex, ix - w / 2, iy - 2, 3, 4, relicViolet);
+                                int bladeW = Mathf.RoundToInt(Mathf.Lerp(3f, 8f, Mathf.Sin(t * Mathf.PI)));
+                                FillRect(tex, ix - bladeW / 2, iy - 2, bladeW, 5, primary);
+                                FillRect(tex, ix + 1, iy - 1, Mathf.Max(2, bladeW - 2), 3, relicSunYel);
+                                if (i % 5 < 2) FillRect(tex, ix - bladeW / 2, iy - 2, 3, 4, relicViolet);
                             }
                         }
                         else if (id.Contains("katana"))
@@ -2242,6 +2243,49 @@
                 {
                     FillRect(tex, 8, 8, 32, 16, new Color(0.10f, 0.07f, 0.05f));
                 }
+                tex.Apply();
+                Sprite sp = Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 40f);
+                _spriteCache[key] = sp;
+                return sp;
+            }
+
+            private static Sprite GetOrCreateUpgradeStation(string key)
+            {
+                if (_spriteCache.TryGetValue(key, out var cached) && cached != null) return cached;
+                int w = 56, h = 44;
+                Texture2D tex = CreateTex(w, h);
+
+                Color frame = new Color(0.14f, 0.16f, 0.20f);
+                Color steel = new Color(0.26f, 0.30f, 0.36f);
+                Color benchWood = new Color(0.42f, 0.29f, 0.17f);
+                Color anvilDark = new Color(0.18f, 0.20f, 0.24f);
+                Color cyanCore = new Color(0.24f, 0.88f, 0.96f);
+                Color goldTrim = new Color(0.96f, 0.78f, 0.24f);
+
+                FillRect(tex, 2, 2, w - 4, h - 4, frame);
+                FillRect(tex, 4, 4, w - 8, h - 8, steel);
+                FillRect(tex, 6, 8, w - 12, h - 16, benchWood);
+
+                // Left metallic anvil / vise block
+                FillRect(tex, 9, 13, 13, 18, anvilDark);
+                FillRect(tex, 11, 15, 9, 14, new Color(0.38f, 0.42f, 0.48f));
+
+                // Central glowing upgrade core & blueprint slot
+                FillRect(tex, 24, 14, 14, 16, new Color(0.10f, 0.18f, 0.24f));
+                FillRect(tex, 26, 16, 10, 12, cyanCore);
+                FillRect(tex, 28, 18, 6, 8, Color.white);
+
+                // Right golden gauge & wrench tray
+                FillRect(tex, 41, 13, 7, 18, anvilDark);
+                FillRect(tex, 42, 16, 5, 4, goldTrim);
+                FillRect(tex, 42, 23, 5, 5, goldTrim);
+
+                // Corner rivets
+                FillRect(tex, 5, 5, 3, 3, goldTrim);
+                FillRect(tex, w - 8, 5, 3, 3, goldTrim);
+                FillRect(tex, 5, h - 8, 3, 3, goldTrim);
+                FillRect(tex, w - 8, h - 8, 3, 3, goldTrim);
+
                 tex.Apply();
                 Sprite sp = Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 40f);
                 _spriteCache[key] = sp;
