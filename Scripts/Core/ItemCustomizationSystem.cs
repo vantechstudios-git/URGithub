@@ -72,7 +72,7 @@ namespace CircleRoyale
         {
             EnsureLoaded();
             int count = 0;
-            for (int i = 0; i <= (int)ItemRarity.Legendary; i++)
+            for (int i = 0; i <= (int)ItemRarity.Relic; i++)
             {
                 bool en = localOnly ? IsRarityEnabledLocal((ItemRarity)i) : IsRarityEnabled((ItemRarity)i);
                 if (en) count++;
@@ -196,7 +196,7 @@ namespace CircleRoyale
 
         public static ItemRarity GetLowestEnabledRarity()
         {
-            for (int i = 0; i <= (int)ItemRarity.Legendary; i++)
+            for (int i = 0; i <= (int)ItemRarity.Relic; i++)
             {
                 ItemRarity r = (ItemRarity)i;
                 if (IsRarityEnabled(r)) return r;
@@ -204,20 +204,23 @@ namespace CircleRoyale
             return ItemRarity.Common;
         }
 
-        public static ItemRarity GetHighestEnabledRarity()
+        public static ItemRarity GetHighestEnabledRarity(bool includeRelic = true)
         {
-            for (int i = (int)ItemRarity.Legendary; i >= 0; i--)
+            int start = includeRelic ? (int)ItemRarity.Relic : (int)ItemRarity.Legendary;
+            for (int i = start; i >= 0; i--)
             {
                 ItemRarity r = (ItemRarity)i;
                 if (IsRarityEnabled(r)) return r;
             }
+            if (!includeRelic && IsRarityEnabled(ItemRarity.Relic))
+                return ItemRarity.Relic;
             return ItemRarity.Legendary;
         }
 
         public static ItemRarity ClampOrFallbackRarity(ItemRarity preferred, bool highTierFallback = false)
         {
             if (IsRarityEnabled(preferred)) return preferred;
-            return highTierFallback ? GetHighestEnabledRarity() : GetLowestEnabledRarity();
+            return highTierFallback ? GetHighestEnabledRarity(includeRelic: false) : GetLowestEnabledRarity();
         }
 
         public static void GetLocalMasks(List<WeaponDefinition> weapons, out ulong disabledLo, out ulong disabledHi, out byte disabledRarityMask)
@@ -242,7 +245,7 @@ namespace CircleRoyale
                 }
             }
 
-            for (int i = 0; i <= (int)ItemRarity.Legendary; i++)
+            for (int i = 0; i <= (int)ItemRarity.Relic; i++)
             {
                 if (_disabledRaritySet.Contains(i))
                     disabledRarityMask |= (byte)(1 << i);
@@ -268,7 +271,7 @@ namespace CircleRoyale
             }
 
             int enabledCount = 0;
-            for (int i = 0; i <= (int)ItemRarity.Legendary; i++)
+            for (int i = 0; i <= (int)ItemRarity.Relic; i++)
             {
                 if ((disabledRarityMask & (1 << i)) != 0)
                     _overrideDisabledRarities.Add(i);
@@ -345,11 +348,11 @@ namespace CircleRoyale
             for (int i = 0; i < _data.disabledRarities.Count; i++)
             {
                 int r = _data.disabledRarities[i];
-                if (r >= 0 && r <= (int)ItemRarity.Legendary) _disabledRaritySet.Add(r);
+                if (r >= 0 && r <= (int)ItemRarity.Relic) _disabledRaritySet.Add(r);
             }
 
-            // Ensure at least 1 rarity stays enabled if an external file disabled all 7
-            if (_disabledRaritySet.Count >= (int)ItemRarity.Legendary + 1)
+            // Ensure at least 1 rarity stays enabled if an external file disabled all 8
+            if (_disabledRaritySet.Count >= (int)ItemRarity.Relic + 1)
             {
                 _disabledRaritySet.Remove((int)ItemRarity.Common);
                 _data.disabledRarities.RemoveAll(x => x == (int)ItemRarity.Common);

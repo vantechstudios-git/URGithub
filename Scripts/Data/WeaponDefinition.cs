@@ -42,6 +42,8 @@ namespace CircleRoyale
         public float placeableWidth = 2.4f;
         public GrenadeEffectType grenadeEffect = GrenadeEffectType.FragExplosion;
         public float fuseTime = 2.0f;
+        public bool isRelic = false;
+        public bool pierceWalls = false;
 
         [Header("Handling & Stealth")]
         public float moveSpeedMultiplier = 1.0f;

@@ -2692,7 +2692,7 @@ namespace CircleRoyale
 
                 float rangeFit = (dist >= def.botPreferredMinRange && dist <= def.botPreferredMaxRange) ? 25f : -Mathf.Abs(dist - (def.botPreferredMinRange + def.botPreferredMaxRange) * 0.5f);
                 float aceBonus = ScoreWeaponForPersonality(def, s.rarity) * 0.65f;
-                float knifePenalty = s.itemId == "melee_knife" ? -500f : (s.itemId == "melee_chainsaw" ? 18f : (def.category == WeaponCategory.Melee ? -10f : 5f));
+                float knifePenalty = s.itemId == "melee_knife" ? -500f : (s.itemId == "relic_voidkatana" ? 28f : (s.itemId == "melee_chainsaw" ? 18f : (def.category == WeaponCategory.Melee ? -10f : 5f)));
                 float score = rangeFit + aceBonus + knifePenalty;
                 if (score > bestScore)
                 {
@@ -2709,6 +2709,8 @@ namespace CircleRoyale
             if (def == null) return 0;
             var prof = GetProfile(Personality);
             int baseScore = Mathf.RoundToInt((int)rarity * 10 * prof.rarityWeight) + (def.category == WeaponCategory.Pistol ? 0 : 12);
+            if (def.isRelic) baseScore += 65;
+            if (def.specialEffect == WeaponSpecialEffect.ChronoSurge || def.specialEffect == WeaponSpecialEffect.GravityVortex) baseScore += 18;
             switch (Personality)
             {
                 case BotPersonality.CloseRangeAce:
@@ -2720,10 +2722,10 @@ namespace CircleRoyale
                     break;
                 case BotPersonality.LongRangeAce:
                     if (def.category == WeaponCategory.SniperRifle || def.category == WeaponCategory.DMR || def.specialEffect == WeaponSpecialEffect.PiercingLaser) baseScore += 50;
-                    else if (def.category == WeaponCategory.Shotgun || def.category == WeaponCategory.Melee) baseScore -= 25;
+                    else if (def.category == WeaponCategory.Shotgun || (def.category == WeaponCategory.Melee && !def.isRelic)) baseScore -= 25;
                     break;
                 case BotPersonality.Rusher:
-                    if (def.category == WeaponCategory.Shotgun || def.category == WeaponCategory.SMG) baseScore += 18;
+                    if (def.category == WeaponCategory.Shotgun || def.category == WeaponCategory.SMG || def.isRelic) baseScore += 18;
                     break;
             }
             return baseScore;

@@ -13,6 +13,49 @@ namespace CircleRoyale
     {
         public static bool IsUsingController { get; private set; }
 
+        private const string ControllerSensPrefKey = "CR_ControllerSens";
+        public const float DefaultControllerSensitivity = 1.0f;
+        public const float MinControllerSensitivity = 0.30f;
+        public const float MaxControllerSensitivity = 2.50f;
+        private static float _controllerSensitivity = -1f;
+
+        public static float ControllerSensitivity
+        {
+            get
+            {
+                if (_controllerSensitivity < 0f)
+                    _controllerSensitivity = Mathf.Clamp(PlayerPrefs.GetFloat(ControllerSensPrefKey, DefaultControllerSensitivity), MinControllerSensitivity, MaxControllerSensitivity);
+                return _controllerSensitivity;
+            }
+        }
+
+        public static void SetControllerSensitivity(float value)
+        {
+            _controllerSensitivity = Mathf.Clamp(value, MinControllerSensitivity, MaxControllerSensitivity);
+            PlayerPrefs.SetFloat(ControllerSensPrefKey, _controllerSensitivity);
+            PlayerPrefs.Save();
+        }
+
+        public static bool HasConnectedController
+        {
+            get
+            {
+#if ENABLE_INPUT_SYSTEM
+                return Gamepad.current != null;
+#else
+                string[] joys = Input.GetJoystickNames();
+                if (joys == null) return false;
+                for (int i = 0; i < joys.Length; i++)
+                {
+                    if (!string.IsNullOrEmpty(joys[i])) return true;
+                }
+                return false;
+#endif
+            }
+        }
+
+        public static bool IsControllerAvailable => IsUsingController || HasConnectedController;
+
         private static int _lastPollFrame = -1;
         private static bool _rtHeld;
         private static bool _rtPrevHeld;
@@ -250,9 +293,9 @@ namespace CircleRoyale
             var kb = Keyboard.current;
             var pad = Gamepad.current;
             return (kb != null && kb.eKey.wasPressedThisFrame) ||
-                   (pad != null && pad.buttonSouth.wasPressedThisFrame);
+                   (pad != null && pad.buttonEast.wasPressedThisFrame);
 #else
-            return Input.GetKeyDown(KeyCode.E) || Input.GetKeyDown(KeyCode.JoystickButton0);
+            return Input.GetKeyDown(KeyCode.E) || Input.GetKeyDown(KeyCode.JoystickButton1);
 #endif
         }
 
@@ -263,9 +306,9 @@ namespace CircleRoyale
             var kb = Keyboard.current;
             var pad = Gamepad.current;
             return (kb != null && kb.eKey.isPressed) ||
-                   (pad != null && pad.buttonSouth.isPressed);
+                   (pad != null && pad.buttonEast.isPressed);
 #else
-            return Input.GetKey(KeyCode.E) || Input.GetKey(KeyCode.JoystickButton0);
+            return Input.GetKey(KeyCode.E) || Input.GetKey(KeyCode.JoystickButton1);
 #endif
         }
 
@@ -390,14 +433,18 @@ namespace CircleRoyale
 #if ENABLE_INPUT_SYSTEM
             var pad = Gamepad.current;
             if (pad == null) return -1;
-            if (pad.leftShoulder.wasPressedThisFrame || pad.dpad.left.wasPressedThisFrame) return 0;
-            if (pad.buttonNorth.wasPressedThisFrame || pad.dpad.down.wasPressedThisFrame) return 1;
-            if (pad.rightShoulder.wasPressedThisFrame || pad.dpad.right.wasPressedThisFrame) return 2;
+            if (pad.leftShoulder.wasPressedThisFrame) return 0;
+            if (pad.dpad.left.wasPressedThisFrame) return 1;
+            if (pad.buttonNorth.wasPressedThisFrame || pad.dpad.down.wasPressedThisFrame) return 2;
+            if (pad.dpad.right.wasPressedThisFrame) return 3;
+            if (pad.rightShoulder.wasPressedThisFrame) return 4;
             return -1;
 #else
             if (Input.GetKeyDown(KeyCode.JoystickButton4)) return 0;
-            if (Input.GetKeyDown(KeyCode.JoystickButton3)) return 1;
-            if (Input.GetKeyDown(KeyCode.JoystickButton5)) return 2;
+            if (Input.GetKeyDown(KeyCode.JoystickButton2)) return 1;
+            if (Input.GetKeyDown(KeyCode.JoystickButton3)) return 2;
+            if (Input.GetKeyDown(KeyCode.JoystickButton0)) return 3;
+            if (Input.GetKeyDown(KeyCode.JoystickButton5)) return 4;
             return -1;
 #endif
         }
@@ -419,9 +466,9 @@ namespace CircleRoyale
             var kb = Keyboard.current;
             var pad = Gamepad.current;
             return (kb != null && kb.spaceKey.wasPressedThisFrame) ||
-                   (pad != null && pad.buttonEast.wasPressedThisFrame);
+                   (pad != null && pad.buttonSouth.wasPressedThisFrame);
 #else
-            return Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.JoystickButton1);
+            return Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.JoystickButton0);
 #endif
         }
 
@@ -522,6 +569,22 @@ namespace CircleRoyale
                    (pad != null && pad.buttonNorth.wasPressedThisFrame);
 #else
             return Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.JoystickButton3);
+#endif
+        }
+
+        public static int GetUiHorizontalStep()
+        {
+            PollActiveDevice();
+#if ENABLE_INPUT_SYSTEM
+            var pad = Gamepad.current;
+            if (pad != null)
+            {
+                if (pad.dpad.right.wasPressedThisFrame) return 1;
+                if (pad.dpad.left.wasPressedThisFrame) return -1;
+            }
+            return 0;
+#else
+            return 0;
 #endif
         }
     }

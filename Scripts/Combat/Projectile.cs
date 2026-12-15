@@ -21,6 +21,8 @@ namespace CircleRoyale
         private int _piercesLeft;
         private bool _isFlameStream;
         private bool _isVisualOnly;
+        private bool _pierceWalls;
+        private bool _isRelicShot;
         private float _initialSpeed;
         private float _dropoffStartRatio = 0.72f;
         private float _minDamageRatio = 0.82f;
@@ -28,6 +30,7 @@ namespace CircleRoyale
 
         // Explosive / Grenade properties
         private bool _isExplosive;
+        private bool _noSplashDropoff;
         private static readonly RaycastHit2D[] _hitBuffer = new RaycastHit2D[16];
         private static ContactFilter2D _solidFilter;
         private static bool _filterInit;
@@ -63,7 +66,7 @@ namespace CircleRoyale
             CharacterEntity owner, Vector2 pos, Vector2 dir, float speed, float damage, float range,
             float knockback, float structureMult, Color color, float lengthScale = 1.0f, float widthScale = 1.0f,
             WeaponSpecialEffect special = WeaponSpecialEffect.None, float specialPower = 1f, int pierceCount = 0, bool isVisualOnly = false,
-            float dropoffStartRatio = 0.72f, float minDamageRatio = 0.82f, int tracerIndex = 0)
+            float dropoffStartRatio = 0.72f, float minDamageRatio = 0.82f, int tracerIndex = 0, bool pierceWalls = false, bool isRelicShot = false)
         {
             bool isFlame = special == WeaponSpecialEffect.FlameStream;
 
@@ -176,7 +179,7 @@ namespace CircleRoyale
 
             var col = go.AddComponent<CircleCollider2D>();
             col.isTrigger = true;
-            col.radius = isFlame ? 0.42f : 0.16f;
+            col.radius = isFlame ? 0.42f : (pierceWalls ? 0.24f : 0.16f);
 
             var p = go.AddComponent<Projectile>();
             p._sr = sr;
@@ -195,9 +198,14 @@ namespace CircleRoyale
             p._specialPower = specialPower;
             p._isFlameStream = isFlame;
             p._isVisualOnly = isVisualOnly;
+            p._pierceWalls = pierceWalls;
+            p._isRelicShot = isRelicShot;
             p._bouncesLeft = special == WeaponSpecialEffect.Ricochet ? Mathf.Max(1, Mathf.RoundToInt(specialPower)) : 0;
             p._piercesLeft = isFlame ? 3 : (special == WeaponSpecialEffect.PiercingLaser ? Mathf.Max(1, pierceCount) : 0);
-            if (p._piercesLeft > 0) p._hitTargets = new HashSet<GameObject>();
+            if (p._piercesLeft > 0 || pierceWalls) p._hitTargets = new HashSet<GameObject>();
+
+            if (pierceWalls && range >= 6f)
+                SpawnSolarBeam(pos, dir.normalized, range);
         }
 
         public static void SpawnRocket(
@@ -216,12 +224,13 @@ namespace CircleRoyale
             sr.color = accent.a > 0.1f ? Color.Lerp(Color.white, accent, 0.55f) : Color.white;
             sr.sortingOrder = 16;
             bool isSwarm = special == WeaponSpecialEffect.Homing;
-            go.transform.localScale = isSwarm ? new Vector3(0.68f, 0.68f, 1f) : new Vector3(0.95f, 0.95f, 1f);
+            bool isGravity = special == WeaponSpecialEffect.GravityVortex;
+            go.transform.localScale = isSwarm ? new Vector3(0.68f, 0.68f, 1f) : (isGravity ? new Vector3(1.12f, 1.12f, 1f) : new Vector3(0.95f, 0.95f, 1f));
 
             var trail = go.AddComponent<TrailRenderer>();
             trail.material = GetTrailMaterial();
-            trail.time = isSwarm ? 0.18f : 0.24f;
-            trail.startWidth = isSwarm ? 0.15f : 0.24f;
+            trail.time = isSwarm ? 0.18f : (isGravity ? 0.30f : 0.24f);
+            trail.startWidth = isSwarm ? 0.15f : (isGravity ? 0.30f : 0.24f);
             trail.endWidth = 0.04f;
             trail.minVertexDistance = 0.1f;
             trail.sortingOrder = 15;
@@ -230,8 +239,8 @@ namespace CircleRoyale
                 new[]
                 {
                     new GradientColorKey(trailHead, 0f),
-                    new GradientColorKey(new Color(0.75f, 0.72f, 0.70f), 0.35f),
-                    new GradientColorKey(new Color(0.45f, 0.45f, 0.48f), 1f)
+                    new GradientColorKey(isGravity ? new Color(1f, 0.68f, 0.16f) : new Color(0.75f, 0.72f, 0.70f), 0.35f),
+                    new GradientColorKey(isGravity ? new Color(0.55f, 0.18f, 0.92f) : new Color(0.45f, 0.45f, 0.48f), 1f)
                 },
                 new[] { new GradientAlphaKey(0.9f, 0f), new GradientAlphaKey(0.45f, 0.5f), new GradientAlphaKey(0f, 1f) }
             );
@@ -250,7 +259,10 @@ namespace CircleRoyale
             p._initialSpeed = speed;
             p._damage = damage;
             p._maxRange = range;
+            p._dropoffStartRatio = 1.0f;
+            p._minDamageRatio = 1.0f;
             p._isExplosive = true;
+            p._noSplashDropoff = true;
             p._explosionRadius = radius;
             p._knockback = knockback;
             p._structureMult = structureMult;
@@ -370,6 +382,18 @@ namespace CircleRoyale
             {
                 ApplyHomingSteering();
             }
+            else if (_specialEffect == WeaponSpecialEffect.GravityVortex && !_isVisualOnly)
+            {
+                // Singularity rocket gently pulls nearby enemies inward while in flight
+                Collider2D[] near = Physics2D.OverlapCircleAll(transform.position, 4.6f);
+                for (int i = 0; i < near.Length; i++)
+                {
+                    var ce = near[i].GetComponent<CharacterEntity>();
+                    if (ce == null || !ce.IsAlive || ce == _owner || (_owner != null && _owner.IsSameTeam(ce))) continue;
+                    Vector2 pull = ((Vector2)transform.position - (Vector2)ce.transform.position).normalized;
+                    ce.transform.position += (Vector3)(pull * (2.8f * Time.deltaTime));
+                }
+            }
 
             float step = _speed * Time.deltaTime;
             Vector2 prevPos = transform.position;
@@ -392,6 +416,8 @@ namespace CircleRoyale
                 if (h.collider == null || h.collider.isTrigger) continue;
                 if (_owner != null && h.collider.gameObject == _owner.gameObject) continue;
                 if (_hitTargets != null && _hitTargets.Contains(h.collider.gameObject)) continue;
+                if (_pierceWalls && (h.collider.CompareTag("Wall") || h.collider.CompareTag("Obstacle") || h.collider.GetComponent<LootChest>() != null))
+                    continue;
                 var hitEntity = h.collider.GetComponent<CharacterEntity>();
                 if (hitEntity != null && _owner != null && _owner.IsSameTeam(hitEntity)) continue;
                 if (h.distance < bestDist)
@@ -404,6 +430,13 @@ namespace CircleRoyale
             if (closestHit.collider != null)
             {
                 HandleImpact(closestHit.collider, closestHit.point, closestHit.normal);
+                if (!this || gameObject == null) return;
+                if (_pierceWalls || _piercesLeft > 0)
+                {
+                    transform.position = nextPos;
+                    _traveled += step;
+                    if (_traveled >= _maxRange) Destroy(gameObject);
+                }
                 return;
             }
 
@@ -536,6 +569,7 @@ namespace CircleRoyale
             {
                 if (!_isVisualOnly) shield.TakeDamage(effectiveDmg * _structureMult);
                 SpawnImpactSparks(hitPos, -_direction, new Color(0.35f, 0.85f, 1f), 4);
+                if (_pierceWalls && _hitTargets != null) { _hitTargets.Add(other.gameObject); return; }
                 if (TryRicochet(hitPos, hitNormal)) return;
                 Destroy(gameObject);
                 return;
@@ -546,6 +580,7 @@ namespace CircleRoyale
             {
                 if (!_isVisualOnly) prop.TakeDamage(effectiveDmg * _structureMult);
                 SpawnImpactSparks(hitPos, -_direction, _isFlameStream ? new Color(1f, 0.42f, 0.1f) : new Color(1f, 0.80f, 0.35f), 4);
+                if (_pierceWalls && _hitTargets != null) { _hitTargets.Add(other.gameObject); return; }
                 if (TryRicochet(hitPos, hitNormal)) return;
                 Destroy(gameObject);
                 return;
@@ -553,6 +588,12 @@ namespace CircleRoyale
 
             if (other.CompareTag("Wall") || other.CompareTag("Obstacle") || other.GetComponent<LootChest>() != null)
             {
+                if (_pierceWalls)
+                {
+                    if (_hitTargets != null) _hitTargets.Add(other.gameObject);
+                    SpawnImpactSparks(hitPos, -_direction, new Color(1.0f, 0.72f, 0.16f), 4);
+                    return;
+                }
                 SpawnImpactSparks(hitPos, -_direction, _baseColor, 4);
                 if (TryRicochet(hitPos, hitNormal)) return;
                 Destroy(gameObject);
@@ -562,6 +603,11 @@ namespace CircleRoyale
             // Fallback: despawn on any other solid non-trigger collider so bullets never get stuck
             if (!other.isTrigger)
             {
+                if (_pierceWalls)
+                {
+                    if (_hitTargets != null) _hitTargets.Add(other.gameObject);
+                    return;
+                }
                 SpawnImpactSparks(hitPos, -_direction, _baseColor, 3);
                 Destroy(gameObject);
             }
@@ -587,6 +633,8 @@ namespace CircleRoyale
                 case WeaponSpecialEffect.FlameStream:
                     float dps = _specialEffect == WeaponSpecialEffect.FlameStream ? Mathf.Max(6f, _specialPower) : Mathf.Max(5f, _specialPower);
                     target.ApplyBurn(dps, 3.0f, _owner);
+                    if (_isRelicShot && _owner != null && _owner.IsAlive)
+                        _owner.HealFromLifesteal(Mathf.Max(1.2f, effectiveDmg * 0.14f));
                     SpawnImpactSparks(hitPos, -_direction, new Color(1f, 0.45f, 0.08f), 4);
                     break;
 
@@ -603,6 +651,23 @@ namespace CircleRoyale
 
                 case WeaponSpecialEffect.ChainLightning:
                     TriggerChainLightning(target, hitPos, effectiveDmg);
+                    break;
+
+                case WeaponSpecialEffect.ChronoSurge:
+                    if (_owner != null && _owner.IsAlive)
+                    {
+                        _owner.ReduceDashCooldown(Mathf.Clamp(_specialPower, 0.2f, 1.5f));
+                        _owner.GrantChronoHaste(0.90f);
+                    }
+                    SpawnImpactSparks(hitPos, -_direction, new Color(1f, 0.90f, 0.28f), 5);
+                    break;
+
+                case WeaponSpecialEffect.Ricochet:
+                    if (_isRelicShot)
+                    {
+                        target.ApplyFrostSlow(0.22f, 1.1f);
+                        SpawnImpactSparks(hitPos, -_direction, new Color(0.70f, 0.28f, 1.0f), 4);
+                    }
                     break;
             }
         }
@@ -692,7 +757,9 @@ namespace CircleRoyale
             // Visual explosion flash + sparks
             Color flashCol = _effectType == GrenadeEffectType.ShockwavePush
                 ? Color.cyan
-                : (_specialEffect == WeaponSpecialEffect.FrostSlow ? new Color(0.45f, 0.92f, 1f) : new Color(1f, 0.55f, 0.15f));
+                : (_specialEffect == WeaponSpecialEffect.GravityVortex
+                    ? new Color(0.68f, 0.26f, 1.0f)
+                    : (_specialEffect == WeaponSpecialEffect.FrostSlow ? new Color(0.45f, 0.92f, 1f) : new Color(1f, 0.55f, 0.15f)));
             SpawnExplosionFlash(center, _explosionRadius, flashCol);
             SoundLibrary.PlaySpatial("explosion", center, 36f, 0.85f, 0.06f);
             GameManager.Instance?.NotifyGunfire(center, 38f, _owner);
@@ -709,6 +776,9 @@ namespace CircleRoyale
 
             if (_specialEffect == WeaponSpecialEffect.Burn)
                 SpawnFirePatch(center, _explosionRadius * 0.85f, _owner, Mathf.Max(8f, _specialPower));
+
+            if (_specialEffect == WeaponSpecialEffect.GravityVortex && !_isVisualOnly)
+                SpawnGravityVortex(center, Mathf.Max(5.2f, _specialPower), _owner, 1.35f);
 
             if (_specialEffect == WeaponSpecialEffect.ClusterBomb)
             {
@@ -733,7 +803,7 @@ namespace CircleRoyale
             foreach (var h in hits)
             {
                 float dist = Vector2.Distance(center, h.transform.position);
-                float falloff = Mathf.Clamp01(1f - (dist / Mathf.Max(0.1f, _explosionRadius)) * 0.6f);
+                float falloff = _noSplashDropoff ? 1.0f : Mathf.Clamp01(1f - (dist / Mathf.Max(0.1f, _explosionRadius)) * 0.6f);
                 Vector2 pushDir = ((Vector2)h.transform.position - center).normalized;
                 if (pushDir.sqrMagnitude < 0.01f) pushDir = Vector2.up;
 
@@ -858,6 +928,163 @@ namespace CircleRoyale
 
             var zone = fire.AddComponent<FireHazardZone>();
             zone.Initialize(owner, radius, dps, 4.5f);
+        }
+
+        private void SpawnGravityVortex(Vector2 pos, float radius, CharacterEntity owner, float duration)
+        {
+            GameObject vortex = new GameObject("GravityVortexZone");
+            vortex.transform.position = pos;
+            var zone = vortex.AddComponent<GravityVortexZone>();
+            zone.Initialize(owner, radius, duration);
+        }
+
+        public static void SpawnSolarBeam(Vector2 start, Vector2 dir, float length)
+        {
+            GameObject go = new GameObject("SolarSunbeamVfx");
+            var beam = go.AddComponent<SolarBeamFade>();
+            beam.Init(start, start + dir.normalized * length);
+        }
+    }
+
+    public class SolarBeamFade : MonoBehaviour
+    {
+        private LineRenderer _outerLr;
+        private LineRenderer _coreLr;
+        private float _age;
+        private const float Life = 0.26f;
+
+        public void Init(Vector2 from, Vector2 to)
+        {
+            Shader sh = Shader.Find("Sprites/Default")
+                ?? Shader.Find("Universal Render Pipeline/2D/Sprite-Unlit-Default")
+                ?? Shader.Find("UI/Default");
+            Material mat = new Material(sh);
+
+            GameObject outerGo = new GameObject("Outer");
+            outerGo.transform.SetParent(transform, false);
+            _outerLr = outerGo.AddComponent<LineRenderer>();
+            _outerLr.useWorldSpace = true;
+            _outerLr.material = mat;
+            _outerLr.positionCount = 2;
+            _outerLr.SetPosition(0, from);
+            _outerLr.SetPosition(1, to);
+            _outerLr.startWidth = 0.44f;
+            _outerLr.endWidth = 0.36f;
+            _outerLr.startColor = new Color(0.68f, 0.25f, 1.0f, 0.75f);
+            _outerLr.endColor = new Color(1.00f, 0.56f, 0.08f, 0.65f);
+            _outerLr.sortingOrder = 26;
+
+            GameObject coreGo = new GameObject("Core");
+            coreGo.transform.SetParent(transform, false);
+            _coreLr = coreGo.AddComponent<LineRenderer>();
+            _coreLr.useWorldSpace = true;
+            _coreLr.material = mat;
+            _coreLr.positionCount = 2;
+            _coreLr.SetPosition(0, from);
+            _coreLr.SetPosition(1, to);
+            _coreLr.startWidth = 0.20f;
+            _coreLr.endWidth = 0.14f;
+            _coreLr.startColor = new Color(1.0f, 0.94f, 0.38f, 0.95f);
+            _coreLr.endColor = new Color(1.0f, 0.70f, 0.18f, 0.90f);
+            _coreLr.sortingOrder = 27;
+        }
+
+        private void Update()
+        {
+            _age += Time.deltaTime;
+            if (_age >= Life)
+            {
+                Destroy(gameObject);
+                return;
+            }
+            float t = 1f - (_age / Life);
+            if (_outerLr != null)
+            {
+                _outerLr.startWidth = 0.44f * t;
+                _outerLr.endWidth = 0.36f * t;
+                _outerLr.startColor = new Color(0.68f, 0.25f, 1.0f, 0.75f * t);
+                _outerLr.endColor = new Color(1.00f, 0.56f, 0.08f, 0.65f * t);
+            }
+            if (_coreLr != null)
+            {
+                _coreLr.startWidth = 0.20f * t;
+                _coreLr.endWidth = 0.14f * t;
+                _coreLr.startColor = new Color(1.0f, 0.94f, 0.38f, 0.95f * t);
+                _coreLr.endColor = new Color(1.0f, 0.70f, 0.18f, 0.90f * t);
+            }
+        }
+    }
+
+    public class GravityVortexZone : MonoBehaviour
+    {
+        private CharacterEntity _owner;
+        private float _radius;
+        private float _lifeLeft;
+        private float _duration;
+        private SpriteRenderer _ringSr;
+        private SpriteRenderer _coreSr;
+
+        public void Initialize(CharacterEntity owner, float radius, float duration)
+        {
+            _owner = owner;
+            _radius = Mathf.Max(2f, radius);
+            _duration = Mathf.Max(0.3f, duration);
+            _lifeLeft = _duration;
+
+            GameObject ring = new GameObject("VortexRing");
+            ring.transform.SetParent(transform, false);
+            ring.transform.localScale = new Vector3(_radius * 1.4f, _radius * 1.4f, 1f);
+            _ringSr = ring.AddComponent<SpriteRenderer>();
+            _ringSr.sprite = ProceduralAssetFactory.RelicAuraSprite;
+            _ringSr.color = new Color(0.75f, 0.32f, 1f, 0.72f);
+            _ringSr.sortingOrder = 19;
+
+            GameObject core = new GameObject("VortexCore");
+            core.transform.SetParent(transform, false);
+            core.transform.localScale = new Vector3(1.55f, 1.55f, 1f);
+            _coreSr = core.AddComponent<SpriteRenderer>();
+            _coreSr.sprite = ProceduralAssetFactory.CircleSprite;
+            _coreSr.color = new Color(0.05f, 0.02f, 0.08f, 0.92f);
+            _coreSr.sortingOrder = 20;
+        }
+
+        private void Update()
+        {
+            _lifeLeft -= Time.deltaTime;
+            if (_lifeLeft <= 0f)
+            {
+                Destroy(gameObject);
+                return;
+            }
+
+            float alpha = Mathf.Clamp01(_lifeLeft / Mathf.Min(0.45f, _duration));
+            if (_ringSr != null)
+            {
+                _ringSr.transform.Rotate(0f, 0f, -240f * Time.deltaTime);
+                float pulse = 0.85f + 0.15f * Mathf.Sin(Time.time * 16f);
+                _ringSr.transform.localScale = new Vector3(_radius * 1.35f * pulse, _radius * 1.35f * pulse, 1f);
+                _ringSr.color = new Color(0.78f, 0.34f, 1.0f, 0.72f * alpha);
+            }
+            if (_coreSr != null)
+                _coreSr.color = new Color(0.05f, 0.02f, 0.09f, 0.92f * alpha);
+
+            if (NetworkSessionManager.Instance != null && NetworkSessionManager.Instance.Role == NetSessionRole.Client &&
+                GameManager.Instance != null && !GameManager.Instance.IsLobbyDemo)
+                return;
+
+            Collider2D[] cols = Physics2D.OverlapCircleAll(transform.position, _radius);
+            for (int i = 0; i < cols.Length; i++)
+            {
+                var ce = cols[i].GetComponent<CharacterEntity>();
+                if (ce == null || !ce.IsAlive || ce == _owner || (_owner != null && _owner.IsSameTeam(ce))) continue;
+                Vector2 delta = (Vector2)transform.position - (Vector2)ce.transform.position;
+                float dist = delta.magnitude;
+                if (dist > 0.25f)
+                {
+                    float strength = Mathf.Lerp(9.5f, 4.2f, Mathf.Clamp01(dist / _radius));
+                    ce.transform.position += (Vector3)(delta.normalized * (strength * Time.deltaTime));
+                }
+            }
         }
     }
 

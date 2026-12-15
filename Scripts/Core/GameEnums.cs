@@ -72,7 +72,8 @@ namespace CircleRoyale
         Special = 3,    // Gelb
         Mythic = 4,     // Rot
         Epic = 5,       // Lila
-        Legendary = 6   // Gold
+        Legendary = 6,  // Gold
+        Relic = 7       // Sonnenorange (Relikt)
     }
 
     public enum HealType
@@ -148,7 +149,9 @@ namespace CircleRoyale
         Lifesteal,
         ClusterBomb,
         Homing,
-        FlameStream
+        FlameStream,
+        GravityVortex,
+        ChronoSurge
     }
 
     public static class RarityUtility
@@ -164,6 +167,7 @@ namespace CircleRoyale
                 ItemRarity.Mythic => new Color(0.72f, 0.34f, 0.96f),    // Amethyst (Violett)
                 ItemRarity.Epic => new Color(0.96f, 0.24f, 0.28f),      // Rubin (Glutrot)
                 ItemRarity.Legendary => Color.white,                    // Obsidian-Licht (Schwarz-Weiß)
+                ItemRarity.Relic => new Color(1.00f, 0.56f, 0.08f),     // Sonnenorange (Relikt)
                 _ => Color.white
             };
         }
@@ -179,6 +183,7 @@ namespace CircleRoyale
                 ItemRarity.Mythic => "Amethyst",
                 ItemRarity.Epic => "Rubin",
                 ItemRarity.Legendary => "Schwarz-Weiß",
+                ItemRarity.Relic => "Relikt",
                 _ => ""
             };
         }
@@ -194,6 +199,7 @@ namespace CircleRoyale
                 ItemRarity.Mythic => 1.25f,
                 ItemRarity.Epic => 1.33f,
                 ItemRarity.Legendary => 1.42f,
+                ItemRarity.Relic => 1.54f,
                 _ => 1.0f
             };
         }

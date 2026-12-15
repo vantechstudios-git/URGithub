@@ -226,74 +226,74 @@ namespace CircleRoyale
 
         public static readonly ShopCosmeticOption[] KillFxOptions =
         {
-            new ShopCosmeticOption { name = "Standard-Ring", price = 0, primaryColor = new Color(1f, 0.86f, 0.28f), secondaryColor = Color.white, description = "Klassischer Eliminierungs-Ring" },
-            new ShopCosmeticOption { name = "Gold-Regen", price = 220, primaryColor = new Color(1f, 0.84f, 0.16f), secondaryColor = new Color(1f, 0.96f, 0.62f), description = "Funkelnde Goldmünzen beim Kill" },
-            new ShopCosmeticOption { name = "Blitzschlag", price = 380, primaryColor = new Color(0.32f, 0.92f, 1f), secondaryColor = Color.white, description = "Himmelsblitz & Elektro-Schockwelle" },
-            new ShopCosmeticOption { name = "Seelen-Flammen", price = 580, primaryColor = new Color(1f, 0.42f, 0.08f), secondaryColor = new Color(1f, 0.86f, 0.22f), description = "Lodernder Feuer-Ausbruch beim Kill" },
-            new ShopCosmeticOption { name = "Frost-Nova", price = 850, primaryColor = new Color(0.42f, 0.94f, 1f), secondaryColor = new Color(0.86f, 0.98f, 1f), description = "Gefrorene Kristallsplitter-Welle" },
-            new ShopCosmeticOption { name = "Pixel-Konfetti", price = 1200, primaryColor = new Color(1f, 0.34f, 0.78f), secondaryColor = new Color(0.28f, 0.96f, 0.62f), description = "Buntes Sieger-Konfetti-Feuerwerk" },
-            new ShopCosmeticOption { name = "Gift-Wolke", price = 1800, primaryColor = new Color(0.54f, 0.98f, 0.18f), secondaryColor = new Color(0.18f, 0.54f, 0.12f), description = "Toxischer Säure-Nebel beim Kill" },
-            new ShopCosmeticOption { name = "Cyber-Glitch", price = 2800, primaryColor = new Color(0.98f, 0.22f, 0.88f), secondaryColor = new Color(0.20f, 0.96f, 1f), description = "Digitale Glitch-Pixel & Scan-Ring" },
-            new ShopCosmeticOption { name = "Blut-Vortex", price = 4500, primaryColor = new Color(0.88f, 0.10f, 0.22f), secondaryColor = new Color(0.16f, 0.04f, 0.08f), description = "Scharlachroter Vampir-Strudel" },
-            new ShopCosmeticOption { name = "Schwarzes Loch", price = 7200, primaryColor = new Color(0.58f, 0.20f, 1f), secondaryColor = new Color(0.08f, 0.04f, 0.14f), description = "Dunkle Singularität mit Void-Ring" },
-            new ShopCosmeticOption { name = "Sternen-Supernova", price = 11000, primaryColor = new Color(1f, 0.88f, 0.34f), secondaryColor = new Color(0.32f, 0.96f, 1f), description = "Galaktische Doppel-Supernova" }
+            new ShopCosmeticOption { name = "Standard-Ring", price = 0, primaryColor = new Color(1f, 0.86f, 0.28f), secondaryColor = Color.white, description = "Standard" },
+            new ShopCosmeticOption { name = "Gold-Regen", price = 220, primaryColor = new Color(1f, 0.84f, 0.16f), secondaryColor = new Color(1f, 0.96f, 0.62f), description = "Goldmünzen" },
+            new ShopCosmeticOption { name = "Blitzschlag", price = 380, primaryColor = new Color(0.32f, 0.92f, 1f), secondaryColor = Color.white, description = "Blitzeffekt" },
+            new ShopCosmeticOption { name = "Seelen-Flammen", price = 580, primaryColor = new Color(1f, 0.42f, 0.08f), secondaryColor = new Color(1f, 0.86f, 0.22f), description = "Feuerstoß" },
+            new ShopCosmeticOption { name = "Frost-Nova", price = 850, primaryColor = new Color(0.42f, 0.94f, 1f), secondaryColor = new Color(0.86f, 0.98f, 1f), description = "Eiskristalle" },
+            new ShopCosmeticOption { name = "Pixel-Konfetti", price = 1200, primaryColor = new Color(1f, 0.34f, 0.78f), secondaryColor = new Color(0.28f, 0.96f, 0.62f), description = "Konfetti" },
+            new ShopCosmeticOption { name = "Gift-Wolke", price = 1800, primaryColor = new Color(0.54f, 0.98f, 0.18f), secondaryColor = new Color(0.18f, 0.54f, 0.12f), description = "Säurenebel" },
+            new ShopCosmeticOption { name = "Cyber-Glitch", price = 2800, primaryColor = new Color(0.98f, 0.22f, 0.88f), secondaryColor = new Color(0.20f, 0.96f, 1f), description = "Glitch-Effekt" },
+            new ShopCosmeticOption { name = "Blut-Vortex", price = 4500, primaryColor = new Color(0.88f, 0.10f, 0.22f), secondaryColor = new Color(0.16f, 0.04f, 0.08f), description = "Blutwirbel" },
+            new ShopCosmeticOption { name = "Schwarzes Loch", price = 7200, primaryColor = new Color(0.58f, 0.20f, 1f), secondaryColor = new Color(0.08f, 0.04f, 0.14f), description = "Void-Ring" },
+            new ShopCosmeticOption { name = "Sternen-Supernova", price = 11000, primaryColor = new Color(1f, 0.88f, 0.34f), secondaryColor = new Color(0.32f, 0.96f, 1f), description = "Supernova" }
         };
 
         public static readonly ShopCosmeticOption[] RunTrailOptions =
         {
-            new ShopCosmeticOption { name = "Standard-Staub", price = 0, primaryColor = new Color(0.76f, 0.72f, 0.62f), secondaryColor = new Color(0.55f, 0.52f, 0.45f), description = "Dezenter Sprint-Staub" },
-            new ShopCosmeticOption { name = "Feuer-Spur", price = 180, primaryColor = new Color(1f, 0.44f, 0.10f), secondaryColor = new Color(1f, 0.86f, 0.22f), description = "Glühende Funken beim Laufen" },
-            new ShopCosmeticOption { name = "Eis-Kristalle", price = 320, primaryColor = new Color(0.45f, 0.94f, 1f), secondaryColor = Color.white, description = "Frostige Schneekristall-Spur" },
-            new ShopCosmeticOption { name = "Gift-Tropfen", price = 500, primaryColor = new Color(0.56f, 0.98f, 0.18f), secondaryColor = new Color(0.22f, 0.62f, 0.14f), description = "Leuchtende Säure-Tropfen" },
-            new ShopCosmeticOption { name = "Neon-Cyan", price = 750, primaryColor = new Color(0.20f, 0.96f, 1f), secondaryColor = new Color(0.18f, 0.52f, 1f), description = "Elektrische Tron-Lichtspur" },
-            new ShopCosmeticOption { name = "Goldstaub", price = 1150, primaryColor = new Color(1f, 0.84f, 0.22f), secondaryColor = new Color(1f, 0.96f, 0.68f), description = "Edler Goldglitzer beim Sprint" },
-            new ShopCosmeticOption { name = "Sakura-Blüten", price = 1750, primaryColor = new Color(1f, 0.62f, 0.82f), secondaryColor = Color.white, description = "Schwebende Kirschblütenblätter" },
-            new ShopCosmeticOption { name = "Schatten-Nebel", price = 2600, primaryColor = new Color(0.50f, 0.20f, 0.88f), secondaryColor = new Color(0.12f, 0.08f, 0.18f), description = "Düstere Phantom-Rauchspur" },
-            new ShopCosmeticOption { name = "Blitz-Funken", price = 4200, primaryColor = new Color(0.38f, 0.90f, 1f), secondaryColor = new Color(1f, 0.90f, 0.30f), description = "Knistern & kleine Lichtbögen" },
-            new ShopCosmeticOption { name = "Matrix-Code", price = 6800, primaryColor = new Color(0.22f, 1f, 0.44f), secondaryColor = new Color(0.75f, 1f, 0.82f), description = "Digitale grüne Pixel-Kaskade" },
-            new ShopCosmeticOption { name = "Regenbogen-Prisma", price = 9800, primaryColor = new Color(1f, 0.38f, 0.82f), secondaryColor = new Color(0.32f, 0.96f, 1f), description = "Dynamische Prisma-Farbspur" }
+            new ShopCosmeticOption { name = "Standard-Staub", price = 0, primaryColor = new Color(0.76f, 0.72f, 0.62f), secondaryColor = new Color(0.55f, 0.52f, 0.45f), description = "Standard" },
+            new ShopCosmeticOption { name = "Feuer-Spur", price = 180, primaryColor = new Color(1f, 0.44f, 0.10f), secondaryColor = new Color(1f, 0.86f, 0.22f), description = "Funken" },
+            new ShopCosmeticOption { name = "Eis-Kristalle", price = 320, primaryColor = new Color(0.45f, 0.94f, 1f), secondaryColor = Color.white, description = "Eiskristalle" },
+            new ShopCosmeticOption { name = "Gift-Tropfen", price = 500, primaryColor = new Color(0.56f, 0.98f, 0.18f), secondaryColor = new Color(0.22f, 0.62f, 0.14f), description = "Säuretropfen" },
+            new ShopCosmeticOption { name = "Neon-Cyan", price = 750, primaryColor = new Color(0.20f, 0.96f, 1f), secondaryColor = new Color(0.18f, 0.52f, 1f), description = "Lichtspur" },
+            new ShopCosmeticOption { name = "Goldstaub", price = 1150, primaryColor = new Color(1f, 0.84f, 0.22f), secondaryColor = new Color(1f, 0.96f, 0.68f), description = "Goldglitzer" },
+            new ShopCosmeticOption { name = "Sakura-Blüten", price = 1750, primaryColor = new Color(1f, 0.62f, 0.82f), secondaryColor = Color.white, description = "Kirschblüten" },
+            new ShopCosmeticOption { name = "Schatten-Nebel", price = 2600, primaryColor = new Color(0.50f, 0.20f, 0.88f), secondaryColor = new Color(0.12f, 0.08f, 0.18f), description = "Schattenrauch" },
+            new ShopCosmeticOption { name = "Blitz-Funken", price = 4200, primaryColor = new Color(0.38f, 0.90f, 1f), secondaryColor = new Color(1f, 0.90f, 0.30f), description = "Lichtbögen" },
+            new ShopCosmeticOption { name = "Matrix-Code", price = 6800, primaryColor = new Color(0.22f, 1f, 0.44f), secondaryColor = new Color(0.75f, 1f, 0.82f), description = "Pixel-Spur" },
+            new ShopCosmeticOption { name = "Regenbogen-Prisma", price = 9800, primaryColor = new Color(1f, 0.38f, 0.82f), secondaryColor = new Color(0.32f, 0.96f, 1f), description = "Prisma" }
         };
 
         public static readonly ShopCosmeticOption[] DashTrailOptions =
         {
-            new ShopCosmeticOption { name = "Standard-Impuls", price = 0, primaryColor = new Color(0.85f, 0.92f, 1f), secondaryColor = Color.white, description = "Klassischer Dash-Luftstoß" },
-            new ShopCosmeticOption { name = "Phantom-Nachbild", price = 240, primaryColor = new Color(0.45f, 0.88f, 1f), secondaryColor = new Color(0.85f, 0.96f, 1f), description = "Hinterlässt leuchtende Echo-Kreise" },
-            new ShopCosmeticOption { name = "Flammen-Jet", price = 420, primaryColor = new Color(1f, 0.40f, 0.08f), secondaryColor = new Color(1f, 0.88f, 0.26f), description = "Explosiver Feuerstoß beim Dash" },
-            new ShopCosmeticOption { name = "Blitz-Warp", price = 680, primaryColor = new Color(0.32f, 0.94f, 1f), secondaryColor = Color.white, description = "Verbindet Start & Ziel mit Blitzbogen" },
-            new ShopCosmeticOption { name = "Frost-Gleiter", price = 950, primaryColor = new Color(0.48f, 0.94f, 1f), secondaryColor = new Color(0.86f, 0.98f, 1f), description = "Gefrierende Eissplitter-Welle" },
-            new ShopCosmeticOption { name = "Gold-Komet", price = 1450, primaryColor = new Color(1f, 0.84f, 0.22f), secondaryColor = new Color(1f, 0.62f, 0.14f), description = "Strahlender Kometenschweif" },
-            new ShopCosmeticOption { name = "Blut-Schritt", price = 2300, primaryColor = new Color(0.90f, 0.14f, 0.24f), secondaryColor = new Color(0.20f, 0.04f, 0.08f), description = "Scharlachrotes Vampir-Nachbild" },
-            new ShopCosmeticOption { name = "Cyber-Streifen", price = 3600, primaryColor = new Color(0.98f, 0.24f, 0.88f), secondaryColor = new Color(0.24f, 0.96f, 1f), description = "Neon-Gitter-Nachbilder" },
-            new ShopCosmeticOption { name = "Smaragd-Warp", price = 5400, primaryColor = new Color(0.22f, 0.96f, 0.58f), secondaryColor = new Color(0.70f, 1f, 0.86f), description = "Leuchtende Kristall-Warp-Spur" },
-            new ShopCosmeticOption { name = "Void-Riss", price = 7800, primaryColor = new Color(0.62f, 0.22f, 1f), secondaryColor = new Color(0.12f, 0.06f, 0.20f), description = "Dunkler Portal-Riss an Start & Ziel" },
-            new ShopCosmeticOption { name = "Sternen-Warp", price = 10500, primaryColor = new Color(1f, 0.88f, 0.34f), secondaryColor = new Color(0.96f, 0.42f, 0.92f), description = "Astrale Lichtsprung-Explosion" }
+            new ShopCosmeticOption { name = "Standard-Impuls", price = 0, primaryColor = new Color(0.85f, 0.92f, 1f), secondaryColor = Color.white, description = "Standard" },
+            new ShopCosmeticOption { name = "Phantom-Nachbild", price = 240, primaryColor = new Color(0.45f, 0.88f, 1f), secondaryColor = new Color(0.85f, 0.96f, 1f), description = "Echo-Kreise" },
+            new ShopCosmeticOption { name = "Flammen-Jet", price = 420, primaryColor = new Color(1f, 0.40f, 0.08f), secondaryColor = new Color(1f, 0.88f, 0.26f), description = "Feuerstoß" },
+            new ShopCosmeticOption { name = "Blitz-Warp", price = 680, primaryColor = new Color(0.32f, 0.94f, 1f), secondaryColor = Color.white, description = "Blitzbogen" },
+            new ShopCosmeticOption { name = "Frost-Gleiter", price = 950, primaryColor = new Color(0.48f, 0.94f, 1f), secondaryColor = new Color(0.86f, 0.98f, 1f), description = "Eissplitter" },
+            new ShopCosmeticOption { name = "Gold-Komet", price = 1450, primaryColor = new Color(1f, 0.84f, 0.22f), secondaryColor = new Color(1f, 0.62f, 0.14f), description = "Kometenschweif" },
+            new ShopCosmeticOption { name = "Blut-Schritt", price = 2300, primaryColor = new Color(0.90f, 0.14f, 0.24f), secondaryColor = new Color(0.20f, 0.04f, 0.08f), description = "Blut-Nachbild" },
+            new ShopCosmeticOption { name = "Cyber-Streifen", price = 3600, primaryColor = new Color(0.98f, 0.24f, 0.88f), secondaryColor = new Color(0.24f, 0.96f, 1f), description = "Neon-Streifen" },
+            new ShopCosmeticOption { name = "Smaragd-Warp", price = 5400, primaryColor = new Color(0.22f, 0.96f, 0.58f), secondaryColor = new Color(0.70f, 1f, 0.86f), description = "Kristall-Warp" },
+            new ShopCosmeticOption { name = "Void-Riss", price = 7800, primaryColor = new Color(0.62f, 0.22f, 1f), secondaryColor = new Color(0.12f, 0.06f, 0.20f), description = "Portal-Riss" },
+            new ShopCosmeticOption { name = "Sternen-Warp", price = 10500, primaryColor = new Color(1f, 0.88f, 0.34f), secondaryColor = new Color(0.96f, 0.42f, 0.92f), description = "Sternen-Warp" }
         };
 
         public static readonly ShopCosmeticOption[] CrosshairOptions =
         {
-            new ShopCosmeticOption { name = "Standard-Taktik", price = 0, primaryColor = new Color(0.96f, 0.98f, 1f), secondaryColor = Color.white, description = "Dynamisches 4-Balken-Kreuz + Punkt" },
-            new ShopCosmeticOption { name = "Präzisions-Punkt", price = 120, primaryColor = new Color(0.30f, 0.94f, 1f), secondaryColor = Color.white, description = "Kompakter Leuchtpunkt ohne Balken" },
-            new ShopCosmeticOption { name = "Offenes Kreuz", price = 260, primaryColor = new Color(0.42f, 1f, 0.48f), secondaryColor = Color.white, description = "Klare Balken ohne Mittelpunkt" },
-            new ShopCosmeticOption { name = "Kreis-Visier", price = 480, primaryColor = new Color(1f, 0.86f, 0.26f), secondaryColor = Color.white, description = "Schrot- & Taktik-Ring mit Punkt" },
-            new ShopCosmeticOption { name = "X-Jäger", price = 850, primaryColor = new Color(1f, 0.56f, 0.18f), secondaryColor = Color.white, description = "Diagonales X-Fadenkreuz" },
-            new ShopCosmeticOption { name = "Neon-Viereck", price = 1500, primaryColor = new Color(0.98f, 0.34f, 0.84f), secondaryColor = Color.white, description = "Einklammernder Zielrahmen" },
-            new ShopCosmeticOption { name = "Doppel-Ring", price = 2900, primaryColor = new Color(0.24f, 0.96f, 1f), secondaryColor = new Color(0.98f, 0.38f, 0.92f), description = "Präzisionsring mit Außen-Ticks" },
-            new ShopCosmeticOption { name = "Laser-Sniper", price = 5200, primaryColor = new Color(1f, 0.28f, 0.30f), secondaryColor = Color.white, description = "Ultradünnes Langstrecken-Kreuz" },
-            new ShopCosmeticOption { name = "Apex-Visier", price = 8500, primaryColor = new Color(1f, 0.84f, 0.24f), secondaryColor = new Color(0.32f, 0.96f, 1f), description = "Meistervisier mit Ring & X-Balken" }
+            new ShopCosmeticOption { name = "Standard-Taktik", price = 0, primaryColor = new Color(0.96f, 0.98f, 1f), secondaryColor = Color.white, description = "4 Balken + Punkt" },
+            new ShopCosmeticOption { name = "Präzisions-Punkt", price = 120, primaryColor = new Color(0.30f, 0.94f, 1f), secondaryColor = Color.white, description = "Nur Punkt" },
+            new ShopCosmeticOption { name = "Offenes Kreuz", price = 260, primaryColor = new Color(0.42f, 1f, 0.48f), secondaryColor = Color.white, description = "Ohne Mittelpunkt" },
+            new ShopCosmeticOption { name = "Kreis-Visier", price = 480, primaryColor = new Color(1f, 0.86f, 0.26f), secondaryColor = Color.white, description = "Ring + Punkt" },
+            new ShopCosmeticOption { name = "X-Jäger", price = 850, primaryColor = new Color(1f, 0.56f, 0.18f), secondaryColor = Color.white, description = "X-Kreuz" },
+            new ShopCosmeticOption { name = "Neon-Viereck", price = 1500, primaryColor = new Color(0.98f, 0.34f, 0.84f), secondaryColor = Color.white, description = "Rahmen" },
+            new ShopCosmeticOption { name = "Doppel-Ring", price = 2900, primaryColor = new Color(0.24f, 0.96f, 1f), secondaryColor = new Color(0.98f, 0.38f, 0.92f), description = "Doppelring" },
+            new ShopCosmeticOption { name = "Laser-Sniper", price = 5200, primaryColor = new Color(1f, 0.28f, 0.30f), secondaryColor = Color.white, description = "Dünnes Kreuz" },
+            new ShopCosmeticOption { name = "Apex-Visier", price = 8500, primaryColor = new Color(1f, 0.84f, 0.24f), secondaryColor = new Color(0.32f, 0.96f, 1f), description = "Ring + X" }
         };
 
         public static readonly ShopCosmeticOption[] TracerOptions =
         {
-            new ShopCosmeticOption { name = "Standard-Waffe", price = 0, primaryColor = new Color(1f, 0.88f, 0.36f), secondaryColor = Color.white, description = "Standard-Schussfarbe je Waffe" },
-            new ShopCosmeticOption { name = "Laser-Pink", price = 250, primaryColor = new Color(1f, 0.24f, 0.78f), secondaryColor = new Color(1f, 0.72f, 0.94f), description = "Knallpinke Leuchtspur-Projektile" },
-            new ShopCosmeticOption { name = "Plasma-Cyan", price = 450, primaryColor = new Color(0.20f, 0.94f, 1f), secondaryColor = Color.white, description = "Helle Cyan-Plasma-Schweife" },
-            new ShopCosmeticOption { name = "Gift-Säure", price = 720, primaryColor = new Color(0.56f, 1f, 0.18f), secondaryColor = new Color(0.84f, 1f, 0.62f), description = "Radioaktive grüne Tracer" },
-            new ShopCosmeticOption { name = "Glut-Rot", price = 1100, primaryColor = new Color(1f, 0.22f, 0.24f), secondaryColor = new Color(1f, 0.66f, 0.22f), description = "Tiefrote Feuer-Leuchtspur" },
-            new ShopCosmeticOption { name = "Eis-Weiß", price = 1700, primaryColor = new Color(0.76f, 0.96f, 1f), secondaryColor = Color.white, description = "Kristallklare Frost-Schweife" },
-            new ShopCosmeticOption { name = "Schatten-Violett", price = 2700, primaryColor = new Color(0.68f, 0.22f, 1f), secondaryColor = new Color(0.34f, 0.12f, 0.62f), description = "Dunkle Void-Energie-Projektile" },
-            new ShopCosmeticOption { name = "Gold-Spur", price = 4400, primaryColor = new Color(1f, 0.84f, 0.20f), secondaryColor = new Color(1f, 0.98f, 0.72f), description = "Lange, edle Gold-Schweife" },
-            new ShopCosmeticOption { name = "Cyber-Duotone", price = 6800, primaryColor = new Color(0.22f, 0.96f, 1f), secondaryColor = new Color(1f, 0.22f, 0.86f), description = "Zweifarbige High-Tech-Schweife" },
-            new ShopCosmeticOption { name = "Regenbogen-Prisma", price = 9500, primaryColor = new Color(1f, 0.42f, 0.86f), secondaryColor = new Color(0.28f, 0.96f, 1f), description = "Jeder Schuss im Prisma-Spektrum" }
+            new ShopCosmeticOption { name = "Standard-Waffe", price = 0, primaryColor = new Color(1f, 0.88f, 0.36f), secondaryColor = Color.white, description = "Standard" },
+            new ShopCosmeticOption { name = "Laser-Pink", price = 250, primaryColor = new Color(1f, 0.24f, 0.78f), secondaryColor = new Color(1f, 0.72f, 0.94f), description = "Pink" },
+            new ShopCosmeticOption { name = "Plasma-Cyan", price = 450, primaryColor = new Color(0.20f, 0.94f, 1f), secondaryColor = Color.white, description = "Cyan" },
+            new ShopCosmeticOption { name = "Gift-Säure", price = 720, primaryColor = new Color(0.56f, 1f, 0.18f), secondaryColor = new Color(0.84f, 1f, 0.62f), description = "Neongrün" },
+            new ShopCosmeticOption { name = "Glut-Rot", price = 1100, primaryColor = new Color(1f, 0.22f, 0.24f), secondaryColor = new Color(1f, 0.66f, 0.22f), description = "Feuerrot" },
+            new ShopCosmeticOption { name = "Eis-Weiß", price = 1700, primaryColor = new Color(0.76f, 0.96f, 1f), secondaryColor = Color.white, description = "Eisweiß" },
+            new ShopCosmeticOption { name = "Schatten-Violett", price = 2700, primaryColor = new Color(0.68f, 0.22f, 1f), secondaryColor = new Color(0.34f, 0.12f, 0.62f), description = "Violett" },
+            new ShopCosmeticOption { name = "Gold-Spur", price = 4400, primaryColor = new Color(1f, 0.84f, 0.20f), secondaryColor = new Color(1f, 0.98f, 0.72f), description = "Gold" },
+            new ShopCosmeticOption { name = "Cyber-Duotone", price = 6800, primaryColor = new Color(0.22f, 0.96f, 1f), secondaryColor = new Color(1f, 0.22f, 0.86f), description = "Duotone" },
+            new ShopCosmeticOption { name = "Regenbogen-Prisma", price = 9500, primaryColor = new Color(1f, 0.42f, 0.86f), secondaryColor = new Color(0.28f, 0.96f, 1f), description = "Prisma" }
         };
 
         public static readonly ShopCrateOption[] Crates =
@@ -305,7 +305,7 @@ namespace CircleRoyale
                 minItemPrice = 60,
                 maxItemPrice = 2000,
                 accentColor = new Color(0.34f, 0.78f, 0.98f),
-                description = "Normale & Seltene Kosmetik (60–2.000 Coins)"
+                description = "60–2.000 Coins"
             },
             new ShopCrateOption
             {
@@ -314,7 +314,7 @@ namespace CircleRoyale
                 minItemPrice = 900,
                 maxItemPrice = 6200,
                 accentColor = new Color(0.78f, 0.36f, 1.00f),
-                description = "Epische & Legendäre Kosmetik (900–6.200 Coins)"
+                description = "900–6.200 Coins"
             },
             new ShopCrateOption
             {
@@ -323,7 +323,7 @@ namespace CircleRoyale
                 minItemPrice = 4000,
                 maxItemPrice = 15000,
                 accentColor = new Color(1.00f, 0.80f, 0.20f),
-                description = "Top-Tier Kosmetik bis 15.000 Coins!"
+                description = "4.000–15.000 Coins"
             }
         };
 
@@ -405,7 +405,7 @@ namespace CircleRoyale
                         price = acc.price,
                         primaryColor = acc.previewColor,
                         secondaryColor = Color.white,
-                        description = "Sichtbares Kopf-/Aura-Accessoire"
+                        description = GetRarityName(acc.price)
                     };
                 case CosmeticCategory.KillFx:
                     return KillFxOptions[cIdx];
@@ -425,34 +425,34 @@ namespace CircleRoyale
         private static string GetColorStyleDescription(int idx, int price)
         {
             if (price < 450)
-                return "Klassische Kreis- & Handfarbe im Match";
+                return GetRarityName(price);
 
             return idx switch
             {
-                12 => "Textur: Dunkle Karmin-Adern & Rubinrand",
-                13 => "Textur: Tiefer Abyss-Wirbel mit Violett-Schimmer",
-                14 => "Textur: Polarlicht-Wellen in Türkis & Smaragd",
-                15 => "Textur: Glühender Plasma-Kern & Lichtbögen",
-                16 => "Textur: Gebürstetes Sonnengold & Glanzreflex",
-                17 => "Textur: Taktisches Carbon-Wabenmuster",
-                18 => "Textur: Rauchiger Titan-Marmor & Stahlglanz",
-                19 => "Textur: Geschliffene Rubin-Kristallfacetten",
-                20 => "Textur: Tiefsee-Verlauf & Biolumineszenz-Wellen",
-                21 => "Textur: Kaiserliche Jade-Maserung & Goldring",
-                22 => "Textur: Zarte Sakura-Blüten auf Pastell-Verlauf",
-                23 => "Textur: Giftiger Bio-Strudel & Neongas-Blasen",
-                24 => "Textur: Obsidiangestein mit glühenden Magma-Rissen",
-                25 => "Textur: Sternenklarer Nachthimmel & Mondlicht",
-                26 => "Textur: Perlmutt-Rosenquarz mit Kristall-Schliff",
-                27 => "Textur: Flüssiger Spiegel-Chrom & Metallband",
-                28 => "Textur: Cyber-Neon-Gitter & Laser-Kern",
-                29 => "Textur: Hochspannungs-Blitze auf Smaragd-Kern",
-                30 => "Textur: Funkelnder Galaxienstaub & Nebelkern",
-                31 => "Textur: Dunkle Mondfinsternis mit Blut-Korona",
-                32 => "Textur: Diamant-Facetten & Platin-Prisma",
-                33 => "Textur: Kosmische Galaxie-Spirale & Sternenlicht",
-                34 => "Mythische Textur: Sonnen-Mandala & Gold-Korona",
-                _ => "Spezial-Textur für deinen Kreis im Match"
+                12 => "Textur: Rubin-Adern",
+                13 => "Textur: Abyss-Wirbel",
+                14 => "Textur: Polarlicht",
+                15 => "Textur: Plasma-Kern",
+                16 => "Textur: Sonnengold",
+                17 => "Textur: Carbon-Waben",
+                18 => "Textur: Titan-Marmor",
+                19 => "Textur: Rubin-Facetten",
+                20 => "Textur: Tiefsee",
+                21 => "Textur: Jade-Maserung",
+                22 => "Textur: Sakura",
+                23 => "Textur: Bio-Strudel",
+                24 => "Textur: Magma-Risse",
+                25 => "Textur: Sternenhimmel",
+                26 => "Textur: Rosenquarz",
+                27 => "Textur: Spiegel-Chrom",
+                28 => "Textur: Cyber-Gitter",
+                29 => "Textur: Blitz-Kern",
+                30 => "Textur: Galaxienstaub",
+                31 => "Textur: Mondfinsternis",
+                32 => "Textur: Diamant-Prisma",
+                33 => "Textur: Galaxie-Spirale",
+                34 => "Textur: Sonnen-Mandala",
+                _ => "Spezial-Textur"
             };
         }
 
@@ -859,9 +859,10 @@ namespace CircleRoyale
         {
             float baseBr = GetBaseKillCoinsForDifficulty(difficulty);
             float modeScale = isFfaMode ? 0.25f : (isTdmMode ? 0.50f : 1.0f);
-            float scaled = baseBr * modeScale;
+            float rewardBoost = (!isTdmMode && !isFfaMode) ? 2.0f : 1.15f;
+            float scaled = baseBr * modeScale * rewardBoost;
             if (difficulty == BotDifficulty.Ranked)
-                scaled += 1f;
+                scaled += 1f * rewardBoost;
             return scaled;
         }
 
@@ -891,21 +892,24 @@ namespace CircleRoyale
             return grant;
         }
 
-        public static int AwardMatchCoins(bool victory, int kills, BotDifficulty difficulty, int placement = 1, bool isTdmMode = false, int assists = 0)
+        public static int AwardMatchCoins(bool victory, int kills, BotDifficulty difficulty, int placement = 1, bool isTdmMode = false, int assists = 0, bool isFfaMode = false)
         {
             bool isRanked = difficulty == BotDifficulty.Ranked;
             int rankedFlatBonus = isRanked ? 1 : 0;
+            float modeRewardMult = (!isTdmMode && !isFfaMode) ? 2.0f : 1.15f;
 
-            int baseEarned = 15 + rankedFlatBonus; // Match played
-            float perKill = GetEffectiveKillCoinsPerKill(difficulty, isTdmMode, isFfaMode: false);
-            float killAssistCoins = Mathf.Max(0, kills) * perKill + Mathf.Max(0, assists) * (perKill * 0.5f);
-            baseEarned += Mathf.FloorToInt(killAssistCoins + 0.5f);
+            float flatMatchCoins = 15 + rankedFlatBonus; // Match played
             if (victory)
             {
-                baseEarned += 45 + rankedFlatBonus;
+                flatMatchCoins += 45 + rankedFlatBonus;
                 if (isRanked)
-                    baseEarned += 15 * ((int)RankedSystem.CurrentTier + 1);
+                    flatMatchCoins += 15 * ((int)RankedSystem.CurrentTier + 1);
             }
+            int baseEarned = Mathf.RoundToInt(flatMatchCoins * modeRewardMult);
+
+            float perKill = GetEffectiveKillCoinsPerKill(difficulty, isTdmMode, isFfaMode);
+            float killAssistCoins = Mathf.Max(0, kills) * perKill + Mathf.Max(0, assists) * (perKill * 0.5f);
+            baseEarned += Mathf.FloorToInt(killAssistCoins + 0.5f);
 
             int mult = GetEffectiveBoosterMultiplier();
             int earned = baseEarned * mult;

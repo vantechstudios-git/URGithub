@@ -80,12 +80,8 @@ namespace CircleRoyale
             }
 
             // 1. Guaranteed Weapon (no melee weapons from chests; Supply Drop gives highest enabled high-tier rarity!)
-            var weapon = WeaponDatabase.Instance.GetRandomWeapon(allowHighTier: true, allowMelee: false);
-            if (weapon != null)
+            if (WeaponDatabase.Instance.RollLootWeaponAndRarity(isChest: true, isSupplyDrop: IsSupplyDrop, allowHighTier: true, allowMelee: false, out var weapon, out var rarity) && weapon != null)
             {
-                var rarity = IsSupplyDrop
-                    ? WeaponDatabase.RollHighTierRarity()
-                    : WeaponDatabase.RollRarity(isChest: true);
                 int magOrStack = weapon.maxStackCount > 1 ? Random.Range(1, weapon.maxStackCount + 1) : weapon.magazineSize;
                 PickupItem.SpawnWeapon(origin + ScatterOffset(0), weapon, rarity, magOrStack);
 
@@ -126,7 +122,7 @@ namespace CircleRoyale
                     string bonusId = enabledBonus[Random.Range(0, enabledBonus.Count)];
                     var bonusDef = WeaponDatabase.Instance.GetWeapon(bonusId);
                     if (bonusDef != null)
-                        PickupItem.SpawnWeapon(origin + ScatterOffset(3), bonusDef, WeaponDatabase.RollRarity(isChest: true), Random.Range(1, bonusDef.maxStackCount + 1));
+                        PickupItem.SpawnWeapon(origin + ScatterOffset(3), bonusDef, WeaponDatabase.RollRarity(isChest: true, allowRelic: false), Random.Range(1, bonusDef.maxStackCount + 1));
                 }
             }
             if (useSyncedSeed) Random.state = prevRandState;

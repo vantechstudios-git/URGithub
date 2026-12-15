@@ -292,6 +292,8 @@ namespace CircleRoyale
                 "crate_win" => CreateArpeggio(key, 0.62f, new[] { 523.25f, 659.25f, 783.99f, 1046.50f }, 0.46f, warmChord: true),
                 "pickup" => CreateRichChime(key, 0.12f, 640f, 960f, 0.32f),
                 "ammo_pickup" => CreateRichChime(key, 0.09f, 920f, 1220f, 0.26f),
+                "drop_fall" => CreateDropFallWhoosh(key, 0.78f, 0.62f),
+                "drop_land" => CreateDropLandThump(key, 0.28f, 0.74f),
                 "heal_finish" or "heal" => CreateArpeggio(key, 0.42f, new[] { 392f, 493.88f, 587.33f, 783.99f }, 0.34f, warmChord: true),
                 "victory" => CreateVictoryFanfare(key, 1.55f, 0.62f),
                 "defeat" => CreateArpeggio(key, 0.72f, new[] { 329.63f, 293.66f, 220f }, 0.36f, warmChord: false),
@@ -691,6 +693,55 @@ namespace CircleRoyale
                 }
 
                 data[i] = Mathf.Clamp((float)System.Math.Tanh(mix * 1.35f) * gain, -0.96f, 0.96f);
+            }
+            return BuildClip(name, data, sr);
+        }
+
+        private static AudioClip CreateDropFallWhoosh(string name, float dur, float gain)
+        {
+            int sr = 22050;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            float lp1 = 0f, lp2 = 0f, phase = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                float t = (float)i / n;
+                float s = i / (float)sr;
+                float env = Mathf.Clamp01(t * 5f) * Mathf.Pow(1f - t * 0.78f, 0.7f);
+                float noise = (Mathf.PerlinNoise(s * 55f, 1.3f) * 2f - 1f) * 0.7f + (Mathf.Sin(s * 1700f) * 0.15f);
+                float alpha = Mathf.Lerp(0.18f, 0.055f, t);
+                lp1 += (noise - lp1) * alpha;
+                lp2 += (lp1 - lp2) * (alpha * 1.15f);
+
+                float whistleHz = Mathf.Lerp(680f, 210f, t * t);
+                phase += (2f * Mathf.PI * whistleHz) / sr;
+                float ropeZip = Mathf.Sin(phase) * 0.22f * Mathf.Sin(t * Mathf.PI);
+
+                data[i] = Mathf.Clamp((lp2 * 1.45f + ropeZip) * env * gain, -0.95f, 0.95f);
+            }
+            return BuildClip(name, data, sr);
+        }
+
+        private static AudioClip CreateDropLandThump(string name, float dur, float gain)
+        {
+            int sr = 22050;
+            int n = Mathf.Max(1, Mathf.RoundToInt(sr * dur));
+            float[] data = new float[n];
+            float lp = 0f, phase = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                float t = (float)i / n;
+                float s = i / (float)sr;
+                float bodyHz = Mathf.Lerp(145f, 42f, Mathf.Clamp01(t * 2.2f));
+                phase += (2f * Mathf.PI * bodyHz) / sr;
+                float thump = Mathf.Sin(phase) * Mathf.Exp(-t * 9.5f);
+
+                float gravel = (Mathf.PerlinNoise(s * 180f, 4.7f) * 2f - 1f);
+                lp += (gravel - lp) * 0.24f;
+                float crunch = (gravel - lp * 0.4f) * Mathf.Exp(-t * 14f) * 0.55f;
+
+                float sig = thump * 0.85f + crunch;
+                data[i] = Mathf.Clamp((float)System.Math.Tanh(sig * 1.3f) * gain, -0.95f, 0.95f);
             }
             return BuildClip(name, data, sr);
         }

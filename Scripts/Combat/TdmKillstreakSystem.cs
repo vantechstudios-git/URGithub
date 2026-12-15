@@ -42,7 +42,7 @@ namespace CircleRoyale
                 killsRequired = 7,
                 shortLabel = "Luftschlag",
                 title = "Mörser-Luftschlag",
-                description = "18 schwere Mörsergranaten bombardieren 10s lang ein weites Zielgebiet.",
+                description = "Mörser-Bombardement auf ein Zielgebiet (10s).",
                 accentColor = new Color(1.00f, 0.62f, 0.22f)
             },
             new TdmKillstreakDef
@@ -51,7 +51,7 @@ namespace CircleRoyale
                 killsRequired = 9,
                 shortLabel = "Overdrive",
                 title = "Kampf-Overdrive",
-                description = "100 HP, +50 Schild & +50 OV sowie +20% Tempo & +22% Feuerrate (16s).",
+                description = "100 HP, +50 Schild/OV, +20% Tempo & +22% Feuerrate (16s).",
                 accentColor = new Color(0.84f, 0.44f, 1.00f)
             },
             new TdmKillstreakDef
@@ -60,7 +60,7 @@ namespace CircleRoyale
                 killsRequired = 12,
                 shortLabel = "Orbital",
                 title = "Orbital-Schlag",
-                description = "Öffnet die Karte: Wähle bis zu 3 verheerende Orbital-Zielpunkte.",
+                description = "Bis zu 3 Einschläge auf der Karte wählen.",
                 accentColor = new Color(1.00f, 0.26f, 0.34f)
             }
         };

@@ -412,7 +412,7 @@ namespace CircleRoyale
             await Task.Yield();
             Role = NetSessionRole.Host;
             CurrentJoinCode = GenerateLocalCode();
-            StatusMessage = $"Host-Lobby bereit (Code: {CurrentJoinCode}) — für Online-Relay Setup im Menü ausführen";
+            StatusMessage = $"Host bereit (Code: {CurrentJoinCode})";
             OnSessionStateChanged?.Invoke();
             return true;
 #endif
@@ -514,7 +514,7 @@ namespace CircleRoyale
             LobbyMembers.Add("Host (Leader)");
             LobbyMembers.Add($"{playerName} (Client)");
             ConnectedPlayersCount = 2;
-            StatusMessage = $"Client-Slot ({joinCode}) bereit — für Online-Relay Setup im Menü ausführen";
+            StatusMessage = $"Client bereit ({joinCode})";
             OnSessionStateChanged?.Invoke();
             return true;
 #endif

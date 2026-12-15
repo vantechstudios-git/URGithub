@@ -24,7 +24,19 @@ namespace CircleRoyale
         HeavyImpact,      // +20% Knockback
         Demolitionist,    // +14% Explosions-Schaden & Radius
         ShadowRunner,     // +8% Sprint-Tempo
-        CombatRegen       // +1.5 HP/s Regen nach 6s ohne Schaden
+        CombatRegen,      // +1.5 HP/s Regen nach 6s ohne Schaden
+        KillMagRefund,    // +35% Magazin-Füllung pro Kill
+        Executioner,      // +12% Schaden gegen Ziele unter 40% HP
+        LastStand,        // +12% Schaden unter 45% eigenem Leben
+        FortressShield,   // -12% Schild-Schaden erlitten
+        DashResetOnKill,  // -55% Dash-Cooldown pro Kill
+        LongBarrel,       // +15% Projektiltempo & +12% Reichweite
+        QuickDraw,        // -25% Waffenwechsel-Zeit
+        Scavenger,        // +30% Munition beim Aufheben
+        OverchargeShield, // +18 Überschild pro Kill (12s)
+        CryoTip,          // Treffer verlangsamen Ziele kurz
+        EmberTip,         // Treffer verursachen Brandschaden
+        TitanGrip         // +16% Magazingröße
     }
 
     public class AugmentDefinition
@@ -58,7 +70,19 @@ namespace CircleRoyale
             new AugmentDefinition { id = AugmentId.HeavyImpact, title = "Schwerer Rückstoß", description = "+20% Treffer-Knockback", accentColor = new Color(0.78f, 0.62f, 0.36f) },
             new AugmentDefinition { id = AugmentId.Demolitionist, title = "Sprengmeister", description = "+14% Explosions-Power", accentColor = new Color(1f, 0.46f, 0.14f) },
             new AugmentDefinition { id = AugmentId.ShadowRunner, title = "Schattenläufer", description = "+8% Sprint-Tempo", accentColor = new Color(0.56f, 0.74f, 1f) },
-            new AugmentDefinition { id = AugmentId.CombatRegen, title = "Überlebenskünstler", description = "+1.5 HP/s außerhalb Kampf", accentColor = new Color(0.46f, 0.96f, 0.64f) }
+            new AugmentDefinition { id = AugmentId.CombatRegen, title = "Überlebenskünstler", description = "+1.5 HP/s außerhalb Kampf", accentColor = new Color(0.46f, 0.96f, 0.64f) },
+            new AugmentDefinition { id = AugmentId.KillMagRefund, title = "Magazin-Erstattung", description = "+35% Magazin-Füllung pro Kill", accentColor = new Color(1f, 0.84f, 0.28f) },
+            new AugmentDefinition { id = AugmentId.Executioner, title = "Scharfrichter", description = "+12% Schaden unter 40% Ziel-HP", accentColor = new Color(0.96f, 0.24f, 0.30f) },
+            new AugmentDefinition { id = AugmentId.LastStand, title = "Letztes Gefecht", description = "+12% Schaden unter 45% HP", accentColor = new Color(1f, 0.42f, 0.18f) },
+            new AugmentDefinition { id = AugmentId.FortressShield, title = "Bollwerk", description = "-12% Schild-Schaden erlitten", accentColor = new Color(0.32f, 0.78f, 1f) },
+            new AugmentDefinition { id = AugmentId.DashResetOnKill, title = "Sprint-Refresh", description = "-55% Dash-Cooldown pro Kill", accentColor = new Color(0.26f, 0.96f, 0.88f) },
+            new AugmentDefinition { id = AugmentId.LongBarrel, title = "Langlauf", description = "+15% Tempo & +12% Reichweite", accentColor = new Color(0.52f, 0.84f, 1f) },
+            new AugmentDefinition { id = AugmentId.QuickDraw, title = "Schnellzug", description = "-25% Waffenwechsel-Zeit", accentColor = new Color(0.92f, 0.74f, 0.40f) },
+            new AugmentDefinition { id = AugmentId.Scavenger, title = "Plünderer", description = "+30% Munition beim Aufheben", accentColor = new Color(0.84f, 0.88f, 0.32f) },
+            new AugmentDefinition { id = AugmentId.OverchargeShield, title = "Überladung", description = "+18 Überschild pro Kill (12s)", accentColor = new Color(0.76f, 0.40f, 1f) },
+            new AugmentDefinition { id = AugmentId.CryoTip, title = "Kryo-Spitze", description = "Treffer verlangsamen Ziele kurz", accentColor = new Color(0.42f, 0.92f, 1f) },
+            new AugmentDefinition { id = AugmentId.EmberTip, title = "Glut-Spitze", description = "Treffer verursachen Brandschaden", accentColor = new Color(1f, 0.48f, 0.14f) },
+            new AugmentDefinition { id = AugmentId.TitanGrip, title = "Titan-Griff", description = "+16% Magazingröße", accentColor = new Color(0.78f, 0.82f, 0.92f) }
         };
 
         private static readonly Dictionary<AugmentId, AugmentDefinition> _map = new Dictionary<AugmentId, AugmentDefinition>();
@@ -74,7 +98,7 @@ namespace CircleRoyale
             return _map.TryGetValue(id, out var d) ? d : All[0];
         }
 
-        public static List<AugmentId> RollThreeOptions()
+        public static List<AugmentId> RollOptions(int count = 5)
         {
             var pool = new List<AugmentId>(All.Length);
             for (int i = 0; i < All.Length; i++)
@@ -86,8 +110,14 @@ namespace CircleRoyale
                 (pool[i], pool[j]) = (pool[j], pool[i]);
             }
 
-            return new List<AugmentId> { pool[0], pool[1], pool[2] };
+            int take = Mathf.Clamp(count, 1, pool.Count);
+            var res = new List<AugmentId>(take);
+            for (int i = 0; i < take; i++)
+                res.Add(pool[i]);
+            return res;
         }
+
+        public static List<AugmentId> RollThreeOptions() => RollOptions(3);
 
         public static AugmentId PickBestForPersonality(BotPersonality personality, List<AugmentId> options)
         {
@@ -113,26 +143,35 @@ namespace CircleRoyale
                 BotPersonality.Rusher or BotPersonality.CloseRangeAce => id switch
                 {
                     AugmentId.CloseQuarters => 100,
+                    AugmentId.KillMagRefund => 94,
+                    AugmentId.DashResetOnKill => 92,
                     AugmentId.ShadowRunner => 90,
+                    AugmentId.OverchargeShield => 88,
                     AugmentId.KineticDash => 85,
                     AugmentId.AdrenalineRush => 80,
                     AugmentId.RapidFire => 75,
+                    AugmentId.EmberTip => 74,
                     AugmentId.Breacher => 70,
                     _ => 20
                 },
                 BotPersonality.LongRangeAce or BotPersonality.Stalker => id switch
                 {
                     AugmentId.Headhunter => 100,
+                    AugmentId.LongBarrel => 97,
                     AugmentId.PrecisionBarrel => 95,
+                    AugmentId.Executioner => 90,
                     AugmentId.HollowPoint => 85,
+                    AugmentId.CryoTip => 80,
                     AugmentId.AmmoSaver => 70,
                     _ => 20
                 },
                 BotPersonality.Coward or BotPersonality.Camper => id switch
                 {
                     AugmentId.IronSkin => 95,
+                    AugmentId.FortressShield => 94,
                     AugmentId.CombatRegen => 92,
                     AugmentId.FieldMedic => 88,
+                    AugmentId.LastStand => 84,
                     AugmentId.StormWalker => 82,
                     AugmentId.KineticDash => 75,
                     _ => 20
@@ -140,15 +179,22 @@ namespace CircleRoyale
                 BotPersonality.Prepared => id switch
                 {
                     AugmentId.FieldMedic => 95,
+                    AugmentId.FortressShield => 92,
                     AugmentId.ShieldSiphon => 90,
+                    AugmentId.TitanGrip => 88,
+                    AugmentId.Scavenger => 86,
                     AugmentId.IronSkin => 85,
                     AugmentId.AmmoSaver => 82,
                     _ => 25
                 },
                 BotPersonality.ThirdPartyLover or BotPersonality.Confident => id switch
                 {
+                    AugmentId.Executioner => 95,
+                    AugmentId.KillMagRefund => 93,
                     AugmentId.AdrenalineRush => 92,
+                    AugmentId.OverchargeShield => 91,
                     AugmentId.ShieldSiphon => 90,
+                    AugmentId.DashResetOnKill => 87,
                     AugmentId.ShadowRunner => 85,
                     AugmentId.HollowPoint => 80,
                     AugmentId.VampireTouch => 78,
@@ -157,9 +203,13 @@ namespace CircleRoyale
                 BotPersonality.Proud or BotPersonality.MidRangeAce => id switch
                 {
                     AugmentId.HollowPoint => 95,
+                    AugmentId.TitanGrip => 90,
                     AugmentId.RapidFire => 88,
+                    AugmentId.QuickDraw => 86,
                     AugmentId.QuickHands => 85,
+                    AugmentId.LongBarrel => 84,
                     AugmentId.PrecisionBarrel => 82,
+                    AugmentId.EmberTip => 79,
                     _ => 25
                 },
                 _ => 30

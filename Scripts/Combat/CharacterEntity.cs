@@ -71,7 +71,7 @@ namespace CircleRoyale
 
             if (PendingAugmentChoices > 0)
             {
-                CurrentAugmentOffer.AddRange(AugmentDatabase.RollThreeOptions());
+                CurrentAugmentOffer.AddRange(AugmentDatabase.RollOptions(5));
                 GameManager.Instance?.UI?.ShowAugmentPicker(CurrentAugmentOffer, this);
             }
             else
@@ -236,6 +236,32 @@ namespace CircleRoyale
         public void OnScoredKill()
         {
             Kills++;
+
+            int magRefundRank = GetAugmentRank(AugmentId.KillMagRefund);
+            if (magRefundRank > 0 && Inventory != null)
+            {
+                bool refilledAny = false;
+                for (int s = 0; s < InventorySystem.SlotCount; s++)
+                {
+                    var sl = Inventory.slots[s];
+                    if (sl == null || sl.IsEmpty || sl.itemType != SlotItemType.Weapon) continue;
+                    var wDef = WeaponDatabase.Instance != null ? WeaponDatabase.Instance.GetWeapon(sl.itemId) : null;
+                    if (wDef == null || wDef.ammoType == AmmoType.None || wDef.ammoType == AmmoType.Consumable) continue;
+                    int cap = GetEffectiveMagSize(wDef);
+                    if (sl.ammoInMag < cap)
+                    {
+                        int add = Mathf.CeilToInt(cap * 0.35f * magRefundRank);
+                        sl.ammoInMag = Mathf.Min(cap, sl.ammoInMag + Mathf.Max(1, add));
+                        refilledAny = true;
+                    }
+                }
+                if (refilledAny) Inventory.NotifyChanged();
+            }
+
+            int dashKillRank = GetAugmentRank(AugmentId.DashResetOnKill);
+            if (dashKillRank > 0)
+                _dashCooldownTimer *= Mathf.Pow(0.45f, dashKillRank);
+
             bool isTdm = GameManager.Instance != null && GameManager.Instance.IsTdmMode;
             if (!isTdm)
             {
@@ -245,6 +271,12 @@ namespace CircleRoyale
                 if (adr > 0) Health = Mathf.Min(MaxHealth, Health + 12f * adr);
                 int sip = GetAugmentRank(AugmentId.ShieldSiphon);
                 if (sip > 0) Shield = Mathf.Min(MaxShield, Shield + 10f * sip);
+                int ovKill = GetAugmentRank(AugmentId.OverchargeShield);
+                if (ovKill > 0)
+                {
+                    Overshield = Mathf.Min(MaxOvershield, Overshield + 18f * ovKill);
+                    OvershieldTimeLeft = Mathf.Max(OvershieldTimeLeft, 12f);
+                }
                 OnEffectiveHealedForAssists((Health - prevH) + (Shield - prevS));
             }
 
@@ -268,7 +300,7 @@ namespace CircleRoyale
                 {
                     if (Bot != null)
                     {
-                        var opts = AugmentDatabase.RollThreeOptions();
+                        var opts = AugmentDatabase.RollOptions(5);
                         AddAugment(AugmentDatabase.PickBestForPersonality(Bot.Personality, opts));
                     }
                 }
@@ -277,7 +309,7 @@ namespace CircleRoyale
                     PendingAugmentChoices++;
                     if (CurrentAugmentOffer.Count == 0)
                     {
-                        CurrentAugmentOffer.AddRange(AugmentDatabase.RollThreeOptions());
+                        CurrentAugmentOffer.AddRange(AugmentDatabase.RollOptions(5));
                         GameManager.Instance?.UI?.ShowAugmentPicker(CurrentAugmentOffer, this);
                     }
                 }
@@ -329,7 +361,7 @@ namespace CircleRoyale
                 PendingAugmentChoices++;
                 if (CurrentAugmentOffer.Count == 0)
                 {
-                    CurrentAugmentOffer.AddRange(AugmentDatabase.RollThreeOptions());
+                    CurrentAugmentOffer.AddRange(AugmentDatabase.RollOptions(5));
                     GameManager.Instance?.UI?.ShowAugmentPicker(CurrentAugmentOffer, this);
                 }
             }
@@ -354,6 +386,8 @@ namespace CircleRoyale
         private SpriteRenderer _overshieldAuraSr;
         private GameObject _dropShadowRing;
         private SpriteRenderer _dropShadowRingSr;
+        private GameObject _dropRope;
+        private SpriteRenderer _dropRopeSr;
         private SpriteRenderer _handLeftSr;
         private SpriteRenderer _handRightSr;
         private SpriteRenderer _weaponSr;
@@ -416,6 +450,27 @@ namespace CircleRoyale
         private float _frostTimer;
         private float _frostSlowRatio;
         private float _overdriveTimer;
+        private float _chronoHasteTimer;
+
+        public int GetEffectiveMagSize(WeaponDefinition def)
+        {
+            if (def == null) return 1;
+            if (def.magazineSize <= 1) return def.magazineSize;
+            int rank = GetAugmentRank(AugmentId.TitanGrip);
+            return rank > 0 ? Mathf.CeilToInt(def.magazineSize * (1f + 0.16f * rank)) : def.magazineSize;
+        }
+
+        public void ReduceDashCooldown(float seconds)
+        {
+            if (seconds > 0f)
+                _dashCooldownTimer = Mathf.Max(0f, _dashCooldownTimer - seconds);
+        }
+
+        public void GrantChronoHaste(float duration)
+        {
+            if (!IsAlive || duration <= 0f) return;
+            _chronoHasteTimer = Mathf.Max(_chronoHasteTimer, duration);
+        }
 
         // Stealth bush, Dash & Biome movement
         private int _bushOverlapCount;
@@ -612,6 +667,12 @@ namespace CircleRoyale
                 _dropShadowRing = null;
                 _dropShadowRingSr = null;
             }
+            if (_dropRope != null)
+            {
+                Destroy(_dropRope);
+                _dropRope = null;
+                _dropRopeSr = null;
+            }
             IsDropping = false;
             if (forceNormalScale)
             {
@@ -647,6 +708,12 @@ namespace CircleRoyale
                 _dropShadowRing = null;
                 _dropShadowRingSr = null;
             }
+            if (_dropRope != null)
+            {
+                Destroy(_dropRope);
+                _dropRope = null;
+                _dropRopeSr = null;
+            }
 
             GameObject ring = new GameObject("DropShadowRing");
             if (transform.parent != null)
@@ -662,6 +729,28 @@ namespace CircleRoyale
             rSr.enabled = IsHumanPlayer || _isVisibleToLocalPlayer;
             _dropShadowRing = ring;
             _dropShadowRingSr = rSr;
+
+            // Vertical descent rope tethered to the dropping fighter
+            GameObject rope = new GameObject("DropRope");
+            if (transform.parent != null)
+                rope.transform.SetParent(transform.parent, true);
+            var ropeSr = rope.AddComponent<SpriteRenderer>();
+            ropeSr.sprite = ProceduralAssetFactory.SquareSprite;
+            ropeSr.color = new Color(0.72f, 0.58f, 0.36f, IsHumanPlayer ? 0.94f : 0.72f);
+            ropeSr.sortingOrder = 18;
+            ropeSr.enabled = IsHumanPlayer || _isVisibleToLocalPlayer;
+
+            GameObject hook = new GameObject("RopeHarness");
+            hook.transform.SetParent(rope.transform, false);
+            hook.transform.localPosition = new Vector3(0f, -0.5f, 0f);
+            hook.transform.localScale = new Vector3(1.8f, 0.04f, 1f);
+            var hookSr = hook.AddComponent<SpriteRenderer>();
+            hookSr.sprite = ProceduralAssetFactory.SquareSprite;
+            hookSr.color = new Color(0.28f, 0.32f, 0.38f, 0.95f);
+            hookSr.sortingOrder = 19;
+
+            _dropRope = rope;
+            _dropRopeSr = ropeSr;
 
             float elapsed = 0f;
             Vector3 startScale = new Vector3(3.1f, 3.1f, 1f);
@@ -679,6 +768,18 @@ namespace CircleRoyale
                     ring.transform.position = transform.position;
                     ring.transform.localScale = new Vector3(ringS, ringS, 1f);
                     if (rSr != null) rSr.enabled = IsHumanPlayer || _isVisibleToLocalPlayer;
+                }
+                if (rope != null)
+                {
+                    float swayX = Mathf.Sin(elapsed * 7f) * 0.08f * (1f - ease * 0.5f);
+                    float ropeHeight = Mathf.Lerp(11.5f, 5.2f, ease);
+                    Vector3 anchor = transform.position + new Vector3(0.10f, 0.12f, 0f);
+                    rope.transform.position = anchor + new Vector3(swayX * 0.5f, ropeHeight * 0.5f, 0f);
+                    rope.transform.rotation = Quaternion.Euler(0f, 0f, -swayX * 8f);
+                    rope.transform.localScale = new Vector3(0.075f, ropeHeight, 1f);
+                    bool vis = IsHumanPlayer || _isVisibleToLocalPlayer;
+                    if (ropeSr != null) ropeSr.enabled = vis;
+                    if (hookSr != null) hookSr.enabled = vis;
                 }
                 if (_bodySr != null)
                 {
@@ -701,6 +802,22 @@ namespace CircleRoyale
                 _dropShadowRing = null;
                 _dropShadowRingSr = null;
             }
+            if (_dropRope != null)
+            {
+                var detached = _dropRope;
+                bool showDetached = IsHumanPlayer || _isVisibleToLocalPlayer;
+                _dropRope = null;
+                _dropRopeSr = null;
+                if (showDetached)
+                {
+                    var detachAnim = detached.AddComponent<DropRopeDetachAnim>();
+                    detachAnim.Initialize(detached.transform.position, transform.position + new Vector3(0.16f, -0.05f, 0f));
+                }
+                else
+                {
+                    Destroy(detached);
+                }
+            }
             IsDropping = false;
             _dropInCoroutine = null;
             if (_shadowSr != null) _shadowSr.enabled = _isVisibleToLocalPlayer || IsHumanPlayer;
@@ -710,7 +827,7 @@ namespace CircleRoyale
                 Projectile.SpawnImpactSparks(transform.position, Vector2.up, IsHumanPlayer ? new Color(0.45f, 0.85f, 1f) : new Color(0.82f, 0.78f, 0.68f), IsHumanPlayer ? 10 : 5);
             if (IsHumanPlayer)
             {
-                SoundLibrary.Play2D("shield_hit", 0.48f, 0.0f);
+                SoundLibrary.Play2D("drop_land", 0.64f, 0.03f);
             }
         }
 
@@ -726,6 +843,12 @@ namespace CircleRoyale
                 Destroy(_dropShadowRing);
                 _dropShadowRing = null;
                 _dropShadowRingSr = null;
+            }
+            if (_dropRope != null)
+            {
+                Destroy(_dropRope);
+                _dropRope = null;
+                _dropRopeSr = null;
             }
         }
 
@@ -1443,12 +1566,13 @@ namespace CircleRoyale
                     _burnTickAccum -= 0.45f;
                     if (!IsClientSession)
                     {
-                        TakeDamage(_burnDps * 0.45f, _burnAttacker, Vector2.zero, isStormDamage: false);
+                        TakeDamage(_burnDps * 0.45f, _burnAttacker, Vector2.zero, isStormDamage: false, isDotTick: true);
                         if (!IsAlive) return;
                     }
                 }
             }
 
+            if (_chronoHasteTimer > 0f) _chronoHasteTimer = Mathf.Max(0f, _chronoHasteTimer - Time.deltaTime);
             if (_dashCooldownTimer > 0f) _dashCooldownTimer = Mathf.Max(0f, _dashCooldownTimer - Time.deltaTime);
             if (_dashTimer > 0f)
             {
@@ -1615,6 +1739,8 @@ namespace CircleRoyale
                 speed *= 1f + 0.08f * GetAugmentRank(AugmentId.ShadowRunner);
             if (_overdriveTimer > 0f)
                 speed *= 1.20f;
+            if (_chronoHasteTimer > 0f)
+                speed *= 1.16f;
 
             // Biome gameplay effects
             float accel = 24f;
@@ -1707,7 +1833,8 @@ namespace CircleRoyale
                 {
                     if (_lastEquippedSlotIdx != Inventory.activeSlotIndex || _lastEquippedItemId != slot.itemId)
                     {
-                        _equipReadyTime = Time.time + GetWeaponSwitchDelay(def.category);
+                        float drawMult = Mathf.Pow(0.75f, GetAugmentRank(AugmentId.QuickDraw));
+                        _equipReadyTime = Time.time + GetWeaponSwitchDelay(def.category) * drawMult;
                     }
                     _lastEquippedSlotIdx = Inventory.activeSlotIndex;
                     _lastEquippedItemId = slot.itemId;
@@ -2224,6 +2351,9 @@ namespace CircleRoyale
             float spreadMult = _isSprinting ? 1.48f : (!_isMoving ? 0.68f : 1.0f);
             float effectiveSpread = def.spreadDegrees * spreadMult * Mathf.Pow(0.90f, GetAugmentRank(AugmentId.PrecisionBarrel));
             Vector2 akimboRightPerp = new Vector2(aimDir.y, -aimDir.x).normalized;
+            int longBarrelRank = GetAugmentRank(AugmentId.LongBarrel);
+            float speedMult = 1f + 0.15f * longBarrelRank;
+            float rangeMult = 1f + 0.12f * longBarrelRank;
 
             for (int i = 0; i < Mathf.Max(1, def.pelletsPerShot); i++)
             {
@@ -2235,15 +2365,15 @@ namespace CircleRoyale
 
                 if (def.category == WeaponCategory.RocketLauncher)
                 {
-                    Projectile.SpawnRocket(this, spawnOrigin, dir, def.projectileSpeed, dmg * expMult, def.range, def.explosionRadius * expMult, kbForce, structMult, def.selfDamageFactor, def.specialEffect, def.specialPower, def.accentColor);
+                    Projectile.SpawnRocket(this, spawnOrigin, dir, def.projectileSpeed * speedMult, dmg * expMult, def.range * rangeMult, def.explosionRadius * expMult, kbForce, structMult, def.selfDamageFactor, def.specialEffect, def.specialPower, def.accentColor);
                 }
                 else if (def.category == WeaponCategory.GrenadeLauncher)
                 {
-                    Projectile.SpawnGrenade(this, spawnOrigin, dir, def.projectileSpeed, dmg * expMult, def.fuseTime, def.explosionRadius * expMult, kbForce, structMult, def.selfDamageFactor, def.grenadeEffect, def.specialEffect, def.specialPower);
+                    Projectile.SpawnGrenade(this, spawnOrigin, dir, def.projectileSpeed * speedMult, dmg * expMult, def.fuseTime, def.explosionRadius * expMult, kbForce, structMult, def.selfDamageFactor, def.grenadeEffect, def.specialEffect, def.specialPower);
                 }
                 else
                 {
-                    Projectile.SpawnBullet(this, spawnOrigin, dir, def.projectileSpeed, dmg, def.range, kbForce, structMult, bulletCol, lenScale, widScale, def.specialEffect, def.specialPower, def.pierceCount, false, def.damageDropoffStartRatio, def.minDamageAtMaxRange, _tracerIndex);
+                    Projectile.SpawnBullet(this, spawnOrigin, dir, def.projectileSpeed * speedMult, dmg, def.range * rangeMult, kbForce, structMult, bulletCol, lenScale, widScale, def.specialEffect, def.specialPower, def.pierceCount, false, def.damageDropoffStartRatio, def.minDamageAtMaxRange, _tracerIndex, pierceWalls: def.pierceWalls, isRelicShot: def.isRelic);
                 }
             }
 
@@ -2326,6 +2456,17 @@ namespace CircleRoyale
                     return;
                 }
 
+                if (def.category == WeaponCategory.Melee)
+                {
+                    if (def.id == "relic_voidkatana")
+                    {
+                        Projectile.SpawnBullet(this, muzzlePos, AimDirection.normalized, def.projectileSpeed, dmg * 0.85f, 11.5f, def.knockbackForce, def.structureDamageMultiplier, new Color(1.0f, 0.72f, 0.16f), 1.6f, 2.8f, def.specialEffect, def.specialPower, def.pierceCount, isVisualOnly, 1f, 1f, _tracerIndex, pierceWalls: true, isRelicShot: true);
+                    }
+                    SoundLibrary.PlaySpatial("melee_swing", muzzlePos, 14f, 0.42f, 0.08f);
+                    if (notifyBots) GameManager.Instance?.NotifyGunfire(transform.position, def.noiseRadius, this);
+                    return;
+                }
+
                 for (int i = 0; i < Mathf.Max(1, def.pelletsPerShot); i++)
                 {
                     float spread = Random.Range(-def.spreadDegrees, def.spreadDegrees);
@@ -2338,7 +2479,7 @@ namespace CircleRoyale
                     else if (def.category == WeaponCategory.GrenadeLauncher)
                         Projectile.SpawnGrenade(this, spawnOrigin, dir, def.projectileSpeed, dmg, def.fuseTime, def.explosionRadius, def.knockbackForce, def.structureDamageMultiplier, def.selfDamageFactor, def.grenadeEffect, def.specialEffect, def.specialPower, isVisualOnly);
                     else
-                        Projectile.SpawnBullet(this, spawnOrigin, dir, def.projectileSpeed, dmg, def.range, def.knockbackForce, def.structureDamageMultiplier, bulletCol, lenScale, widScale, def.specialEffect, def.specialPower, def.pierceCount, isVisualOnly, def.damageDropoffStartRatio, def.minDamageAtMaxRange, _tracerIndex);
+                        Projectile.SpawnBullet(this, spawnOrigin, dir, def.projectileSpeed, dmg, def.range, def.knockbackForce, def.structureDamageMultiplier, bulletCol, lenScale, widScale, def.specialEffect, def.specialPower, def.pierceCount, isVisualOnly, def.damageDropoffStartRatio, def.minDamageAtMaxRange, _tracerIndex, pierceWalls: def.pierceWalls, isRelicShot: def.isRelic);
                 }
             }
 
@@ -2405,10 +2546,14 @@ namespace CircleRoyale
         private void PerformMeleeSwing(WeaponDefinition def)
         {
             bool isChainsaw = def.id == "melee_chainsaw";
-            float dmg = def.baseDamage * RarityUtility.GetDamageMultiplier(Inventory.ActiveSlot.rarity);
+            bool isVoidKatana = def.id == "relic_voidkatana";
+            float dmg = def.baseDamage * RarityUtility.GetDamageMultiplier(Inventory.ActiveSlot.rarity) * (1f + 0.05f * GetAugmentRank(AugmentId.HollowPoint));
             Vector2 origin = transform.position;
             Vector2 aim = AimDirection.normalized;
             _weaponRecoilOffset = isChainsaw ? Random.Range(-0.10f, -0.02f) : -0.22f;
+
+            if (isVoidKatana)
+                _knockbackVel += aim * 8.5f;
 
             // Slash / Saw VFX
             GameObject slash = new GameObject("MeleeSlash");
@@ -2419,7 +2564,9 @@ namespace CircleRoyale
                 : new Vector3(def.range * 0.7f, def.range * 0.9f, 1f);
             var sr = slash.AddComponent<SpriteRenderer>();
             sr.sprite = ProceduralAssetFactory.SoftGlowSprite;
-            sr.color = isChainsaw ? new Color(1f, 0.72f, 0.25f, 0.50f) : new Color(1f, 1f, 1f, 0.65f);
+            sr.color = isVoidKatana
+                ? new Color(1.0f, 0.58f, 0.14f, 0.78f)
+                : (isChainsaw ? new Color(1f, 0.72f, 0.25f, 0.50f) : new Color(1f, 1f, 1f, 0.65f));
             sr.sortingOrder = 22;
             Destroy(slash, isChainsaw ? 0.08f : 0.12f);
 
@@ -2457,6 +2604,24 @@ namespace CircleRoyale
 
                 var pr = h.GetComponent<DestructibleProp>();
                 if (pr != null) { hitAnything = true; pr.TakeDamage(dmg * def.structureDamageMultiplier); }
+            }
+
+            if (isVoidKatana)
+            {
+                Vector2 waveOrigin = origin + aim * 0.65f;
+                Projectile.SpawnBullet(this, waveOrigin, aim, def.projectileSpeed, dmg * 0.85f, 11.5f, def.knockbackForce, def.structureDamageMultiplier, new Color(1.0f, 0.72f, 0.16f), 1.6f, 2.8f, def.specialEffect, def.specialPower, def.pierceCount, false, 1f, 1f, _tracerIndex, pierceWalls: true, isRelicShot: true);
+                if (_isVisibleToLocalPlayer || IsHumanPlayer)
+                    Projectile.SpawnImpactSparks(waveOrigin, aim, new Color(0.84f, 0.32f, 1f), 6);
+#if UNITY_RELAY_ENABLED
+                if (RelayMatchSync.Instance != null && NetworkSessionManager.Instance != null && NetworkSessionManager.Instance.Role != NetSessionRole.Offline &&
+                    GameManager.Instance != null && !GameManager.Instance.IsLobbyDemo)
+                {
+                    if (IsClientSession && IsHumanPlayer)
+                        RelayMatchSync.Instance.SendClientFire(CombatantIndex, def.id, (int)Inventory.ActiveSlot.rarity, waveOrigin, aim);
+                    else if (NetworkSessionManager.Instance.Role == NetSessionRole.Host)
+                        RelayMatchSync.Instance.BroadcastHostShotVfx(CombatantIndex, def.id, (int)Inventory.ActiveSlot.rarity, waveOrigin, aim);
+                }
+#endif
             }
 
             if (isChainsaw && hitAnything && (_isVisibleToLocalPlayer || IsHumanPlayer))
@@ -2589,7 +2754,8 @@ namespace CircleRoyale
 
             var def = WeaponDatabase.Instance.GetWeapon(slot.itemId);
             if (def == null || def.ammoType == AmmoType.None || def.ammoType == AmmoType.Consumable) return;
-            if (slot.ammoInMag >= def.magazineSize) return;
+            int effectiveMag = GetEffectiveMagSize(def);
+            if (slot.ammoInMag >= effectiveMag) return;
             if (Inventory.GetAmmoReserve(def.ammoType) <= 0) return;
 
             _activeActionCoroutine = StartCoroutine(ReloadRoutine(def, slot));
@@ -2636,7 +2802,7 @@ namespace CircleRoyale
                 yield return null;
             }
 
-            int needed = def.magazineSize - slot.ammoInMag;
+            int needed = GetEffectiveMagSize(def) - slot.ammoInMag;
             int loaded = Inventory.ConsumeAmmo(def.ammoType, needed);
             slot.ammoInMag += loaded;
             IsReloading = false;
@@ -2830,7 +2996,7 @@ namespace CircleRoyale
             return (Time.time - _lastDirectDamageTime) <= windowSeconds ? _lastDirectAttacker : null;
         }
 
-        public void TakeDamage(float amount, CharacterEntity attacker, Vector2 knockback, bool isStormDamage)
+        public void TakeDamage(float amount, CharacterEntity attacker, Vector2 knockback, bool isStormDamage, bool isDotTick = false)
         {
             if (!IsAlive || amount <= 0f) return;
             if (IsClientSession) return; // Host is authoritative for HP/Shield/Death
@@ -2893,8 +3059,19 @@ namespace CircleRoyale
                     float hitDist = Vector2.Distance(attacker.transform.position, transform.position);
                     if (hitDist > 14f) amount *= 1f + 0.08f * attacker.GetAugmentRank(AugmentId.Headhunter);
                     if (hitDist < 7f) amount *= 1f + 0.08f * attacker.GetAugmentRank(AugmentId.CloseQuarters);
+                    if ((Health / MaxHealth) < 0.40f)
+                        amount *= 1f + 0.12f * attacker.GetAugmentRank(AugmentId.Executioner);
+                    if ((attacker.Health / MaxHealth) < 0.45f)
+                        amount *= 1f + 0.12f * attacker.GetAugmentRank(AugmentId.LastStand);
                     int vamp = attacker.GetAugmentRank(AugmentId.VampireTouch);
                     if (vamp > 0) attacker.HealFromLifesteal(amount * 0.05f * vamp);
+                    if (!isDotTick)
+                    {
+                        int cryoRank = attacker.GetAugmentRank(AugmentId.CryoTip);
+                        if (cryoRank > 0) ApplyFrostSlow(Mathf.Min(0.32f, 0.12f * cryoRank), 1.6f);
+                        int emberRank = attacker.GetAugmentRank(AugmentId.EmberTip);
+                        if (emberRank > 0) ApplyBurn(3.5f * emberRank, 2.2f, attacker);
+                    }
                 }
             }
 
@@ -2910,17 +3087,22 @@ namespace CircleRoyale
             }
             else
             {
-                overshieldAbsorb = Mathf.Min(Overshield, amount);
+                int fortRank = GetAugmentRank(AugmentId.FortressShield);
+                float shieldScale = fortRank > 0 ? Mathf.Pow(0.88f, fortRank) : 1f;
+                float scaledForShields = amount * shieldScale;
+
+                overshieldAbsorb = Mathf.Min(Overshield, scaledForShields);
                 Overshield -= overshieldAbsorb;
                 if (Overshield <= 0.01f) { Overshield = 0f; OvershieldTimeLeft = 0f; }
 
-                float remainingAfterOver = amount - overshieldAbsorb;
-                shieldAbsorb = Mathf.Min(Shield, remainingAfterOver);
+                float remainingScaled = scaledForShields - overshieldAbsorb;
+                shieldAbsorb = Mathf.Min(Shield, remainingScaled);
                 Shield -= shieldAbsorb;
 
                 bool anyShieldHit = (overshieldAbsorb + shieldAbsorb) > 0.01f;
                 shieldBroke = anyShieldHit && Overshield <= 0.01f && Shield <= 0.01f;
-                healthDmg = remainingAfterOver - shieldAbsorb;
+                float absorbedEquiv = (overshieldAbsorb + shieldAbsorb) / Mathf.Max(0.01f, shieldScale);
+                healthDmg = Mathf.Max(0f, amount - absorbedEquiv);
                 Health -= healthDmg;
 
                 if (attacker != null && attacker != this)
@@ -3712,6 +3894,66 @@ namespace CircleRoyale
                 _sr.color = c;
             }
             if (t >= 1f) Destroy(gameObject);
+        }
+    }
+
+    public class DropRopeDetachAnim : MonoBehaviour
+    {
+        private Vector3 _startPos;
+        private Vector3 _targetPos;
+        private Vector3 _startScale;
+        private float _startAngle;
+        private float _targetAngle;
+        private float _age;
+        private SpriteRenderer[] _srs;
+        private Color[] _baseColors;
+        private const float FallDuration = 0.42f;
+        private const float FadeDuration = 1.45f;
+
+        public void Initialize(Vector3 currentPos, Vector3 groundPos)
+        {
+            _startPos = currentPos;
+            float dirX = Random.value < 0.5f ? -1f : 1f;
+            float height = transform.localScale.y;
+            _targetPos = groundPos + new Vector3(dirX * (height * 0.32f), -0.10f, 0f);
+            _startScale = transform.localScale;
+            _startAngle = transform.eulerAngles.z;
+            _targetAngle = dirX * Random.Range(68f, 84f);
+            _srs = GetComponentsInChildren<SpriteRenderer>(true);
+            _baseColors = new Color[_srs.Length];
+            for (int i = 0; i < _srs.Length; i++)
+            {
+                _baseColors[i] = _srs[i].color;
+                _srs[i].sortingOrder = 5;
+            }
+        }
+
+        private void Update()
+        {
+            _age += Time.deltaTime;
+            if (_age < FallDuration)
+            {
+                float t = Mathf.Clamp01(_age / FallDuration);
+                float ease = t * t;
+                transform.position = Vector3.Lerp(_startPos, _targetPos, ease);
+                transform.rotation = Quaternion.Euler(0f, 0f, Mathf.LerpAngle(_startAngle, _targetAngle, ease));
+                transform.localScale = new Vector3(_startScale.x, Mathf.Lerp(_startScale.y, _startScale.y * 0.62f, ease), 1f);
+            }
+            else
+            {
+                float fadeT = Mathf.Clamp01((_age - FallDuration) / FadeDuration);
+                transform.position = _targetPos;
+                transform.rotation = Quaternion.Euler(0f, 0f, _targetAngle);
+                for (int i = 0; i < _srs.Length; i++)
+                {
+                    if (_srs[i] == null) continue;
+                    Color c = _baseColors[i];
+                    c.a = _baseColors[i].a * (1f - fadeT);
+                    _srs[i].color = c;
+                }
+                if (fadeT >= 1f)
+                    Destroy(gameObject);
+            }
         }
     }
 }

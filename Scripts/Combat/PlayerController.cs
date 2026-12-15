@@ -24,6 +24,7 @@ namespace CircleRoyale
         private Vector2 _controllerAimDir = Vector2.right;
         private float _lastStickAimTime = -10f;
         private bool _controllerAimInitialized;
+        private bool _lastPromptIsController;
 
         public void AddCameraShake(float amount)
         {
@@ -118,18 +119,18 @@ namespace CircleRoyale
             if (orbitalMapOpen)
                 return;
 
-            // Augment choice (1-3 or Controller LB / D-Pad↓ / RB) takes priority over hotbar switching while picker is open
+            // Augment choice (1-5 or Controller) takes priority over hotbar switching while picker is open
             if (augmentOpen)
             {
                 int hotbarKey = InputAdapter.GetHotbarKeyDown();
-                if (hotbarKey >= 0 && hotbarKey <= 2)
+                if (hotbarKey >= 0 && hotbarKey <= 4)
                 {
                     _entity.ChooseAugmentOption(hotbarKey);
                 }
                 else if (InputAdapter.IsUsingController)
                 {
                     int augPick = InputAdapter.GetAugmentControllerPick();
-                    if (augPick >= 0 && augPick <= 2)
+                    if (augPick >= 0 && augPick <= 4)
                         _entity.ChooseAugmentOption(augPick);
                 }
                 return;
@@ -202,6 +203,7 @@ namespace CircleRoyale
             bool stickActive = rightStick.sqrMagnitude > 0.0004f;
             bool precisionHeld = InputAdapter.GetPrecisionAimHeld();
             bool fireHeld = InputAdapter.GetFireHeld();
+            float ctrlSens = InputAdapter.ControllerSensitivity;
 
             if (stickActive)
                 _lastStickAimTime = Time.time;
@@ -215,48 +217,71 @@ namespace CircleRoyale
 
             float angleToTargetDeg = 999f;
             Vector2 dirToTarget = _controllerAimDir;
-            CharacterEntity assistTarget = allowAssist
-                ? FindControllerAimAssistTarget(_controllerAimDir, wDef, maxConeDeg: 28f, out angleToTargetDeg, out dirToTarget)
-                : null;
+            CharacterEntity assistTarget = null;
+            if (allowAssist)
+            {
+                Vector2 searchDir = stickActive ? rightStick.normalized : _controllerAimDir;
+                assistTarget = FindControllerAimAssistTarget(searchDir, wDef, maxConeDeg: 26f, out angleToTargetDeg, out dirToTarget);
+                if (assistTarget == null && stickActive)
+                {
+                    assistTarget = FindControllerAimAssistTarget(_controllerAimDir, wDef, maxConeDeg: 26f, out angleToTargetDeg, out dirToTarget);
+                }
+            }
             if (assistTarget == null)
             {
                 angleToTargetDeg = 999f;
                 dirToTarget = _controllerAimDir;
             }
 
-            // 1) Sensitivity Slowdown Bubble (makes tracking close to an enemy hitbox feel steady without snapping)
+            // 1) Right-Stick Aim Assist + Sensitivity Slowdown Bubble
             if (stickActive)
             {
                 Vector2 stickDir = rightStick.normalized;
                 float stickMag = Mathf.Clamp01(rightStick.magnitude);
-                float baseTurnDegPerSec = (precisionHeld ? 520f : 860f) * Mathf.Lerp(0.45f, 1.0f, stickMag);
+                Vector2 effectiveStickDir = stickDir;
 
-                if (assistTarget != null && angleToTargetDeg < 16f)
+                if (assistTarget != null)
                 {
-                    float bubbleT = Mathf.Clamp01(angleToTargetDeg / 16f);
+                    float stickErrDeg = Vector2.Angle(stickDir, dirToTarget);
+                    if (stickErrDeg <= 26f)
+                    {
+                        float coneFactor = 1f - Mathf.Pow(Mathf.Clamp01(stickErrDeg / 26f), 1.35f);
+                        float targetDist = Vector2.Distance(transform.position, assistTarget.transform.position);
+                        float distFactor = Mathf.Lerp(1.18f, 0.88f, Mathf.Clamp01(targetDist / 22f));
+                        float basePull = precisionHeld ? 0.62f : (fireHeld ? 0.54f : 0.44f);
+                        float pullRatio = Mathf.Clamp(basePull * coneFactor * distFactor, 0f, 0.74f);
+                        effectiveStickDir = RotateDirectionTowards(stickDir, dirToTarget, stickErrDeg * pullRatio);
+                    }
+                }
+
+                float curAimErr = assistTarget != null ? Vector2.Angle(_controllerAimDir, dirToTarget) : 999f;
+                float baseTurnDegPerSec = (precisionHeld ? 520f : 860f) * ctrlSens * Mathf.Lerp(0.45f, 1.0f, stickMag);
+
+                if (assistTarget != null && curAimErr < 16f)
+                {
+                    float bubbleT = Mathf.Clamp01(curAimErr / 16f);
                     float minFriction = precisionHeld ? 0.36f : 0.48f;
                     baseTurnDegPerSec *= Mathf.Lerp(minFriction, 1.0f, bubbleT);
                 }
 
-                _controllerAimDir = RotateDirectionTowards(_controllerAimDir, stickDir, baseTurnDegPerSec * Time.deltaTime);
+                _controllerAimDir = RotateDirectionTowards(_controllerAimDir, effectiveStickDir, baseTurnDegPerSec * Time.deltaTime);
             }
             else if (!precisionHeld && !fireHeld && Time.time - _lastStickAimTime > 0.65f && moveInput.sqrMagnitude > 0.16f)
             {
                 // Natural movement follow only when thumbstick has been idle and player is moving
-                _controllerAimDir = RotateDirectionTowards(_controllerAimDir, moveInput.normalized, 360f * Time.deltaTime);
+                _controllerAimDir = RotateDirectionTowards(_controllerAimDir, moveInput.normalized, 360f * Mathf.Lerp(0.75f, 1.25f, (ctrlSens - 0.3f) / 2.2f) * Time.deltaTime);
             }
 
-            // 2) Gentle Fortnite-style Rotational Magnetism (only while actively aiming, holding LT, or firing — weaker than mobile)
-            if (assistTarget != null && (stickActive || precisionHeld || fireHeld))
+            // 2) Rotational Sticky Tracking when LT/Fire engaged (or trailing an enemy)
+            if (assistTarget != null && (precisionHeld || fireHeld))
             {
                 float curAngle = Vector2.Angle(_controllerAimDir, dirToTarget);
-                if (curAngle > 0.85f && curAngle <= 28f)
+                if (curAngle > 0.6f && curAngle <= 26f)
                 {
-                    // Fade out near dead-center (<1.5°) and near outer cone edge (28°), peak around 3°–15°
-                    float centerFade = Mathf.Clamp01((curAngle - 0.85f) / 2.2f);
-                    float edgeFade = 1f - Mathf.Pow(Mathf.Clamp01(curAngle / 28f), 1.45f);
-                    float engageBoost = precisionHeld ? 1.45f : (fireHeld ? 1.25f : 1.0f);
-                    float maxMagnetDegPerSec = 38f * engageBoost * centerFade * edgeFade;
+                    float centerFade = Mathf.Clamp01((curAngle - 0.6f) / 2.0f);
+                    float edgeFade = 1f - Mathf.Pow(Mathf.Clamp01(curAngle / 26f), 1.45f);
+                    float engageBoost = precisionHeld ? 1.50f : 1.25f;
+                    float maxMagnetDegPerSec = (stickActive ? 28f : 44f) * engageBoost * centerFade * edgeFade;
                     _controllerAimDir = RotateDirectionTowards(_controllerAimDir, dirToTarget, maxMagnetDegPerSec * Time.deltaTime);
                 }
             }
@@ -402,6 +427,12 @@ namespace CircleRoyale
                 }
             }
 
+            if (InputAdapter.IsUsingController != _lastPromptIsController)
+            {
+                _lastPromptIsController = InputAdapter.IsUsingController;
+                _scanTimer = 0f;
+            }
+
             _scanTimer -= Time.deltaTime;
             if (_scanTimer > 0f) return;
             _scanTimer = 0.08f;
@@ -493,7 +524,7 @@ namespace CircleRoyale
         private static string FormatInteractPrompt(string raw)
         {
             if (string.IsNullOrEmpty(raw) || !InputAdapter.IsUsingController) return raw;
-            return raw.Replace("[E halten]", "[A halten]").Replace("[E]", "[A]");
+            return raw.Replace("[E halten]", "[B halten]").Replace("[E]", "[B]");
         }
 
         private void TryInteract()

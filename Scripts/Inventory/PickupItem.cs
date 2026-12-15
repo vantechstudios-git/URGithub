@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace CircleRoyale
@@ -11,6 +12,8 @@ namespace CircleRoyale
 
     public class PickupItem : MonoBehaviour
     {
+        public static readonly List<PickupItem> ActivePickups = new List<PickupItem>(64);
+
         public PickupKind kind;
         public string itemId;
         public ItemRarity rarity;
@@ -20,9 +23,21 @@ namespace CircleRoyale
         private SpriteRenderer _iconSr;
         private SpriteRenderer _glowSr;
         private SpriteRenderer _auraRingSr;
+        private SpriteRenderer _relicSecondaryGlowSr;
         private float _baseGlowScale = 1.4f;
         private float _baseRingScale = 1.15f;
         private float _pulsePhase;
+
+        private void Awake()
+        {
+            if (!ActivePickups.Contains(this))
+                ActivePickups.Add(this);
+        }
+
+        private void OnDestroy()
+        {
+            ActivePickups.Remove(this);
+        }
 
         public static PickupItem SpawnWeapon(Vector2 pos, WeaponDefinition def, ItemRarity rarity, int ammoOrCount)
         {
@@ -31,9 +46,9 @@ namespace CircleRoyale
             var p = go.AddComponent<PickupItem>();
             p.kind = PickupKind.Weapon;
             p.itemId = def.id;
-            p.rarity = rarity;
+            p.rarity = def.isRelic ? ItemRarity.Relic : rarity;
             p.amount = ammoOrCount;
-            p.BuildVisuals(ProceduralAssetFactory.GetDetailedWeaponSprite(def.category, def), RarityUtility.GetColor(rarity), 1.05f);
+            p.BuildVisuals(ProceduralAssetFactory.GetDetailedWeaponSprite(def.category, def), RarityUtility.GetColor(p.rarity), def.isRelic ? 1.14f : 1.05f);
             return p;
         }
 
@@ -83,9 +98,9 @@ namespace CircleRoyale
             float rarityBoost = kind == PickupKind.Ammo ? 0f : (int)rarity * 0.10f;
             _baseGlowScale = (kind == PickupKind.Weapon ? 1.28f : 1.12f) + rarityBoost;
             _baseRingScale = _baseGlowScale * 0.62f;
-            float glowAlpha = kind == PickupKind.Ammo ? 0.34f : Mathf.Clamp(0.32f + (int)rarity * 0.08f, 0.32f, 0.78f);
+            float glowAlpha = kind == PickupKind.Ammo ? 0.34f : Mathf.Clamp(0.32f + (int)rarity * 0.08f, 0.32f, 0.86f);
 
-            // Soft outer radial aura (no noisy rings)
+            // Soft outer radial aura
             GameObject glow = new GameObject("Glow");
             glow.transform.SetParent(transform);
             glow.transform.localPosition = Vector3.zero;
@@ -94,10 +109,12 @@ namespace CircleRoyale
             _glowSr.sprite = ProceduralAssetFactory.SoftGlowSprite;
             _glowSr.color = rarity == ItemRarity.Legendary
                 ? new Color(1f, 1f, 1f, 0.88f)
-                : new Color(accent.r, accent.g, accent.b, glowAlpha);
+                : (rarity == ItemRarity.Relic
+                    ? new Color(1.0f, 0.56f, 0.08f, 0.92f)
+                    : new Color(accent.r, accent.g, accent.b, glowAlpha));
             _glowSr.sortingOrder = -3;
 
-            // Crisp inner core glow behind the item silhouette (pitch-black core for Legendary)
+            // Crisp inner core glow behind the item silhouette
             if (kind != PickupKind.Ammo && rarity >= ItemRarity.Uncommon)
             {
                 GameObject core = new GameObject("RarityCoreGlow");
@@ -109,6 +126,23 @@ namespace CircleRoyale
                 {
                     _auraRingSr.sprite = ProceduralAssetFactory.CircleSprite;
                     _auraRingSr.color = new Color(0.02f, 0.02f, 0.03f, 0.90f);
+                }
+                else if (rarity == ItemRarity.Relic)
+                {
+                    // Purple & yellow radiant solar halo
+                    _auraRingSr.sprite = ProceduralAssetFactory.RelicAuraSprite;
+                    _auraRingSr.color = Color.white;
+                    _baseRingScale = _baseGlowScale * 0.84f;
+                    core.transform.localScale = new Vector3(_baseRingScale, _baseRingScale, 1f);
+
+                    GameObject sec = new GameObject("RelicPurpleGlow");
+                    sec.transform.SetParent(transform);
+                    sec.transform.localPosition = Vector3.zero;
+                    sec.transform.localScale = new Vector3(_baseGlowScale * 1.18f, _baseGlowScale * 1.18f, 1f);
+                    _relicSecondaryGlowSr = sec.AddComponent<SpriteRenderer>();
+                    _relicSecondaryGlowSr.sprite = ProceduralAssetFactory.SoftGlowSprite;
+                    _relicSecondaryGlowSr.color = new Color(0.74f, 0.26f, 1.0f, 0.54f);
+                    _relicSecondaryGlowSr.sortingOrder = -4;
                 }
                 else
                 {
@@ -122,18 +156,20 @@ namespace CircleRoyale
                 _auraRingSr.sortingOrder = -2;
             }
 
-            // Sleek rarity underline bar for Rare+ items instead of distracting circles
+            // Sleek rarity underline bar for Rare+ items
             if (kind != PickupKind.Ammo && rarity >= ItemRarity.Rare)
             {
                 GameObject bar = new GameObject("RarityUnderline");
                 bar.transform.SetParent(transform);
                 bar.transform.localPosition = new Vector3(0f, -0.34f, 0f);
-                bar.transform.localScale = new Vector3(0.76f, 0.09f, 1f);
+                bar.transform.localScale = new Vector3(rarity == ItemRarity.Relic ? 0.88f : 0.76f, rarity == ItemRarity.Relic ? 0.11f : 0.09f, 1f);
                 var bsr = bar.AddComponent<SpriteRenderer>();
-                bsr.sprite = rarity == ItemRarity.Legendary
-                    ? ProceduralAssetFactory.BlackWhiteBarSprite
-                    : ProceduralAssetFactory.SquareSprite;
-                bsr.color = rarity == ItemRarity.Legendary ? Color.white : new Color(accent.r, accent.g, accent.b, 0.95f);
+                bsr.sprite = rarity == ItemRarity.Relic
+                    ? ProceduralAssetFactory.RelicBarSprite
+                    : (rarity == ItemRarity.Legendary ? ProceduralAssetFactory.BlackWhiteBarSprite : ProceduralAssetFactory.SquareSprite);
+                bsr.color = (rarity == ItemRarity.Legendary || rarity == ItemRarity.Relic)
+                    ? Color.white
+                    : new Color(accent.r, accent.g, accent.b, 0.95f);
                 bsr.sortingOrder = -1;
             }
 
@@ -175,7 +211,17 @@ namespace CircleRoyale
             if (_glowSr != null)
                 _glowSr.transform.localScale = new Vector3(_baseGlowScale * pulse, _baseGlowScale * pulse, 1f);
             if (_auraRingSr != null)
+            {
                 _auraRingSr.transform.localScale = new Vector3(_baseRingScale * pulse, _baseRingScale * pulse, 1f);
+                if (rarity == ItemRarity.Relic)
+                    _auraRingSr.transform.Rotate(0f, 0f, 38f * 0.04f);
+            }
+            if (_relicSecondaryGlowSr != null)
+            {
+                float p2 = 0.5f + 0.5f * Mathf.Sin(Time.time * 5.6f + _pulsePhase);
+                _relicSecondaryGlowSr.color = Color.Lerp(new Color(0.74f, 0.24f, 1.0f, 0.50f), new Color(1.0f, 0.90f, 0.20f, 0.62f), p2);
+                _relicSecondaryGlowSr.transform.localScale = new Vector3(_baseGlowScale * 1.18f * pulse, _baseGlowScale * 1.18f * pulse, 1f);
+            }
         }
 
         public string GetPromptLabel()
@@ -213,9 +259,13 @@ namespace CircleRoyale
             if (picker == null || !picker.IsAlive) return false;
             var inv = picker.Inventory;
 
+            int scavRank = picker.GetAugmentRank(AugmentId.Scavenger);
+            float scavMult = 1f + 0.30f * scavRank;
+
             if (kind == PickupKind.Ammo)
             {
-                inv.AddAmmo(ammoType, amount);
+                int gained = scavRank > 0 ? Mathf.CeilToInt(amount * scavMult) : amount;
+                inv.AddAmmo(ammoType, gained);
                 if (picker.IsHumanPlayer) picker.PlayLocalSound("ammo_pickup");
                 SyncClaimAndDestroy(picker);
                 return true;
@@ -228,8 +278,9 @@ namespace CircleRoyale
                     // Also grant a small starter ammo pack on weapon pickup if player has low reserve
                     if (def != null && def.ammoType != AmmoType.None && def.ammoType != AmmoType.Consumable)
                     {
-                        if (inv.GetAmmoReserve(def.ammoType) < def.magazineSize)
-                            inv.AddAmmo(def.ammoType, def.magazineSize);
+                        int starterPack = scavRank > 0 ? Mathf.CeilToInt(def.magazineSize * scavMult) : def.magazineSize;
+                        if (inv.GetAmmoReserve(def.ammoType) < starterPack)
+                            inv.AddAmmo(def.ammoType, starterPack);
                     }
                     picker.PlayLocalSound("pickup");
                     SyncClaimAndDestroy(picker);

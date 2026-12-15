@@ -583,6 +583,8 @@ namespace CircleRoyale
         private Transform _hinge;
         private Collider2D _solidCol;
         private GameObject _promptBadge;
+        private TextMesh _promptTextMesh;
+        private bool _lastPromptController;
         private Coroutine _swingRoutine;
 
         public void Init(Transform hinge, Collider2D solidCol, GameObject promptBadge = null)
@@ -590,6 +592,21 @@ namespace CircleRoyale
             _hinge = hinge;
             _solidCol = solidCol;
             _promptBadge = promptBadge;
+            _promptTextMesh = promptBadge != null ? promptBadge.GetComponent<TextMesh>() : null;
+            _lastPromptController = InputAdapter.IsUsingController;
+            if (_promptTextMesh != null)
+                _promptTextMesh.text = _lastPromptController ? "[B]" : "[E]";
+        }
+
+        private void Update()
+        {
+            if (IsOpen || _promptTextMesh == null) return;
+            bool isCtrl = InputAdapter.IsUsingController;
+            if (isCtrl != _lastPromptController)
+            {
+                _lastPromptController = isCtrl;
+                _promptTextMesh.text = isCtrl ? "[B]" : "[E]";
+            }
         }
 
         public string GetPromptLabel() => IsOpen ? "[E] Tür schließen" : "[E] Tür öffnen";

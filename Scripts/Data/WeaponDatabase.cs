@@ -94,12 +94,14 @@ namespace CircleRoyale
         public WeaponDefinition GetRandomWeapon(bool allowHighTier = true, bool allowMelee = true)
         {
             if (weapons.Count == 0) PopulateDefaults();
-            WeaponDefinition Pick(bool checkHighTier, bool checkMelee)
+            WeaponDefinition Pick(bool checkHighTier, bool checkMelee, bool includeRelics)
             {
                 float total = 0f;
                 foreach (var w in weapons)
                 {
                     if (w == null || !ItemCustomizationSystem.IsWeaponEnabled(w.id)) continue;
+                    if (!includeRelics && w.isRelic) continue;
+                    if (w.isRelic && IsRelicWeaponInMatch(w.id)) continue;
                     if (!checkMelee && w.category == WeaponCategory.Melee) continue;
                     if (!checkHighTier && (w.category == WeaponCategory.Minigun || w.category == WeaponCategory.RocketLauncher || w.category == WeaponCategory.SniperRifle || w.category == WeaponCategory.Flamethrower))
                         continue;
@@ -113,6 +115,8 @@ namespace CircleRoyale
                 foreach (var w in weapons)
                 {
                     if (w == null || !ItemCustomizationSystem.IsWeaponEnabled(w.id)) continue;
+                    if (!includeRelics && w.isRelic) continue;
+                    if (w.isRelic && IsRelicWeaponInMatch(w.id)) continue;
                     if (!checkMelee && w.category == WeaponCategory.Melee) continue;
                     if (!checkHighTier && (w.category == WeaponCategory.Minigun || w.category == WeaponCategory.RocketLauncher || w.category == WeaponCategory.SniperRifle || w.category == WeaponCategory.Flamethrower))
                         continue;
@@ -123,10 +127,90 @@ namespace CircleRoyale
                 return lastMatch;
             }
 
-            var picked = Pick(allowHighTier, allowMelee);
-            if (picked == null && !allowHighTier) picked = Pick(true, allowMelee);
-            if (picked == null && !allowMelee) picked = Pick(true, true);
+            var picked = Pick(allowHighTier, allowMelee, includeRelics: false);
+            if (picked == null && !allowHighTier) picked = Pick(true, allowMelee, includeRelics: false);
+            if (picked == null && !allowMelee) picked = Pick(true, true, includeRelics: false);
+            if (picked == null) picked = Pick(true, true, includeRelics: true);
             return picked;
+        }
+
+        public bool IsRelicWeaponInMatch(string weaponId)
+        {
+            if (string.IsNullOrEmpty(weaponId)) return false;
+
+            if (GameManager.Instance != null)
+            {
+                var all = GameManager.Instance.AllCombatants;
+                for (int i = 0; i < all.Count; i++)
+                {
+                    var c = all[i];
+                    if (c == null || !c.IsAlive || c.Inventory == null) continue;
+                    var slots = c.Inventory.Slots;
+                    for (int s = 0; s < slots.Length; s++)
+                    {
+                        var sl = slots[s];
+                        if (!sl.IsEmpty && sl.itemType == SlotItemType.Weapon && sl.itemId == weaponId)
+                            return true;
+                    }
+                }
+            }
+
+            var pickups = PickupItem.ActivePickups;
+            for (int i = 0; i < pickups.Count; i++)
+            {
+                var p = pickups[i];
+                if (p == null) continue;
+                if (p.Type == PickupType.Weapon && p.Weapon != null && p.Weapon.id == weaponId)
+                    return true;
+            }
+            return false;
+        }
+
+        public WeaponDefinition GetAvailableRelicWeapon(bool allowMelee = true)
+        {
+            if (weapons.Count == 0) PopulateDefaults();
+            float total = 0f;
+            for (int i = 0; i < weapons.Count; i++)
+            {
+                var w = weapons[i];
+                if (w == null || !w.isRelic || !ItemCustomizationSystem.IsWeaponEnabled(w.id)) continue;
+                if (!allowMelee && w.category == WeaponCategory.Melee) continue;
+                if (IsRelicWeaponInMatch(w.id)) continue;
+                total += Mathf.Max(0.05f, w.dropWeight);
+            }
+            if (total <= 0f) return null;
+
+            float roll = Random.Range(0f, total);
+            float acc = 0f;
+            WeaponDefinition last = null;
+            for (int i = 0; i < weapons.Count; i++)
+            {
+                var w = weapons[i];
+                if (w == null || !w.isRelic || !ItemCustomizationSystem.IsWeaponEnabled(w.id)) continue;
+                if (!allowMelee && w.category == WeaponCategory.Melee) continue;
+                if (IsRelicWeaponInMatch(w.id)) continue;
+                last = w;
+                acc += Mathf.Max(0.05f, w.dropWeight);
+                if (roll <= acc) return w;
+            }
+            return last;
+        }
+
+        public bool RollLootWeaponAndRarity(bool isChest, bool isSupplyDrop, bool allowHighTier, bool allowMelee, out WeaponDefinition weapon, out ItemRarity rarity)
+        {
+            rarity = isSupplyDrop ? RollHighTierRarity(allowRelic: true) : RollRarity(isChest, allowRelic: true);
+            if (rarity == ItemRarity.Relic)
+            {
+                weapon = GetAvailableRelicWeapon(allowMelee);
+                if (weapon != null) return true;
+                // All 7 unique relics already present in this match (or disabled): reroll standard tier
+                rarity = isSupplyDrop ? RollHighTierRarity(allowRelic: false) : RollRarity(isChest, allowRelic: false);
+            }
+
+            weapon = GetRandomWeapon(allowHighTier, allowMelee);
+            if (weapon != null && weapon.isRelic)
+                rarity = ItemRarity.Relic;
+            return weapon != null;
         }
 
         public WeaponDefinition GetRandomFfaStarterWeapon()
@@ -135,7 +219,7 @@ namespace CircleRoyale
             float total = 0f;
             foreach (var w in weapons)
             {
-                if (w == null || !ItemCustomizationSystem.IsWeaponEnabled(w.id)) continue;
+                if (w == null || w.isRelic || !ItemCustomizationSystem.IsWeaponEnabled(w.id)) continue;
                 if (w.category == WeaponCategory.Melee || w.category == WeaponCategory.Grenade || w.category == WeaponCategory.Placeable)
                     continue;
                 total += Mathf.Max(0.05f, w.dropWeight);
@@ -147,7 +231,7 @@ namespace CircleRoyale
             WeaponDefinition lastMatch = null;
             foreach (var w in weapons)
             {
-                if (w == null || !ItemCustomizationSystem.IsWeaponEnabled(w.id)) continue;
+                if (w == null || w.isRelic || !ItemCustomizationSystem.IsWeaponEnabled(w.id)) continue;
                 if (w.category == WeaponCategory.Melee || w.category == WeaponCategory.Grenade || w.category == WeaponCategory.Placeable)
                     continue;
                 lastMatch = w;
@@ -174,6 +258,7 @@ namespace CircleRoyale
 
         private static readonly ItemRarity[] RarityOrderDesc =
         {
+            ItemRarity.Relic,
             ItemRarity.Legendary,
             ItemRarity.Epic,
             ItemRarity.Mythic,
@@ -183,15 +268,16 @@ namespace CircleRoyale
             ItemRarity.Common
         };
 
-        private static readonly float[] ChestRarityWeights = { 0.05f, 0.08f, 0.12f, 0.18f, 0.22f, 0.23f, 0.12f };
-        private static readonly float[] FloorRarityWeights = { 0.005f, 0.015f, 0.035f, 0.075f, 0.150f, 0.270f, 0.450f };
+        private static readonly float[] ChestRarityWeights = { 0.028f, 0.048f, 0.080f, 0.118f, 0.176f, 0.215f, 0.220f, 0.115f };
+        private static readonly float[] FloorRarityWeights = { 0.004f, 0.006f, 0.015f, 0.035f, 0.075f, 0.150f, 0.270f, 0.445f };
 
-        public static ItemRarity RollRarity(bool isChest)
+        public static ItemRarity RollRarity(bool isChest, bool allowRelic = true)
         {
             float[] weights = isChest ? ChestRarityWeights : FloorRarityWeights;
             float total = 0f;
             for (int i = 0; i < RarityOrderDesc.Length; i++)
             {
+                if (!allowRelic && RarityOrderDesc[i] == ItemRarity.Relic) continue;
                 if (ItemCustomizationSystem.IsRarityEnabled(RarityOrderDesc[i]))
                     total += weights[i];
             }
@@ -203,6 +289,7 @@ namespace CircleRoyale
             ItemRarity lastEnabled = ItemCustomizationSystem.GetLowestEnabledRarity();
             for (int i = 0; i < RarityOrderDesc.Length; i++)
             {
+                if (!allowRelic && RarityOrderDesc[i] == ItemRarity.Relic) continue;
                 if (!ItemCustomizationSystem.IsRarityEnabled(RarityOrderDesc[i])) continue;
                 lastEnabled = RarityOrderDesc[i];
                 acc += weights[i];
@@ -211,14 +298,17 @@ namespace CircleRoyale
             return lastEnabled;
         }
 
-        public static ItemRarity RollHighTierRarity()
+        public static ItemRarity RollHighTierRarity(bool allowRelic = true)
         {
+            bool rel = allowRelic && ItemCustomizationSystem.IsRarityEnabled(ItemRarity.Relic);
             bool leg = ItemCustomizationSystem.IsRarityEnabled(ItemRarity.Legendary);
             bool epi = ItemCustomizationSystem.IsRarityEnabled(ItemRarity.Epic);
+            if (rel && Random.value < (leg || epi ? 0.18f : 1f))
+                return ItemRarity.Relic;
             if (leg && epi) return Random.value < 0.45f ? ItemRarity.Legendary : ItemRarity.Epic;
             if (leg) return ItemRarity.Legendary;
             if (epi) return ItemRarity.Epic;
-            return ItemCustomizationSystem.GetHighestEnabledRarity();
+            return ItemCustomizationSystem.GetHighestEnabledRarity(includeRelic: allowRelic);
         }
 
         public static ItemRarity RollPreferredRarity(ItemRarity primary, float primaryChance, ItemRarity secondary, bool fallbackChest)
@@ -228,7 +318,7 @@ namespace CircleRoyale
             if (enA && enB) return Random.value < primaryChance ? primary : secondary;
             if (enA) return primary;
             if (enB) return secondary;
-            return RollRarity(fallbackChest);
+            return RollRarity(fallbackChest, allowRelic: false);
         }
 
         [ContextMenu("Populate Balanced Default Weapons & Heals")]
@@ -876,14 +966,14 @@ namespace CircleRoyale
                 bodyColor = new Color(0.88f, 0.34f, 0.10f), barrelLength = 0.86f, barrelWidth = 0.22f
             });
 
-            // 13. Raketenwerfer
+            // 13. Raketenwerfer (kein Splash-/Distanz-Dropoff, dafür fair balancierter Grundschaden)
             weapons.Add(new WeaponDefinition
             {
                 id = "rl_rpg7", displayName = "RPG-7", category = WeaponCategory.RocketLauncher,
                 fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.Explosive,
-                baseDamage = 72f, fireRate = 0.7f, magazineSize = 1, reloadTime = 2.8f,
-                projectileSpeed = 24f, range = 34f, spreadDegrees = 1.0f, explosionRadius = 4.8f,
-                structureDamageMultiplier = 3.5f, knockbackForce = 8.0f,
+                baseDamage = 58f, fireRate = 0.72f, magazineSize = 1, reloadTime = 2.75f,
+                projectileSpeed = 25f, range = 34f, spreadDegrees = 1.0f, explosionRadius = 4.5f,
+                structureDamageMultiplier = 3.5f, knockbackForce = 7.5f,
                 moveSpeedMultiplier = 0.86f, noiseRadius = 42f, botPreferredMinRange = 8f, botPreferredMaxRange = 24f, dropWeight = 0.35f,
                 bodyColor = new Color(0.34f, 0.38f, 0.26f), barrelLength = 0.98f, barrelWidth = 0.22f
             });
@@ -891,9 +981,9 @@ namespace CircleRoyale
             {
                 id = "rl_at4", displayName = "AT4 High-Velocity", category = WeaponCategory.RocketLauncher,
                 fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.Explosive,
-                baseDamage = 65f, fireRate = 0.85f, magazineSize = 1, reloadTime = 2.4f,
-                projectileSpeed = 32f, range = 38f, spreadDegrees = 0.6f, explosionRadius = 4.0f,
-                structureDamageMultiplier = 3.2f, knockbackForce = 6.5f,
+                baseDamage = 54f, fireRate = 0.85f, magazineSize = 1, reloadTime = 2.35f,
+                projectileSpeed = 34f, range = 38f, spreadDegrees = 0.6f, explosionRadius = 4.0f,
+                structureDamageMultiplier = 3.2f, knockbackForce = 6.2f,
                 moveSpeedMultiplier = 0.88f, noiseRadius = 40f, botPreferredMinRange = 9f, botPreferredMaxRange = 28f, dropWeight = 0.30f,
                 bodyColor = new Color(0.28f, 0.34f, 0.24f), barrelLength = 0.96f, barrelWidth = 0.20f
             });
@@ -902,9 +992,9 @@ namespace CircleRoyale
                 id = "rl_swarm", displayName = "Schwarm-Werfer", category = WeaponCategory.RocketLauncher,
                 fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.Explosive,
                 specialEffect = WeaponSpecialEffect.Homing, specialPower = 1f,
-                baseDamage = 28f, pelletsPerShot = 3, fireRate = 0.65f, magazineSize = 3, reloadTime = 3.2f,
-                projectileSpeed = 23f, range = 34f, spreadDegrees = 14.0f, explosionRadius = 2.8f,
-                structureDamageMultiplier = 2.2f, knockbackForce = 4.0f,
+                baseDamage = 21f, pelletsPerShot = 3, fireRate = 0.68f, magazineSize = 3, reloadTime = 3.1f,
+                projectileSpeed = 23f, range = 34f, spreadDegrees = 14.0f, explosionRadius = 2.9f,
+                structureDamageMultiplier = 2.2f, knockbackForce = 3.8f,
                 moveSpeedMultiplier = 0.86f, noiseRadius = 40f, botPreferredMinRange = 9f, botPreferredMaxRange = 26f, dropWeight = 0.24f,
                 bodyColor = new Color(0.32f, 0.36f, 0.44f), accentColor = new Color(0.98f, 0.72f, 0.22f),
                 barrelLength = 0.94f, barrelWidth = 0.24f
@@ -914,9 +1004,9 @@ namespace CircleRoyale
                 id = "rl_cryo", displayName = "Frostnova-Werfer", category = WeaponCategory.RocketLauncher,
                 fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.Explosive,
                 specialEffect = WeaponSpecialEffect.FrostSlow, specialPower = 0.48f,
-                baseDamage = 58f, fireRate = 0.75f, magazineSize = 1, reloadTime = 2.6f,
-                projectileSpeed = 26f, range = 35f, spreadDegrees = 0.8f, explosionRadius = 5.2f,
-                structureDamageMultiplier = 2.4f, knockbackForce = 5.5f,
+                baseDamage = 48f, fireRate = 0.78f, magazineSize = 1, reloadTime = 2.55f,
+                projectileSpeed = 26f, range = 35f, spreadDegrees = 0.8f, explosionRadius = 5.0f,
+                structureDamageMultiplier = 2.4f, knockbackForce = 5.0f,
                 moveSpeedMultiplier = 0.87f, noiseRadius = 38f, botPreferredMinRange = 9f, botPreferredMaxRange = 25f, dropWeight = 0.24f,
                 bodyColor = new Color(0.28f, 0.56f, 0.74f), accentColor = new Color(0.55f, 0.95f, 1.0f),
                 barrelLength = 0.96f, barrelWidth = 0.21f
@@ -1076,6 +1166,99 @@ namespace CircleRoyale
                 moveSpeedMultiplier = 0.98f, noiseRadius = 11f, botPreferredMinRange = 2f, botPreferredMaxRange = 25f, dropWeight = 0.40f,
                 bodyColor = new Color(0.26f, 0.68f, 0.92f), accentColor = new Color(0.75f, 0.96f, 1.0f),
                 barrelLength = 0.34f, barrelWidth = 0.44f
+            });
+
+            // 17. Reliktwaffen (maximal 1 Exemplar pro Waffe gleichzeitig in jeder Runde)
+            weapons.Add(new WeaponDefinition
+            {
+                id = "relic_sunsniper", displayName = "Helios-Sonnenlanze", category = WeaponCategory.SniperRifle,
+                fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.Heavy,
+                specialEffect = WeaponSpecialEffect.PiercingLaser, pierceCount = 4, specialPower = 8f,
+                isRelic = true, pierceWalls = true,
+                baseDamage = 64f, fireRate = 0.68f, magazineSize = 4, reloadTime = 2.4f,
+                projectileSpeed = 96f, range = 50f, spreadDegrees = 0f, structureDamageMultiplier = 2.2f,
+                knockbackForce = 4.5f, moveSpeedMultiplier = 0.91f, noiseRadius = 40f,
+                botPreferredMinRange = 12f, botPreferredMaxRange = 46f, dropWeight = 1.0f,
+                bodyColor = new Color(1.00f, 0.56f, 0.08f), accentColor = new Color(1.00f, 0.90f, 0.24f),
+                barrelLength = 1.18f, barrelWidth = 0.16f
+            });
+            weapons.Add(new WeaponDefinition
+            {
+                id = "relic_blackhole", displayName = "Singularitäts-Werfer", category = WeaponCategory.RocketLauncher,
+                fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.Explosive,
+                specialEffect = WeaponSpecialEffect.GravityVortex, specialPower = 6.8f,
+                isRelic = true,
+                baseDamage = 52f, fireRate = 0.72f, magazineSize = 2, reloadTime = 2.7f,
+                projectileSpeed = 27f, range = 36f, spreadDegrees = 0.5f, explosionRadius = 5.4f,
+                structureDamageMultiplier = 3.2f, knockbackForce = -4.5f,
+                moveSpeedMultiplier = 0.87f, noiseRadius = 40f, botPreferredMinRange = 9f, botPreferredMaxRange = 28f, dropWeight = 1.0f,
+                bodyColor = new Color(1.00f, 0.52f, 0.08f), accentColor = new Color(0.68f, 0.25f, 1.00f),
+                barrelLength = 1.00f, barrelWidth = 0.24f
+            });
+            weapons.Add(new WeaponDefinition
+            {
+                id = "relic_chronoar", displayName = "Chrono-Pulsar", category = WeaponCategory.AssaultRifle,
+                fireMode = WeaponFireMode.FullAuto, ammoType = AmmoType.Medium,
+                specialEffect = WeaponSpecialEffect.ChronoSurge, specialPower = 0.45f,
+                isRelic = true,
+                baseDamage = 15.5f, fireRate = 8.4f, magazineSize = 34, reloadTime = 1.65f,
+                projectileSpeed = 52f, range = 31f, spreadDegrees = 1.4f, structureDamageMultiplier = 1.2f,
+                knockbackForce = 1.0f, moveSpeedMultiplier = 1.04f, noiseRadius = 26f,
+                botPreferredMinRange = 4f, botPreferredMaxRange = 26f, dropWeight = 1.0f,
+                bodyColor = new Color(1.00f, 0.58f, 0.10f), accentColor = new Color(1.00f, 0.90f, 0.24f),
+                barrelLength = 0.84f, barrelWidth = 0.15f
+            });
+            weapons.Add(new WeaponDefinition
+            {
+                id = "relic_hydraprism", displayName = "Hydra-Prisma", category = WeaponCategory.Shotgun,
+                fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.Shells,
+                specialEffect = WeaponSpecialEffect.Ricochet, specialPower = 3f,
+                isRelic = true,
+                baseDamage = 6.2f, pelletsPerShot = 8, fireRate = 1.45f, magazineSize = 7, reloadTime = 2.1f,
+                projectileSpeed = 44f, range = 19f, spreadDegrees = 8.5f, structureDamageMultiplier = 1.4f,
+                knockbackForce = 2.4f, moveSpeedMultiplier = 0.98f, noiseRadius = 31f,
+                botPreferredMinRange = 1f, botPreferredMaxRange = 11f, dropWeight = 1.0f,
+                bodyColor = new Color(1.00f, 0.54f, 0.08f), accentColor = new Color(0.70f, 0.28f, 1.00f),
+                barrelLength = 0.78f, barrelWidth = 0.20f
+            });
+            weapons.Add(new WeaponDefinition
+            {
+                id = "relic_tempest", displayName = "Sturmkrone-Rail", category = WeaponCategory.DMR,
+                fireMode = WeaponFireMode.SemiAuto, ammoType = AmmoType.Medium,
+                specialEffect = WeaponSpecialEffect.ChainLightning, specialPower = 3f,
+                isRelic = true,
+                baseDamage = 28f, fireRate = 3.1f, magazineSize = 14, reloadTime = 1.9f,
+                projectileSpeed = 62f, range = 37f, spreadDegrees = 0.8f, structureDamageMultiplier = 1.5f,
+                knockbackForce = 2.0f, moveSpeedMultiplier = 0.96f, noiseRadius = 30f,
+                botPreferredMinRange = 8f, botPreferredMaxRange = 32f, dropWeight = 1.0f,
+                bodyColor = new Color(1.00f, 0.56f, 0.08f), accentColor = new Color(1.00f, 0.88f, 0.24f),
+                barrelLength = 0.96f, barrelWidth = 0.15f
+            });
+            weapons.Add(new WeaponDefinition
+            {
+                id = "relic_phoenixlmg", displayName = "Phönix-Asche MG", category = WeaponCategory.LMG,
+                fireMode = WeaponFireMode.FullAuto, ammoType = AmmoType.Medium,
+                specialEffect = WeaponSpecialEffect.Burn, specialPower = 9f,
+                isRelic = true,
+                baseDamage = 12.0f, fireRate = 10.5f, magazineSize = 85, reloadTime = 3.1f,
+                projectileSpeed = 44f, range = 29f, spreadDegrees = 4.2f, structureDamageMultiplier = 1.5f,
+                knockbackForce = 0.9f, moveSpeedMultiplier = 0.91f, noiseRadius = 33f,
+                botPreferredMinRange = 4f, botPreferredMaxRange = 23f, dropWeight = 1.0f,
+                bodyColor = new Color(1.00f, 0.50f, 0.06f), accentColor = new Color(1.00f, 0.86f, 0.20f),
+                barrelLength = 0.92f, barrelWidth = 0.20f
+            });
+            weapons.Add(new WeaponDefinition
+            {
+                id = "relic_voidkatana", displayName = "Sonnenfinsternis-Klinge", category = WeaponCategory.Melee,
+                fireMode = WeaponFireMode.MeleeSwing, ammoType = AmmoType.None,
+                specialEffect = WeaponSpecialEffect.PiercingLaser, pierceCount = 3,
+                isRelic = true, pierceWalls = true,
+                baseDamage = 38f, fireRate = 1.75f, magazineSize = 1, reloadTime = 0.1f,
+                projectileSpeed = 28f, range = 3.1f, meleeArcDegrees = 135f, structureDamageMultiplier = 3.2f,
+                knockbackForce = 4.2f, moveSpeedMultiplier = 1.14f, noiseRadius = 10f,
+                botPreferredMinRange = 0.6f, botPreferredMaxRange = 9.0f, dropWeight = 1.0f,
+                bodyColor = new Color(1.00f, 0.56f, 0.08f), accentColor = new Color(0.72f, 0.26f, 1.00f),
+                barrelLength = 0.96f, barrelWidth = 0.12f
             });
 
             // Heal & Shield Items (100/100 system + temporary Overshield)

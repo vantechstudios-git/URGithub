@@ -490,10 +490,10 @@ namespace CircleRoyale
                 }
                 UI.ShowGameplay(LocalPlayer);
                 UI.PushKillFeed(IsDominationMode
-                    ? $"ZONENKONTROLLE (A / B / C) — Erobere Zonen bis {DominationScoreTarget} Punkte!"
+                    ? $"Zonenkontrolle (A / B / C) • Ziel: {DominationScoreTarget} Pkt"
                     : (IsTdmMode
-                        ? $"TEAM DEATHMATCH ({TdmTeamCount} Teams) — Erstes Team mit {TdmKillTarget} Kills gewinnt!"
-                        : "FFA ENDLOS — Alle gegen alle! Schnapp dir Waffen vom Boden!"));
+                        ? $"Team Deathmatch ({TdmTeamCount} Teams) • Ziel: {TdmKillTarget} Kills"
+                        : "FFA Endlos • Alle gegen alle"));
                 _ffaLootCheckTimer = 2.0f;
                 State = GameState.Playing;
                 _transitionCoroutine = null;
@@ -506,6 +506,7 @@ namespace CircleRoyale
 
             string zoneLabel = GetNearestPoiLabel(spawnPos);
             UI.ShowDropTransition(zoneLabel);
+            SoundLibrary.Play2D("drop_fall", 0.65f, 0.03f);
 
             Vector3 startCamPos = new Vector3(spawnPos.x, spawnPos.y + 8f, -15f);
             Vector3 endCamPos = new Vector3(spawnPos.x, spawnPos.y, -15f);
@@ -702,11 +703,32 @@ namespace CircleRoyale
                     int remoteDashTrailIdx = -1;
                     int remoteTracerIdx = -1;
                     int bodyColorIndex = (!IsTdmMode && isLocalHuman) ? CosmeticShopSystem.GetSelectedColorIndex() : -1;
-                    Color color = IsTdmMode
-                        ? teamColor
-                        : (isLocalHuman
-                            ? CosmeticShopSystem.GetSelectedPlayerColor()
-                            : Color.HSVToRGB(Mathf.Repeat(0.11f + t * 0.61803398875f, 1f), 0.72f + (t % 3) * 0.08f, 0.88f - (t % 2) * 0.12f));
+                    Color color;
+                    if (IsTdmMode)
+                    {
+                        color = teamColor;
+                    }
+                    else if (isLocalHuman)
+                    {
+                        color = CosmeticShopSystem.GetSelectedPlayerColor();
+                    }
+                    else
+                    {
+                        var palette = CosmeticShopSystem.Colors;
+                        if (palette != null && palette.Length > 0 && Random.value < 0.72f)
+                        {
+                            // Let AI bots roll from all shop colors, including expensive high-tier skins (>= 450 C)
+                            int chosenIdx = (palette.Length > 12 && Random.value < 0.58f)
+                                ? Random.Range(12, palette.Length)
+                                : Random.Range(0, palette.Length);
+                            bodyColorIndex = chosenIdx;
+                            color = palette[chosenIdx].color;
+                        }
+                        else
+                        {
+                            color = Color.HSVToRGB(Mathf.Repeat(0.11f + t * 0.61803398875f, 1f), 0.72f + (t % 3) * 0.08f, 0.88f - (t % 2) * 0.12f);
+                        }
+                    }
 
                     if (isRemoteHuman)
                     {
@@ -1987,9 +2009,8 @@ namespace CircleRoyale
             for (int i = 0; i < neededWeapons; i++)
             {
                 Vector2 pos = PickArenaDropPoint();
-                var w = WeaponDatabase.Instance.GetRandomWeapon(allowHighTier: true, allowMelee: true);
-                if (w == null) continue;
-                var rar = WeaponDatabase.RollRarity(Random.value < 0.42f);
+                if (!WeaponDatabase.Instance.RollLootWeaponAndRarity(Random.value < 0.42f, true, out var w, out var rar))
+                    continue;
                 int amt = w.maxStackCount > 1 ? Random.Range(1, w.maxStackCount + 1) : w.magazineSize;
                 PickupItem.SpawnWeapon(pos, w, rar, amt);
                 spawnedAny = true;
@@ -2039,7 +2060,7 @@ namespace CircleRoyale
             else
                 RankedSystem.ClearLastMatchReport();
 
-            CosmeticShopSystem.AwardMatchCoins(victory, kills, SelectedDifficulty, placement, IsTdmMode, assists);
+            CosmeticShopSystem.AwardMatchCoins(victory, kills, SelectedDifficulty, placement, IsTdmMode, assists, IsFfaMode);
         }
 
         public void ActivateTdmKillstreak(CharacterEntity caller, TdmKillstreakType type, Vector2 targetPos, bool fromNetwork = false)

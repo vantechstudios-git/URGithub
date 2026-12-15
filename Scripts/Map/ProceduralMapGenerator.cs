@@ -224,15 +224,16 @@ namespace CircleRoyale
             _cavePhaseA = Random.Range(0f, Mathf.PI * 2f);
             _cavePhaseB = Random.Range(0f, Mathf.PI * 2f);
 
-            // Place 7 organic Voronoi biome centers across the map (covering all 5 biome types)
+            // Place 8 organic Voronoi biome centers across the map (CrystalGrotto kept rare)
             BiomeType[] pool =
             {
                 BiomeType.MossCavern,
-                BiomeType.CrystalGrotto,
+                BiomeType.MossCavern,
+                BiomeType.AshBasalt,
                 BiomeType.AshBasalt,
                 BiomeType.MushroomHollow,
+                BiomeType.MushroomHollow,
                 BiomeType.SandstoneRuin,
-                BiomeType.MossCavern,
                 BiomeType.CrystalGrotto
             };
 
@@ -253,7 +254,7 @@ namespace CircleRoyale
                     bool ok = true;
                     for (int k = 0; k < _biomes.Count; k++)
                     {
-                        if (Vector2.Distance(_biomes[k].center, candidate) < HalfSize * 0.44f)
+                        if (Vector2.Distance(_biomes[k].center, candidate) < HalfSize * 0.42f)
                         {
                             ok = false;
                             break;
@@ -277,6 +278,8 @@ namespace CircleRoyale
             for (int i = 0; i < _biomes.Count; i++)
             {
                 float dSq = (warped - _biomes[i].center).sqrMagnitude;
+                if (_biomes[i].type == BiomeType.CrystalGrotto)
+                    dSq *= 1.45f;
                 if (dSq < bestDistSq)
                 {
                     bestDistSq = dSq;
@@ -1033,10 +1036,8 @@ namespace CircleRoyale
         {
             for (int i = 0; i < 2; i++)
             {
-                var w = WeaponDatabase.Instance.GetRandomWeapon(allowHighTier: true, allowMelee: false);
-                if (w != null)
+                if (WeaponDatabase.Instance.RollLootWeaponAndRarity(isChest: true, isSupplyDrop: true, allowHighTier: true, allowMelee: false, out var w, out var rar) && w != null)
                 {
-                    ItemRarity rar = WeaponDatabase.RollHighTierRarity();
                     int amt = w.maxStackCount > 1 ? w.maxStackCount : w.magazineSize;
                     PickupItem.SpawnWeapon(center + new Vector2(i == 0 ? -1.8f : 1.8f, 0f), w, rar, amt);
                 }
@@ -1052,9 +1053,11 @@ namespace CircleRoyale
             var w = WeaponDatabase.Instance.GetRandomWeapon(allowHighTier: highTier, allowMelee: true);
             if (w != null && w.id != "melee_knife")
             {
-                ItemRarity rar = highTier
-                    ? WeaponDatabase.RollPreferredRarity(ItemRarity.Mythic, 0.55f, ItemRarity.Epic, true)
-                    : WeaponDatabase.RollPreferredRarity(ItemRarity.Rare, 0.50f, ItemRarity.Uncommon, false);
+                ItemRarity rar = w.isRelic
+                    ? ItemRarity.Relic
+                    : (highTier
+                        ? WeaponDatabase.RollPreferredRarity(ItemRarity.Mythic, 0.55f, ItemRarity.Epic, true)
+                        : WeaponDatabase.RollPreferredRarity(ItemRarity.Rare, 0.50f, ItemRarity.Uncommon, false));
                 int amt = w.maxStackCount > 1 ? Random.Range(1, w.maxStackCount + 1) : w.magazineSize;
                 PickupItem.SpawnWeapon(pos + new Vector2(-0.8f, 0f), w, rar, amt);
             }
@@ -3524,14 +3527,26 @@ namespace CircleRoyale
             }
             else
             {
-                // Guarantee every weapon category/model is represented at least once on the FFA map floor
+                // Guarantee every standard weapon is represented at least once on the FFA map floor, plus rare Relic chance
                 var allWeapons = WeaponDatabase.Instance.weapons;
                 for (int i = 0; i < allWeapons.Count; i++)
                 {
                     var w = allWeapons[i];
                     if (w == null || w.id == "melee_knife" || !ItemCustomizationSystem.IsWeaponEnabled(w.id)) continue;
+                    ItemRarity rar;
+                    if (w.isRelic)
+                    {
+                        if (!ItemCustomizationSystem.IsRarityEnabled(ItemRarity.Relic) ||
+                            WeaponDatabase.Instance.IsRelicWeaponInMatch(w.id) ||
+                            Random.value > 0.25f)
+                            continue;
+                        rar = ItemRarity.Relic;
+                    }
+                    else
+                    {
+                        rar = WeaponDatabase.RollRarity(Random.value < 0.45f, allowRelic: false);
+                    }
                     Vector2 pos = FindClearPoint(1.0f);
-                    ItemRarity rar = WeaponDatabase.RollRarity(Random.value < 0.45f);
                     int amt = w.maxStackCount > 1 ? Random.Range(1, w.maxStackCount + 1) : w.magazineSize;
                     PickupItem.SpawnWeapon(pos, w, rar, amt);
                 }
@@ -3740,13 +3755,16 @@ namespace CircleRoyale
 
         private void SpawnRandomLooseLoot(Vector2 pos, bool indoor)
         {
-            var weapon = WeaponDatabase.Instance.GetRandomWeapon(allowHighTier: disableChests || indoor || Random.value < 0.45f, allowMelee: true);
-            if (weapon == null)
+            if (!WeaponDatabase.Instance.RollLootWeaponAndRarity(
+                isChest: (disableChests || indoor) && Random.value < 0.42f,
+                isSupplyDrop: false,
+                allowHighTier: disableChests || indoor || Random.value < 0.45f,
+                allowMelee: true,
+                out var weapon, out var rarity) || weapon == null)
             {
                 SpawnRandomLooseHeal(pos);
                 return;
             }
-            var rarity = WeaponDatabase.RollRarity((disableChests || indoor) && Random.value < 0.42f);
             PickupItem.SpawnWeapon(pos, weapon, rarity, weapon.maxStackCount > 1 ? Random.Range(1, weapon.maxStackCount + 1) : weapon.magazineSize);
         }
 

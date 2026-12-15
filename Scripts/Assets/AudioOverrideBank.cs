@@ -63,6 +63,8 @@ namespace CircleRoyale
             ("downed", "Ausgeknockt (Downed)"),
             ("rank_up", "Ranked Rang-Aufstieg"),
             ("footstep", "Sprint-Schritt"),
+            ("drop_fall", "Fall-Wind vor der Landung"),
+            ("drop_land", "Landung im Höhlenschacht"),
             ("music_lobby", "Lobby- & Schießstand-Musik"),
             ("music_match", "Normale Match-Musik"),
             ("music_match_phase4", "Match-Musik ab Zone Phase 4"),
