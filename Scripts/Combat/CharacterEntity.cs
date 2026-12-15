@@ -13,7 +13,7 @@ namespace CircleRoyale
         public ulong NetworkOwnerClientId { get; set; }
         public int TeamId { get; private set; }
 
-        private static bool IsClientSession =>
+        public static bool IsClientSession =>
             NetworkSessionManager.Instance != null &&
             NetworkSessionManager.Instance.Role == NetSessionRole.Client &&
             GameManager.Instance != null && !GameManager.Instance.IsLobbyDemo;
