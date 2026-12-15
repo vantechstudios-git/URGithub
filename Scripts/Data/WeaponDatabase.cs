@@ -145,11 +145,12 @@ namespace CircleRoyale
                 {
                     var c = all[i];
                     if (c == null || !c.IsAlive || c.Inventory == null) continue;
-                    var slots = c.Inventory.Slots;
+                    var slots = c.Inventory.slots;
+                    if (slots == null) continue;
                     for (int s = 0; s < slots.Length; s++)
                     {
                         var sl = slots[s];
-                        if (!sl.IsEmpty && sl.itemType == SlotItemType.Weapon && sl.itemId == weaponId)
+                        if (sl != null && !sl.IsEmpty && sl.itemType == SlotItemType.Weapon && sl.itemId == weaponId)
                             return true;
                     }
                 }
@@ -160,7 +161,7 @@ namespace CircleRoyale
             {
                 var p = pickups[i];
                 if (p == null) continue;
-                if (p.Type == PickupType.Weapon && p.Weapon != null && p.Weapon.id == weaponId)
+                if (p.kind == PickupKind.Weapon && p.itemId == weaponId)
                     return true;
             }
             return false;

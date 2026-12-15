@@ -4964,7 +4964,7 @@ namespace CircleRoyale
             if (_inventoryPanel != null && _inventoryPanel.activeSelf)
                 RefreshInventoryModal();
             if (_tdmStreakBarObj != null && _tdmStreakBarObj.activeSelf)
-                RefreshTdmKillstreakBar();
+                RefreshTdmStreakBar();
 
             // Augment Picker: switch key badges + expand footer with full controller legend
             if (_augmentPickerRt != null)

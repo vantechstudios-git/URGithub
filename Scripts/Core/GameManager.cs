@@ -2009,7 +2009,7 @@ namespace CircleRoyale
             for (int i = 0; i < neededWeapons; i++)
             {
                 Vector2 pos = PickArenaDropPoint();
-                if (!WeaponDatabase.Instance.RollLootWeaponAndRarity(Random.value < 0.42f, true, out var w, out var rar))
+                if (!WeaponDatabase.Instance.RollLootWeaponAndRarity(isChest: false, isSupplyDrop: false, allowHighTier: Random.value < 0.42f, allowMelee: true, out var w, out var rar))
                     continue;
                 int amt = w.maxStackCount > 1 ? Random.Range(1, w.maxStackCount + 1) : w.magazineSize;
                 PickupItem.SpawnWeapon(pos, w, rar, amt);
