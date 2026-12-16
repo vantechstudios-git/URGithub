@@ -1026,7 +1026,7 @@ namespace CircleRoyale
             GameObject loadoutBox = CreateRoundedBox("LoadoutSummaryBg", _leftShopTabContent.transform, new Vector2(0f, -118f), new Vector2(274f, 68f), new Color(0.05f, 0.06f, 0.09f, 0.88f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.06f);
             _shopLoadoutSummaryText = CreateText("LoadoutSumTxt", loadoutBox.transform, Vector2.zero, new Vector2(260f, 60f), "", 10, FontStyle.Normal, new Color(0.78f, 0.84f, 0.90f), TextAnchor.MiddleCenter);
 
-            CreateText("CoinInfo", _leftShopTabContent.transform, new Vector2(0f, -180f), new Vector2(274f, 38f), "BR: 2x Coins (Match +30, Sieg +90) • Assist 50%\nTDM/Zonen/FFA: +15% Coins • Kills je nach Bots", 10, FontStyle.Normal, new Color(0.62f, 0.68f, 0.76f), TextAnchor.MiddleCenter);
+            CreateText("CoinInfo", _leftShopTabContent.transform, new Vector2(0f, -180f), new Vector2(274f, 38f), "BR: 2x Coins (Sieg +90) • GunGame Sieg +120\nFFA 200/400 Sieg +200/+400 • Kills je nach Bots", 10, FontStyle.Normal, new Color(0.62f, 0.68f, 0.76f), TextAnchor.MiddleCenter);
 
             // ---------------------------------------------------------------
             // TAB 1: KISTEN & GAMBLING
@@ -4217,8 +4217,11 @@ namespace CircleRoyale
             string betTag = CosmeticShopSystem.LastBetStake > 0
                 ? (CosmeticShopSystem.LastBetWon ? $" • Wette +{CosmeticShopSystem.LastBetPayout}!" : $" • Wette -{CosmeticShopSystem.LastBetStake}")
                 : "";
+            string winDetail = (victory && CosmeticShopSystem.LastWinBonusCoins > 0 && (isGunGameEnd || isFfaTargetEnd))
+                ? $" (inkl. +{CosmeticShopSystem.LastWinBonusCoins} Win)"
+                : "";
             string coinTag = CosmeticShopSystem.LastEarnedCoins > 0
-                ? $"  •  +{CosmeticShopSystem.LastEarnedCoins} Coins{boostTag}{betTag}"
+                ? $"  •  +{CosmeticShopSystem.LastEarnedCoins} Coins{winDetail}{boostTag}{betTag}"
                 : (!string.IsNullOrEmpty(betTag) ? $"  •  0 Coins{betTag}" : "");
 
             if (victory)
@@ -6201,7 +6204,7 @@ namespace CircleRoyale
             if (_pausePanel != null && _pausePanel.activeSelf) return _pausePanel;
             if (_inventoryPanel != null && _inventoryPanel.activeSelf) return _inventoryPanel;
             if (_endPanel != null && _endPanel.activeSelf) return _endPanel;
-            bool inLobby = GameManager.Instance == null || GameManager.Instance.State == GameState.Lobby;
+            bool inLobby = GameManager.Instance == null || GameManager.Instance.State == GameState.Lobby || GameManager.Instance.IsLobbyDemo;
             if (inLobby && _lobbyPanel != null && _lobbyPanel.activeSelf) return _lobbyPanel;
             return null;
         }
@@ -6582,8 +6585,10 @@ namespace CircleRoyale
                 }
             }
 
-            // [A] Confirm / Press focused button
-            if (InputAdapter.GetUiConfirmDown() && _currentMenuFocus != null && IsNavigableSelectable(_currentMenuFocus))
+            bool focusRingWasVisible = _uiFocusRingObj != null && _uiFocusRingObj.activeSelf;
+
+            // [A] Confirm / Press focused button (skip firing on wake-up frame so the focus ring appears first)
+            if (focusRingWasVisible && InputAdapter.GetUiConfirmDown() && _currentMenuFocus != null && IsNavigableSelectable(_currentMenuFocus))
             {
                 if (activeRoot == _lobbyPanel)
                     _savedLobbyFocus = _currentMenuFocus;

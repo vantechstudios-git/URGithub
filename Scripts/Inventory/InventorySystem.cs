@@ -271,6 +271,8 @@ namespace CircleRoyale
         {
             if (index < 0 || index >= SlotCount || slots[index].IsEmpty) return;
             ItemSlot slot = slots[index];
+            if (slot.itemType == SlotItemType.Weapon && GameManager.Instance != null && GameManager.Instance.IsGunGameMode)
+                return;
             Vector2 dropPos = worldPos + UnityEngine.Random.insideUnitCircle.normalized * 0.9f;
 
             if (slot.itemType == SlotItemType.Weapon)

@@ -3952,8 +3952,8 @@
                         for (int k = 0; k < 6; k++)
                         {
                             float ang = k * 60f * Mathf.Deg2Rad;
-                            Color sc = k % 2 == 0 ? new Color(0.56f, 0.92f, 1f) : new Color(1f, 0.78f, 0.96f);
-                            FillCircle(32f + Mathf.Cos(ang) * 22f, 32f + Mathf.Sin(ang) * 22f, 3.6f, sc);
+                            Color starCol = k % 2 == 0 ? new Color(0.56f, 0.92f, 1f) : new Color(1f, 0.78f, 0.96f);
+                            FillCircle(32f + Mathf.Cos(ang) * 22f, 32f + Mathf.Sin(ang) * 22f, 3.6f, starCol);
                         }
                         break;
                     case 45: // Seraphim-Flügel

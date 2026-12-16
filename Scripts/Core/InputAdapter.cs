@@ -465,6 +465,8 @@ namespace CircleRoyale
                     break;
                 }
             }
+            if (!controllerActivity && (Mathf.Abs(Input.GetAxisRaw("Horizontal")) > 0.35f || Mathf.Abs(Input.GetAxisRaw("Vertical")) > 0.35f))
+                controllerActivity = true;
 
             Vector2 curMouse = Input.mousePosition;
             bool mouseMoved = _hasLegacyMousePos && (curMouse - _lastLegacyMousePos).sqrMagnitude > 6f;
@@ -1075,7 +1077,8 @@ namespace CircleRoyale
             }
             return 0;
 #else
-            return 0;
+            float hx = Input.GetAxisRaw("Horizontal");
+            return Mathf.Abs(hx) > 0.65f ? (hx > 0f ? 1 : -1) : 0;
 #endif
         }
 
@@ -1094,7 +1097,10 @@ namespace CircleRoyale
                 return ls;
             return Vector2.zero;
 #else
-            return Vector2.zero;
+            float hx = Input.GetAxisRaw("Horizontal");
+            float hy = Input.GetAxisRaw("Vertical");
+            Vector2 v = new Vector2(hx, hy);
+            return v.magnitude > 0.42f ? v : Vector2.zero;
 #endif
         }
 
@@ -1148,7 +1154,8 @@ namespace CircleRoyale
             float y = pad.rightStick.ReadValue().y;
             return Mathf.Abs(y) > 0.25f ? y : 0f;
 #else
-            return 0f;
+            float y = Input.GetAxisRaw("Vertical");
+            return Mathf.Abs(y) > 0.45f ? y : 0f;
 #endif
         }
     }

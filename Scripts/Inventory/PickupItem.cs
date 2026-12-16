@@ -52,6 +52,8 @@ namespace CircleRoyale
 
         public static PickupItem SpawnWeapon(Vector2 pos, WeaponDefinition def, ItemRarity rarity, int ammoOrCount)
         {
+            if (GameManager.Instance != null && GameManager.Instance.IsGunGameMode)
+                return null;
             GameObject go = new GameObject($"Pickup_{def.displayName}");
             go.transform.position = pos;
             var p = go.AddComponent<PickupItem>();

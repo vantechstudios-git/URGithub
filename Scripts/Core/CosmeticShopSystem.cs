@@ -113,6 +113,7 @@ namespace CircleRoyale
         public const int Booster3xPrice = 450;
 
         public static int LastEarnedCoins { get; private set; }
+        public static int LastWinBonusCoins { get; private set; }
         public static int LastBoosterUsed { get; private set; } = 1;
         public static int LastBetStake { get; private set; }
         public static int LastBetPayout { get; private set; }
@@ -126,6 +127,7 @@ namespace CircleRoyale
         public static void ClearLastEarnedCoins()
         {
             LastEarnedCoins = 0;
+            LastWinBonusCoins = 0;
             LastBoosterUsed = 1;
             LastBetStake = 0;
             LastBetPayout = 0;
@@ -903,30 +905,48 @@ namespace CircleRoyale
             return grant;
         }
 
-        public static int AwardMatchCoins(bool victory, int kills, BotDifficulty difficulty, int placement = 1, bool isTdmMode = false, int assists = 0, bool isFfaMode = false, bool isFfaTargetMatch = false)
+        public static int AwardMatchCoins(bool victory, int kills, BotDifficulty difficulty, int placement = 1, bool isTdmMode = false, int assists = 0, bool isFfaMode = false, bool isFfaTargetMatch = false, MatchModeType matchMode = MatchModeType.Royale)
         {
             bool isRanked = difficulty == BotDifficulty.Ranked;
             int rankedFlatBonus = isRanked ? 1 : 0;
-            float modeRewardMult = (!isTdmMode && !isFfaMode) ? 2.0f : 1.15f;
+            int rankedWinExtra = isRanked ? 15 * ((int)RankedSystem.CurrentTier + 1) : 0;
+            int baseEarned = 0;
+            int winBonusBase = 0;
 
-            float flatMatchCoins = 15 + rankedFlatBonus; // Match played
-            if (victory)
+            if (matchMode == MatchModeType.GunGame || matchMode == MatchModeType.Ffa200 || matchMode == MatchModeType.Ffa400)
             {
-                flatMatchCoins += 45 + rankedFlatBonus;
-                if (isRanked)
-                    flatMatchCoins += 15 * ((int)RankedSystem.CurrentTier + 1);
+                int matchPlayedCoins = (matchMode == MatchModeType.Ffa400 ? 50 : (matchMode == MatchModeType.Ffa200 ? 30 : 20)) + rankedFlatBonus;
+                if (victory)
+                {
+                    int targetWinCoins = matchMode == MatchModeType.Ffa400 ? 400 : (matchMode == MatchModeType.Ffa200 ? 200 : 120);
+                    winBonusBase = targetWinCoins + rankedFlatBonus + rankedWinExtra;
+                }
+                baseEarned = matchPlayedCoins + winBonusBase;
             }
-            int baseEarned = Mathf.RoundToInt(flatMatchCoins * modeRewardMult);
-
-            if (!isFfaTargetMatch)
+            else
             {
-                float perKill = GetEffectiveKillCoinsPerKill(difficulty, isTdmMode, isFfaMode);
-                float killAssistCoins = Mathf.Max(0, kills) * perKill + Mathf.Max(0, assists) * (perKill * 0.5f);
-                baseEarned += Mathf.FloorToInt(killAssistCoins + 0.5f);
+                float modeRewardMult = (!isTdmMode && !isFfaMode) ? 2.0f : 1.15f;
+
+                float flatMatchCoins = 15 + rankedFlatBonus; // Match played
+                if (victory)
+                {
+                    float winPart = 45 + rankedFlatBonus + rankedWinExtra;
+                    flatMatchCoins += winPart;
+                    winBonusBase = Mathf.RoundToInt(winPart * modeRewardMult);
+                }
+                baseEarned = Mathf.RoundToInt(flatMatchCoins * modeRewardMult);
+
+                if (!isFfaTargetMatch)
+                {
+                    float perKill = GetEffectiveKillCoinsPerKill(difficulty, isTdmMode, isFfaMode);
+                    float killAssistCoins = Mathf.Max(0, kills) * perKill + Mathf.Max(0, assists) * (perKill * 0.5f);
+                    baseEarned += Mathf.FloorToInt(killAssistCoins + 0.5f);
+                }
             }
 
             int mult = GetEffectiveBoosterMultiplier();
             int earned = baseEarned * mult;
+            LastWinBonusCoins = winBonusBase * mult;
             LastBoosterUsed = mult;
             if (mult > 1)
                 ConsumeActiveBoosterCharge();

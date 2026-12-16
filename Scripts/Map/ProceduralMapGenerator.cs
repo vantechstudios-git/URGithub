@@ -63,6 +63,7 @@ namespace CircleRoyale
         public int extraWildChests = 48;
         public int looseLootCount = 260;
         public bool disableChests;
+        public bool disableWeaponLoot;
         public bool denseFfaLayout;
         public int tdmTeamCount;
 
@@ -4398,7 +4399,7 @@ namespace CircleRoyale
                     SpawnChest(pos);
                 }
             }
-            else
+            else if (!disableWeaponLoot)
             {
                 // Guarantee every standard weapon is represented at least once on the FFA map floor, plus rare Relic chance
                 var allWeapons = WeaponDatabase.Instance.weapons;
@@ -4463,6 +4464,7 @@ namespace CircleRoyale
 
         public WeaponUpgradeStation SpawnUpgradeStation(Vector2 pos, Transform parent = null)
         {
+            if (disableWeaponLoot) return null;
             GameObject go = new GameObject("WeaponUpgradeStation");
             go.transform.SetParent(parent != null ? parent : _mapRoot);
             go.transform.position = pos;
@@ -4641,6 +4643,12 @@ namespace CircleRoyale
 
         private void SpawnRandomLooseLoot(Vector2 pos, bool indoor)
         {
+            if (disableWeaponLoot)
+            {
+                if (Random.value < 0.55f) SpawnRandomLooseHeal(pos);
+                else SpawnRandomLooseAmmo(pos);
+                return;
+            }
             if (!WeaponDatabase.Instance.RollLootWeaponAndRarity(
                 isChest: (disableChests || indoor) && Random.value < 0.42f,
                 isSupplyDrop: false,

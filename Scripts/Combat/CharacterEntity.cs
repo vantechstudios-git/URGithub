@@ -1089,7 +1089,7 @@ namespace CircleRoyale
                 if (showDetached)
                 {
                     var detachAnim = detached.AddComponent<DropRopeDetachAnim>();
-                    detachAnim.Initialize(transform.position + new Vector3(0.16f, -0.05f, 0f), ropeNodes);
+                    detachAnim.Initialize(ropeNodes, transform.position + new Vector3(0.16f, -0.05f, 0f));
                 }
                 else
                 {

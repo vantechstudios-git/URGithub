@@ -313,6 +313,7 @@ namespace CircleRoyale
             TdmTeamCount = 0;
             MapGenerator.tdmTeamCount = 0;
             MapGenerator.disableChests = false;
+            MapGenerator.disableWeaponLoot = false;
             MapGenerator.denseFfaLayout = false;
             MapGenerator.ClearMap();
             ItemCustomizationSystem.ClearMatchOverride();
@@ -364,6 +365,7 @@ namespace CircleRoyale
             MapGenerator.extraWildChests = 5;
             MapGenerator.looseLootCount = 14;
             MapGenerator.disableChests = false;
+            MapGenerator.disableWeaponLoot = false;
             MapGenerator.denseFfaLayout = false;
             MapGenerator.tdmTeamCount = 0;
             MapGenerator.tdmDominationMode = false;
@@ -583,8 +585,9 @@ namespace CircleRoyale
                 MapGenerator.rockCount = 34;
                 MapGenerator.treeCount = 72;
                 MapGenerator.extraWildChests = 0;
-                MapGenerator.looseLootCount = IsGunGameMode ? 0 : 120;
+                MapGenerator.looseLootCount = IsGunGameMode ? 28 : 120;
                 MapGenerator.disableChests = true;
+                MapGenerator.disableWeaponLoot = IsGunGameMode;
                 MapGenerator.denseFfaLayout = true;
                 MapGenerator.tdmTeamCount = IsTdmMode ? TdmTeamCount : 0;
                 MapGenerator.tdmDominationMode = IsDominationMode;
@@ -597,6 +600,7 @@ namespace CircleRoyale
                 MapGenerator.extraWildChests = 22;
                 MapGenerator.looseLootCount = 140;
                 MapGenerator.disableChests = false;
+                MapGenerator.disableWeaponLoot = false;
                 MapGenerator.denseFfaLayout = false;
                 MapGenerator.tdmTeamCount = 0;
                 MapGenerator.tdmDominationMode = false;
@@ -653,9 +657,9 @@ namespace CircleRoyale
                     : (IsTdmMode
                         ? $"Team Deathmatch ({TdmTeamCount} Teams) • Ziel: {TdmKillTarget} Kills"
                         : (IsGunGameMode
-                            ? $"Gungame • {GunGameLadder.Length} Waffenstufen bis zum Sieg!"
+                            ? $"Gungame • {GunGameLadder.Length} Waffenstufen bis zum Sieg (+120 Win-Coins)!"
                             : (FfaKillTarget > 0
-                                ? $"FFA Ziel • Erster mit {FfaKillTarget} Kills gewinnt!"
+                                ? $"FFA Ziel • Erster mit {FfaKillTarget} Kills gewinnt (+{FfaKillTarget} Win-Coins)!"
                                 : "FFA Endlos • Alle gegen alle")));
                 UI.PushKillFeed(arenaBanner);
                 _ffaLootCheckTimer = 2.0f;
@@ -1218,6 +1222,7 @@ namespace CircleRoyale
             ItemCustomizationSystem.ClearMatchOverride();
             MapGenerator.tdmTeamCount = 0;
             MapGenerator.tdmDominationMode = false;
+            MapGenerator.disableWeaponLoot = false;
             _localEndScreenShown = false;
             AudioListener.volume = PlayerPrefs.GetFloat("CR_Volume", 1f);
             State = GameState.Playing;
@@ -2477,7 +2482,7 @@ namespace CircleRoyale
                 RankedSystem.ClearLastMatchReport();
 
             ProgressionQuestSystem.RecordMatchFinished(victory, !IsTdmMode && !IsFfaMode && !IsDominationMode);
-            CosmeticShopSystem.AwardMatchCoins(victory, kills, SelectedDifficulty, placement, IsTdmMode, assists, IsFfaMode, isFfaTargetMatch: IsFfaMode && FfaKillTarget > 0);
+            CosmeticShopSystem.AwardMatchCoins(victory, kills, SelectedDifficulty, placement, IsTdmMode, assists, IsFfaMode, isFfaTargetMatch: IsFfaMode && FfaKillTarget > 0, matchMode: CurrentMatchMode);
             ProgressionQuestSystem.FinalizeMatchReport();
         }
 
