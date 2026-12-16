@@ -2314,12 +2314,15 @@ namespace CircleRoyale
             bool foundLoot = false;
 
             var gmLoot = GameManager.Instance;
+            bool inGunGame = gmLoot != null && gmLoot.IsGunGameMode;
             bool inDomMode = gmLoot != null && gmLoot.IsDominationMode;
             bool hasWeapon = HasWeaponInInventory();
             bool urgentNeedHealInDom = inDomMode && _entity.Health < 55f && !HasHealInInventory();
-            float scanRadius = inDomMode
-                ? (!hasWeapon ? 24f : (urgentNeedHealInDom ? 10f : 0f))
-                : ((gmLoot != null && gmLoot.IsFfaMode && !hasWeapon) ? 28f : 18f);
+            float scanRadius = inGunGame
+                ? 0f
+                : (inDomMode
+                    ? (!hasWeapon ? 24f : (urgentNeedHealInDom ? 10f : 0f))
+                    : ((gmLoot != null && gmLoot.IsFfaMode && !hasWeapon) ? 28f : 18f));
 
             int count = scanRadius > 0.1f ? Physics2D.OverlapCircle(myPos, scanRadius, _allFilter, _overlapBuffer) : 0;
             for (int i = 0; i < count; i++)
@@ -2510,6 +2513,7 @@ namespace CircleRoyale
 
         private bool WantsPickup(PickupItem p)
         {
+            if (GameManager.Instance != null && GameManager.Instance.IsGunGameMode) return false;
             if (p.kind == PickupKind.Ammo) return true;
             if (p.kind == PickupKind.Heal)
             {
@@ -2572,12 +2576,13 @@ namespace CircleRoyale
 
         private bool HasWeaponInInventory()
         {
+            bool allowKnifePrimary = GameManager.Instance != null && GameManager.Instance.IsGunGameMode;
             for (int i = 0; i < InventorySystem.SlotCount; i++)
             {
                 var s = _entity.Inventory.slots[i];
                 if (s.itemType == SlotItemType.Weapon)
                 {
-                    if (s.itemId == "melee_knife") continue; // Knife is last-resort emergency only
+                    if (s.itemId == "melee_knife" && !allowKnifePrimary) continue; // Knife is last-resort emergency outside GunGame
                     var def = WeaponDatabase.Instance.GetWeapon(s.itemId);
                     if (def == null || def.category == WeaponCategory.Placeable || def.category == WeaponCategory.HandShield) continue;
                     if (def.UsesPercentageDurability ? s.ammoInMag <= 0 : (def.ammoType != AmmoType.None && def.ammoType != AmmoType.Consumable &&
@@ -2693,7 +2698,8 @@ namespace CircleRoyale
 
                 float rangeFit = (dist >= def.botPreferredMinRange && dist <= def.botPreferredMaxRange) ? 25f : -Mathf.Abs(dist - (def.botPreferredMinRange + def.botPreferredMaxRange) * 0.5f);
                 float aceBonus = ScoreWeaponForPersonality(def, s.rarity) * 0.65f;
-                float knifePenalty = s.itemId == "melee_knife" ? -500f : (def.category == WeaponCategory.HandShield ? -120f : ((s.itemId == "relic_voidkatana" || s.itemId == "relic_chakram") ? 28f : (s.itemId == "melee_chainsaw" ? 18f : (def.category == WeaponCategory.Melee ? -10f : 5f))));
+                bool gunGameMode = GameManager.Instance != null && GameManager.Instance.IsGunGameMode;
+                float knifePenalty = (!gunGameMode && s.itemId == "melee_knife") ? -500f : (def.category == WeaponCategory.HandShield ? -120f : ((s.itemId == "relic_voidkatana" || s.itemId == "relic_chakram") ? 28f : (s.itemId == "melee_chainsaw" ? 18f : ((def.category == WeaponCategory.Melee && !gunGameMode) ? -10f : 5f))));
                 float score = rangeFit + aceBonus + knifePenalty;
                 if (score > bestScore)
                 {

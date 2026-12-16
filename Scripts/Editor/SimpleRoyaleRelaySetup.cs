@@ -7,7 +7,7 @@ using UnityEngine;
 namespace CircleRoyale.EditorTools
 {
     /// <summary>
-    /// Installs official Unity Relay + Netcode for GameObjects packages and enables UNITY_RELAY_ENABLED.
+    /// Installs official Unity Relay, Lobby + Netcode for GameObjects packages and enables UNITY_RELAY_ENABLED &amp; UNITY_LOBBY_ENABLED.
     /// </summary>
     public static class SimpleRoyaleRelaySetup
     {
@@ -16,6 +16,7 @@ namespace CircleRoyale.EditorTools
             "com.unity.services.core",
             "com.unity.services.authentication",
             "com.unity.services.relay",
+            "com.unity.services.lobby",
             "com.unity.transport",
             "com.unity.netcode.gameobjects"
         };
@@ -31,7 +32,7 @@ namespace CircleRoyale.EditorTools
                 return;
             }
 
-            Debug.Log("Installing Unity Relay, Authentication, Transport, and Netcode for GameObjects...");
+            Debug.Log("Installing Unity Relay, Lobby, Authentication, Transport, and Netcode for GameObjects...");
             _request = Client.AddAndRemove(RequiredPackages);
             EditorApplication.update += OnPackageProgress;
         }
@@ -44,7 +45,8 @@ namespace CircleRoyale.EditorTools
             if (_request.Status == StatusCode.Success)
             {
                 EnableDefineSymbol("UNITY_RELAY_ENABLED");
-                Debug.Log("Simple Royale: Unity Relay & Netcode installed and UNITY_RELAY_ENABLED activated! Link your Unity Project ID in Project Settings -> Services to go live.");
+                EnableDefineSymbol("UNITY_LOBBY_ENABLED");
+                Debug.Log("Simple Royale: Unity Relay, Lobby & Netcode installed! Link your Unity Project ID in Project Settings -> Services to go live.");
             }
             else
             {

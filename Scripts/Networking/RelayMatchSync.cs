@@ -301,11 +301,13 @@ namespace CircleRoyale
             byte hostTdmTeams = net != null
                 ? (byte)((Mathf.Clamp(net.HostedTdmTeams, 0, 4) & 0x0F) | (net.HostedIsDomination ? 0x80 : 0))
                 : (byte)0;
-            using var writer = new FastBufferWriter(28 + mCount * 72, Allocator.Temp);
+            byte hostMatchMode = net != null ? (byte)net.HostedMatchMode : (byte)MatchModeType.Royale;
+            using var writer = new FastBufferWriter(32 + mCount * 72, Allocator.Temp);
             writer.WriteValueSafe(connectedCount);
             writer.WriteValueSafe(hostMode);
             writer.WriteValueSafe(hostIsFfa);
             writer.WriteValueSafe(hostTdmTeams);
+            writer.WriteValueSafe(hostMatchMode);
             writer.WriteValueSafe(mCount);
             for (int i = 0; i < mCount; i++)
                 writer.WriteValueSafe(new FixedString64Bytes(members[i] ?? ""));
@@ -319,6 +321,7 @@ namespace CircleRoyale
             reader.ReadValueSafe(out byte hostModeByte);
             reader.ReadValueSafe(out byte hostFfaByte);
             reader.ReadValueSafe(out byte hostTdmByte);
+            reader.ReadValueSafe(out byte hostMatchModeByte);
             reader.ReadValueSafe(out int mCount);
             var names = new string[mCount];
             for (int i = 0; i < mCount; i++)
@@ -328,7 +331,7 @@ namespace CircleRoyale
             }
             bool hostDom = (hostTdmByte & 0x80) != 0;
             int hostTdm = hostTdmByte & 0x0F;
-            NetworkSessionManager.Instance?.ApplyClientLobbyInfo(count, names, (TeamMode)hostModeByte, hostFfaByte != 0, hostTdm, hostDom);
+            NetworkSessionManager.Instance?.ApplyClientLobbyInfo(count, names, (TeamMode)hostModeByte, hostFfaByte != 0, hostTdm, hostDom, (MatchModeType)hostMatchModeByte);
         }
 
         public void SendClientHello(string playerName, int colorIndex = 0, int accessoryIndex = 0, int rankedTier = -1, int killFxIndex = 0, int runTrailIndex = 0, int dashTrailIndex = 0, int tracerIndex = 0)
@@ -360,19 +363,21 @@ namespace CircleRoyale
             NetworkSessionManager.Instance?.RegisterClientProfile(senderClientId, fs.ToString(), colorIdx, accIdx, rankedTier, killFxIdx, runTrailIdx, dashTrailIdx, tracerIdx);
         }
 
-        public void StartMatchClientRpc(int mapSeed, int difficultyInt, int teamModeInt, int humanTeamIndex, ulong[] clientIds, bool isFfa = false, int tdmTeams = 0, bool isDomination = false)
+        public void StartMatchClientRpc(int mapSeed, int difficultyInt, int teamModeInt, int humanTeamIndex, ulong[] clientIds, bool isFfa = false, int tdmTeams = 0, bool isDomination = false, byte matchModeByte = 0, int endlessRound = 0)
         {
             if (!IsServer || !IsConnected) return;
             int count = clientIds != null ? clientIds.Length : 0;
             var net = NetworkSessionManager.Instance;
             ItemCustomizationSystem.GetLocalMasks(WeaponDatabase.Instance.weapons, out ulong disabledWLo, out ulong disabledWHi, out byte disabledRMask);
-            using var writer = new FastBufferWriter(64 + count * 92, Allocator.Temp);
+            using var writer = new FastBufferWriter(72 + count * 92, Allocator.Temp);
             writer.WriteValueSafe(mapSeed);
             writer.WriteValueSafe(difficultyInt);
             writer.WriteValueSafe(teamModeInt);
             writer.WriteValueSafe(isFfa ? (byte)1 : (byte)0);
             byte encodedTdm = (byte)((Mathf.Clamp(tdmTeams, 0, 4) & 0x0F) | (isDomination ? 0x80 : 0));
             writer.WriteValueSafe(encodedTdm);
+            writer.WriteValueSafe(matchModeByte);
+            writer.WriteValueSafe((ushort)Mathf.Clamp(endlessRound, 0, 65535));
             writer.WriteValueSafe(humanTeamIndex);
             writer.WriteValueSafe(disabledWLo);
             writer.WriteValueSafe(disabledWHi);
@@ -405,6 +410,8 @@ namespace CircleRoyale
             reader.ReadValueSafe(out int modeInt);
             reader.ReadValueSafe(out byte isFfaByte);
             reader.ReadValueSafe(out byte tdmTeamsByte);
+            reader.ReadValueSafe(out byte matchModeByte);
+            reader.ReadValueSafe(out ushort endlessRound);
             reader.ReadValueSafe(out int humanTeamIndex);
             reader.ReadValueSafe(out ulong disabledWLo);
             reader.ReadValueSafe(out ulong disabledWHi);
@@ -439,7 +446,7 @@ namespace CircleRoyale
             NetworkSessionManager.Instance?.ApplySyncedProfiles(clientIds, profiles);
             bool syncedDom = (tdmTeamsByte & 0x80) != 0;
             int syncedTdm = tdmTeamsByte & 0x0F;
-            GameManager.Instance?.StartClientMatchFromSync(mapSeed, (BotDifficulty)diffInt, (TeamMode)modeInt, humanTeamIndex, clientIds, isFfaByte != 0, syncedTdm, syncedDom);
+            GameManager.Instance?.StartClientMatchFromSync(mapSeed, (BotDifficulty)diffInt, (TeamMode)modeInt, humanTeamIndex, clientIds, isFfaByte != 0, syncedTdm, syncedDom, (MatchModeType)matchModeByte, endlessRound);
         }
 
         public void BroadcastReturnToLobby()

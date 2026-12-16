@@ -61,12 +61,56 @@ namespace CircleRoyale
         public int PendingAugmentChoices { get; private set; }
         private float _combatProximityScanTimer;
         private bool _cachedCombatThreat;
+        private static readonly RaycastHit2D[] _losWallBuffer = new RaycastHit2D[12];
+        private static ContactFilter2D _losWallFilter;
+        private static bool _losWallFilterInit;
+
+        private bool HasWallBetween(Vector2 a, Vector2 b)
+        {
+            if (!_losWallFilterInit)
+            {
+                _losWallFilter = new ContactFilter2D
+                {
+                    useLayerMask = true,
+                    layerMask = ~(1 << GameLayers.PickupLayer),
+                    useTriggers = false
+                };
+                _losWallFilterInit = true;
+            }
+            Vector2 delta = b - a;
+            float dist = delta.magnitude;
+            if (dist <= 0.05f) return false;
+            int hits = Physics2D.Raycast(a, delta / dist, _losWallFilter, _losWallBuffer, dist);
+            for (int i = 0; i < hits; i++)
+            {
+                var col = _losWallBuffer[i].collider;
+                if (col == null || !col.enabled || col.isTrigger) continue;
+                if (col.CompareTag("Wall") || col.CompareTag("Obstacle"))
+                    return true;
+            }
+            return false;
+        }
 
         public int GetAugmentRank(AugmentId id) => Augments.TryGetValue(id, out int r) ? r : 0;
 
         public void AddAugment(AugmentId id)
         {
             Augments[id] = GetAugmentRank(id) + 1;
+        }
+
+        public void RestoreEndlessAugments(Dictionary<AugmentId, int> saved, int pendingChoices)
+        {
+            if (saved != null)
+            {
+                foreach (var kv in saved)
+                    Augments[kv.Key] = kv.Value;
+            }
+            if (pendingChoices > 0)
+            {
+                PendingAugmentChoices += pendingChoices;
+                if (CurrentAugmentOffer.Count == 0)
+                    CurrentAugmentOffer.AddRange(AugmentDatabase.RollOptions(5));
+            }
         }
 
         public void EnsurePendingAugmentOffer()
@@ -104,7 +148,7 @@ namespace CircleRoyale
 
                         bool recentShotOrHit = (now - other.LastFireUnscaledTime < 2.2f) || (now - other.LastDamageEventTime < 2.2f);
                         bool visibleHostile = other.IsVisibleToLocalPlayer && !other.IsHiddenInBush(myPos) &&
-                            !Physics2D.Linecast(myPos, other.transform.position, GameConstants.WallMask);
+                            !HasWallBetween(myPos, other.transform.position);
                         if (recentShotOrHit || (visibleHostile && dSq <= 11.5f * 11.5f))
                         {
                             _cachedCombatThreat = true;
@@ -371,6 +415,12 @@ namespace CircleRoyale
                 return;
             }
 
+            if (GameManager.Instance != null && GameManager.Instance.IsGunGameMode)
+            {
+                GameManager.Instance.NotifyGunGameKill(this);
+                return;
+            }
+
             if (Kills > 0 && Kills % 4 == 0)
             {
                 if (!IsHumanPlayer && !IsRemoteHuman)
@@ -437,6 +487,14 @@ namespace CircleRoyale
                 return;
             }
 
+            if (GameManager.Instance != null && GameManager.Instance.IsGunGameMode)
+            {
+                int nextTier = Mathf.Clamp(Kills, 0, GameManager.GunGameLadder.Length - 1);
+                if (nextTier != GunGameTier)
+                    EquipGunGameTierWeapon(nextTier);
+                return;
+            }
+
             if (Kills > 0 && Kills % 4 == 0)
             {
                 PendingAugmentChoices++;
@@ -447,6 +505,7 @@ namespace CircleRoyale
             }
         }
 
+        public int GunGameTier { get; private set; }
         public int LastFfaKillCoinsEarned { get; private set; }
         public int LastFfaAssistCoinsEarned { get; private set; }
         public InventorySystem Inventory { get; private set; }
@@ -467,7 +526,7 @@ namespace CircleRoyale
         private GameObject _dropShadowRing;
         private SpriteRenderer _dropShadowRingSr;
         private GameObject _dropRope;
-        private SpriteRenderer _dropRopeSr;
+        private LineRenderer _dropRopeLr;
         private SpriteRenderer _handLeftSr;
         private SpriteRenderer _handRightSr;
         private SpriteRenderer _weaponSr;
@@ -711,6 +770,7 @@ namespace CircleRoyale
             Augments.Clear();
             CurrentAugmentOffer.Clear();
             PendingAugmentChoices = 0;
+            GunGameTier = 0;
             ResetAllKillstreakState();
             _baseBodyColor = bodyColor;
 
@@ -760,6 +820,12 @@ namespace CircleRoyale
         private void EquipFfaStarterWeapon()
         {
             if (Inventory == null) return;
+            if (GameManager.Instance != null && GameManager.Instance.IsGunGameMode)
+            {
+                EquipGunGameTierWeapon(GunGameTier);
+                return;
+            }
+
             var starter = WeaponDatabase.Instance.GetRandomFfaStarterWeapon();
             if (starter == null) return;
 
@@ -770,6 +836,26 @@ namespace CircleRoyale
             }
 
             Inventory.TryAddWeapon(starter, ItemCustomizationSystem.GetLowestEnabledRarity(), starter.magazineSize, false, transform.position);
+            Inventory.SelectSlot(0);
+            RefreshEquippedVisual();
+        }
+
+        public void EquipGunGameTierWeapon(int tier)
+        {
+            if (Inventory == null) return;
+            int clamped = Mathf.Clamp(tier, 0, GameManager.GunGameLadder.Length - 1);
+            GunGameTier = clamped;
+            CancelActiveAction();
+            Inventory.ClearAll();
+
+            string wId = GameManager.GetGunGameWeaponId(clamped);
+            var wDef = WeaponDatabase.Instance.GetWeapon(wId) ?? WeaponDatabase.Instance.GetRandomFfaStarterWeapon();
+            if (wDef == null) return;
+
+            if (wDef.ammoType != AmmoType.None && wDef.ammoType != AmmoType.Consumable)
+                Inventory.SetAmmoReserve(wDef.ammoType, Mathf.Max(999, Mathf.Max(1, wDef.magazineSize) * 16));
+
+            Inventory.TryAddWeapon(wDef, ItemRarity.Rare, wDef.magazineSize, false, transform.position);
             Inventory.SelectSlot(0);
             RefreshEquippedVisual();
         }
@@ -801,7 +887,7 @@ namespace CircleRoyale
             {
                 Destroy(_dropRope);
                 _dropRope = null;
-                _dropRopeSr = null;
+                _dropRopeLr = null;
             }
             IsDropping = false;
             if (forceNormalScale)
@@ -842,7 +928,7 @@ namespace CircleRoyale
             {
                 Destroy(_dropRope);
                 _dropRope = null;
-                _dropRopeSr = null;
+                _dropRopeLr = null;
             }
 
             GameObject ring = new GameObject("DropShadowRing");
@@ -860,35 +946,71 @@ namespace CircleRoyale
             _dropShadowRing = ring;
             _dropShadowRingSr = rSr;
 
-            // Vertical descent rope tethered to the dropping fighter
+            // Dynamic multi-node descent rope tethered to the dropping fighter
             GameObject rope = new GameObject("DropRope");
             if (transform.parent != null)
                 rope.transform.SetParent(transform.parent, true);
-            var ropeSr = rope.AddComponent<SpriteRenderer>();
-            ropeSr.sprite = ProceduralAssetFactory.SquareSprite;
-            ropeSr.color = new Color(0.72f, 0.58f, 0.36f, IsHumanPlayer ? 0.94f : 0.72f);
-            ropeSr.sortingOrder = 18;
-            ropeSr.enabled = IsHumanPlayer || _isVisibleToLocalPlayer;
+            const int nodeCount = 12;
+            var ropeLr = rope.AddComponent<LineRenderer>();
+            ropeLr.useWorldSpace = true;
+            ropeLr.positionCount = nodeCount;
+            ropeLr.numCapVertices = 4;
+            ropeLr.numCornerVertices = 4;
+            ropeLr.material = new Material(Shader.Find("Sprites/Default"));
+            ropeLr.widthCurve = new AnimationCurve(
+                new Keyframe(0f, 0.088f),
+                new Keyframe(0.55f, 0.072f),
+                new Keyframe(1f, 0.048f));
+            float ropeBaseAlpha = IsHumanPlayer ? 0.96f : 0.78f;
+            ropeLr.startColor = new Color(0.84f, 0.70f, 0.44f, ropeBaseAlpha);
+            ropeLr.endColor = new Color(0.46f, 0.36f, 0.24f, ropeBaseAlpha * 0.48f);
+            ropeLr.sortingOrder = 18;
+            ropeLr.enabled = IsHumanPlayer || _isVisibleToLocalPlayer;
 
-            GameObject hook = new GameObject("RopeHarness");
-            hook.transform.SetParent(rope.transform, false);
-            hook.transform.localPosition = new Vector3(0f, -0.5f, 0f);
-            hook.transform.localScale = new Vector3(1.8f, 0.04f, 1f);
-            var hookSr = hook.AddComponent<SpriteRenderer>();
-            hookSr.sprite = ProceduralAssetFactory.SquareSprite;
-            hookSr.color = new Color(0.28f, 0.32f, 0.38f, 0.95f);
-            hookSr.sortingOrder = 19;
+            // Articulated 3-piece carabiner harness at bottom anchor
+            GameObject hookGroup = new GameObject("RopeHarnessGroup");
+            hookGroup.transform.SetParent(rope.transform, false);
+            var hookBody = new GameObject("HarnessBar");
+            hookBody.transform.SetParent(hookGroup.transform, false);
+            hookBody.transform.localScale = new Vector3(0.22f, 0.07f, 1f);
+            var hookBodySr = hookBody.AddComponent<SpriteRenderer>();
+            hookBodySr.sprite = ProceduralAssetFactory.SquareSprite;
+            hookBodySr.color = new Color(0.26f, 0.30f, 0.36f, 0.96f);
+            hookBodySr.sortingOrder = 19;
+
+            var hookRing = new GameObject("CarabinerRing");
+            hookRing.transform.SetParent(hookGroup.transform, false);
+            hookRing.transform.localPosition = new Vector3(0f, 0.06f, 0f);
+            hookRing.transform.localScale = new Vector3(0.14f, 0.14f, 1f);
+            var hookRingSr = hookRing.AddComponent<SpriteRenderer>();
+            hookRingSr.sprite = ProceduralAssetFactory.CircleOutlineSprite;
+            hookRingSr.color = new Color(0.86f, 0.72f, 0.28f, 0.96f);
+            hookRingSr.sortingOrder = 20;
+
+            var hookPin = new GameObject("SafetyLatch");
+            hookPin.transform.SetParent(hookGroup.transform, false);
+            hookPin.transform.localPosition = new Vector3(0.06f, 0.04f, 0f);
+            hookPin.transform.localScale = new Vector3(0.06f, 0.08f, 1f);
+            var hookPinSr = hookPin.AddComponent<SpriteRenderer>();
+            hookPinSr.sprite = ProceduralAssetFactory.SquareSprite;
+            hookPinSr.color = new Color(0.95f, 0.48f, 0.18f, 0.95f);
+            hookPinSr.sortingOrder = 21;
 
             _dropRope = rope;
-            _dropRopeSr = ropeSr;
+            _dropRopeLr = ropeLr;
 
             float elapsed = 0f;
+            float nextSparkTime = 0.08f;
             Vector3 startScale = new Vector3(3.1f, 3.1f, 1f);
             Vector3 endScale = new Vector3(0.92f, 0.92f, 1f);
+            Vector3 prevPos = transform.position;
+            Vector3[] ropeNodes = new Vector3[nodeCount];
+            float windPhase = Random.Range(0f, Mathf.PI * 2f);
 
             while (elapsed < duration)
             {
-                elapsed += Time.deltaTime;
+                float dt = Mathf.Max(0.0001f, Time.deltaTime);
+                elapsed += dt;
                 float t = Mathf.Clamp01(elapsed / duration);
                 float ease = 1f - Mathf.Pow(1f - t, 3f);
                 transform.localScale = Vector3.Lerp(startScale, endScale, ease);
@@ -899,17 +1021,43 @@ namespace CircleRoyale
                     ring.transform.localScale = new Vector3(ringS, ringS, 1f);
                     if (rSr != null) rSr.enabled = IsHumanPlayer || _isVisibleToLocalPlayer;
                 }
-                if (rope != null)
+                if (rope != null && ropeLr != null)
                 {
-                    float swayX = Mathf.Sin(elapsed * 7f) * 0.08f * (1f - ease * 0.5f);
-                    float ropeHeight = Mathf.Lerp(11.5f, 5.2f, ease);
-                    Vector3 anchor = transform.position + new Vector3(0.10f, 0.12f, 0f);
-                    rope.transform.position = anchor + new Vector3(swayX * 0.5f, ropeHeight * 0.5f, 0f);
-                    rope.transform.rotation = Quaternion.Euler(0f, 0f, -swayX * 8f);
-                    rope.transform.localScale = new Vector3(0.075f, ropeHeight, 1f);
+                    Vector3 vel = (transform.position - prevPos) / dt;
+                    prevPos = transform.position;
+                    float ropeHeight = Mathf.Lerp(12.2f, 5.1f, ease);
+                    Vector3 anchor = transform.position + new Vector3(0.11f, 0.14f, 0f);
+                    float tensionOsc = Mathf.Sin(elapsed * 14f + windPhase) * (1f - ease * 0.65f) * 0.12f;
+                    float dragLagX = Mathf.Clamp(-vel.x * 0.09f, -1.35f, 1.35f);
+                    float dragLagY = Mathf.Clamp(-vel.y * 0.04f, -0.55f, 0.55f);
+
+                    for (int i = 0; i < nodeCount; i++)
+                    {
+                        float f = i / (float)(nodeCount - 1);
+                        float belly = Mathf.Sin(f * Mathf.PI);
+                        float windWave = Mathf.Sin(elapsed * 8.5f - f * 4.4f + windPhase) * 0.19f * f * (1f - ease * 0.38f);
+                        float x = anchor.x + dragLagX * Mathf.Pow(f, 1.25f) + windWave + tensionOsc * belly;
+                        float y = anchor.y + f * ropeHeight + dragLagY * f * 0.35f;
+                        ropeNodes[i] = new Vector3(x, y, 0f);
+                        ropeLr.SetPosition(i, ropeNodes[i]);
+                    }
+
+                    Vector3 tangent = (ropeNodes[2] - ropeNodes[0]).normalized;
+                    float harnessTilt = Mathf.Atan2(tangent.y, tangent.x) * Mathf.Rad2Deg - 90f;
+                    hookGroup.transform.position = anchor;
+                    hookGroup.transform.rotation = Quaternion.Euler(0f, 0f, harnessTilt);
+
                     bool vis = IsHumanPlayer || _isVisibleToLocalPlayer;
-                    if (ropeSr != null) ropeSr.enabled = vis;
-                    if (hookSr != null) hookSr.enabled = vis;
+                    ropeLr.enabled = vis;
+                    hookBodySr.enabled = vis;
+                    hookRingSr.enabled = vis;
+                    hookPinSr.enabled = vis;
+
+                    if (vis && t < 0.85f && elapsed >= nextSparkTime)
+                    {
+                        nextSparkTime = elapsed + (IsHumanPlayer ? 0.09f : 0.18f);
+                        Projectile.SpawnImpactSparks(anchor + new Vector3(0f, 0.22f, 0f), Vector2.up, new Color(1f, 0.74f, 0.32f), 2);
+                    }
                 }
                 if (_bodySr != null)
                 {
@@ -937,11 +1085,11 @@ namespace CircleRoyale
                 var detached = _dropRope;
                 bool showDetached = IsHumanPlayer || _isVisibleToLocalPlayer;
                 _dropRope = null;
-                _dropRopeSr = null;
+                _dropRopeLr = null;
                 if (showDetached)
                 {
                     var detachAnim = detached.AddComponent<DropRopeDetachAnim>();
-                    detachAnim.Initialize(detached.transform.position, transform.position + new Vector3(0.16f, -0.05f, 0f));
+                    detachAnim.Initialize(transform.position + new Vector3(0.16f, -0.05f, 0f), ropeNodes);
                 }
                 else
                 {
@@ -978,7 +1126,7 @@ namespace CircleRoyale
             {
                 Destroy(_dropRope);
                 _dropRope = null;
-                _dropRopeSr = null;
+                _dropRopeLr = null;
             }
         }
 
@@ -1093,158 +1241,211 @@ namespace CircleRoyale
             _accessorySrs.Clear();
             switch (accIdx)
             {
-                case 1: // Stirnlampe (auf WeaponPivot, dreht mit Aim)
+                case 1: // Stirnlampe (+ Metallring & Lichtkern)
                     AddAccSprite("HeadlampStrap", _weaponPivot, new Vector3(0.10f, 0f, 0f), new Vector3(0.56f, 0.72f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.16f, 0.18f, 0.22f), 10);
                     AddAccSprite("HeadlampHousing", _weaponPivot, new Vector3(0.40f, 0f, 0f), new Vector3(0.24f, 0.34f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.22f, 0.24f, 0.28f), 11);
+                    AddAccSprite("HeadlampBezel", _weaponPivot, new Vector3(0.45f, 0f, 0f), new Vector3(0.19f, 0.27f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.68f, 0.74f, 0.82f), 12);
                     AddAccSprite("HeadlampLens", _weaponPivot, new Vector3(0.46f, 0f, 0f), new Vector3(0.14f, 0.22f, 1f), ProceduralAssetFactory.CircleSprite, new Color(1f, 0.92f, 0.45f), 12);
-                    AddAccSprite("HeadlampGlow", _weaponPivot, new Vector3(0.95f, 0f, 0f), new Vector3(1.35f, 1.05f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(1f, 0.88f, 0.42f, 0.34f), 9);
+                    AddAccSprite("HeadlampHotspot", _weaponPivot, new Vector3(0.47f, 0f, 0f), new Vector3(0.07f, 0.10f, 1f), ProceduralAssetFactory.CircleSprite, Color.white, 13);
+                    AddAccSprite("HeadlampGlow", _weaponPivot, new Vector3(0.95f, 0f, 0f), new Vector3(1.45f, 1.12f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(1f, 0.88f, 0.42f, 0.36f), 9);
                     break;
-                case 2: // Schutzbrille
+                case 2: // Schutzbrille (+ Nasenbrücke & Glanzreflexe)
                     AddAccSprite("GogglesStrap", _weaponPivot, new Vector3(0.08f, 0f, 0f), new Vector3(0.62f, 0.74f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.14f, 0.16f, 0.20f), 10);
                     AddAccSprite("GogglesFrame", _weaponPivot, new Vector3(0.36f, 0f, 0f), new Vector3(0.18f, 0.60f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.18f, 0.22f, 0.26f), 11);
+                    AddAccSprite("GogglesBridge", _weaponPivot, new Vector3(0.38f, 0f, 0f), new Vector3(0.09f, 0.14f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.55f, 0.62f, 0.70f), 12);
                     AddAccSprite("GogglesLensL", _weaponPivot, new Vector3(0.39f, 0.15f, 0f), new Vector3(0.12f, 0.22f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.28f, 0.90f, 1f), 12);
                     AddAccSprite("GogglesLensR", _weaponPivot, new Vector3(0.39f, -0.15f, 0f), new Vector3(0.12f, 0.22f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.28f, 0.90f, 1f), 12);
+                    AddAccSprite("GogglesGlintL", _weaponPivot, new Vector3(0.41f, 0.18f, 0f), new Vector3(0.04f, 0.10f, 1f), ProceduralAssetFactory.SquareSprite, Color.white, 13);
+                    AddAccSprite("GogglesGlintR", _weaponPivot, new Vector3(0.41f, -0.12f, 0f), new Vector3(0.04f, 0.10f, 1f), ProceduralAssetFactory.SquareSprite, Color.white, 13);
                     break;
-                case 3: // Hörner-Helm
+                case 3: // Hörner-Helm (+ Stirnschiene & Hornringe)
                     AddAccSprite("HelmRim", transform, new Vector3(0f, 0.14f, 0f), new Vector3(0.84f, 0.42f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.36f, 0.38f, 0.42f), 10);
+                    AddAccSprite("HelmTrim", transform, new Vector3(0f, 0.02f, 0f), new Vector3(0.86f, 0.08f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.62f, 0.66f, 0.72f), 11);
+                    AddAccSprite("HelmRivet", transform, new Vector3(0f, 0.14f, 0f), new Vector3(0.12f, 0.12f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.76f, 0.80f, 0.86f), 12);
                     var h1 = AddAccSprite("HornL", transform, new Vector3(-0.36f, 0.36f, 0f), new Vector3(0.18f, 0.38f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.86f, 0.80f, 0.68f), 11);
                     h1.transform.localRotation = Quaternion.Euler(0f, 0f, 40f);
-                    var h1Tip = AddAccSprite("HornLTip", transform, new Vector3(-0.48f, 0.48f, 0f), new Vector3(0.10f, 0.20f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.96f, 0.92f, 0.84f), 12);
+                    var h1Band = AddAccSprite("HornLBand", transform, new Vector3(-0.31f, 0.30f, 0f), new Vector3(0.20f, 0.07f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.58f, 0.48f, 0.34f), 12);
+                    h1Band.transform.localRotation = h1.transform.localRotation;
+                    AddAccSprite("HornLTip", transform, new Vector3(-0.48f, 0.48f, 0f), new Vector3(0.10f, 0.20f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.96f, 0.92f, 0.84f), 12);
                     var h2 = AddAccSprite("HornR", transform, new Vector3(0.36f, 0.36f, 0f), new Vector3(0.18f, 0.38f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.86f, 0.80f, 0.68f), 11);
                     h2.transform.localRotation = Quaternion.Euler(0f, 0f, -40f);
+                    var h2Band = AddAccSprite("HornRBand", transform, new Vector3(0.31f, 0.30f, 0f), new Vector3(0.20f, 0.07f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.58f, 0.48f, 0.34f), 12);
+                    h2Band.transform.localRotation = h2.transform.localRotation;
                     AddAccSprite("HornRTip", transform, new Vector3(0.48f, 0.48f, 0f), new Vector3(0.10f, 0.20f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.96f, 0.92f, 0.84f), 12);
                     break;
-                case 4: // Heiligenschein
-                    AddAccSprite("HaloGlow", transform, new Vector3(0f, 0.48f, 0f), new Vector3(0.98f, 0.48f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(1f, 0.88f, 0.32f, 0.36f), 11);
+                case 4: // Heiligenschein (+ Lichtfunken)
+                    AddAccSprite("HaloGlow", transform, new Vector3(0f, 0.48f, 0f), new Vector3(1.04f, 0.52f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(1f, 0.88f, 0.32f, 0.38f), 11);
                     AddAccSprite("Halo", transform, new Vector3(0f, 0.48f, 0f), new Vector3(0.76f, 0.32f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(1f, 0.86f, 0.28f, 0.98f), 12);
-                    AddAccSprite("HaloInner", transform, new Vector3(0f, 0.48f, 0f), new Vector3(0.62f, 0.22f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(1f, 0.98f, 0.78f, 0.85f), 13);
+                    AddAccSprite("HaloInner", transform, new Vector3(0f, 0.48f, 0f), new Vector3(0.62f, 0.22f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(1f, 0.98f, 0.78f, 0.88f), 13);
+                    AddAccSprite("HaloSparkL", transform, new Vector3(-0.40f, 0.50f, 0f), new Vector3(0.08f, 0.08f, 1f), ProceduralAssetFactory.CircleSprite, Color.white, 14);
+                    AddAccSprite("HaloSparkR", transform, new Vector3(0.40f, 0.50f, 0f), new Vector3(0.08f, 0.08f, 1f), ProceduralAssetFactory.CircleSprite, Color.white, 14);
                     break;
-                case 5: // Krone
-                    AddAccSprite("CrownGlow", transform, new Vector3(0f, 0.52f, 0f), new Vector3(0.85f, 0.72f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(1f, 0.80f, 0.18f, 0.28f), 11);
+                case 5: // Krone (+ Seiten-Juwelen & Band)
+                    AddAccSprite("CrownGlow", transform, new Vector3(0f, 0.52f, 0f), new Vector3(0.90f, 0.76f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(1f, 0.80f, 0.18f, 0.30f), 11);
                     AddAccSprite("Crown", transform, new Vector3(0f, 0.52f, 0f), new Vector3(0.64f, 0.64f, 1f), ProceduralAssetFactory.UiCrownSprite, new Color(1f, 0.80f, 0.18f), 12);
+                    AddAccSprite("CrownBand", transform, new Vector3(0f, 0.39f, 0f), new Vector3(0.48f, 0.06f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.84f, 0.58f, 0.08f), 12);
                     AddAccSprite("CrownGem", transform, new Vector3(0f, 0.44f, 0f), new Vector3(0.12f, 0.12f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.95f, 0.20f, 0.32f), 13);
+                    AddAccSprite("CrownGemL", transform, new Vector3(-0.16f, 0.43f, 0f), new Vector3(0.07f, 0.07f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.32f, 0.92f, 1f), 13);
+                    AddAccSprite("CrownGemR", transform, new Vector3(0.16f, 0.43f, 0f), new Vector3(0.07f, 0.07f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.32f, 0.92f, 1f), 13);
                     break;
-                case 6: // Kristall-Aura (3 Kristallsplitter + Kern-Glow)
-                    AddAccSprite("CrystalCoreGlow", transform, Vector3.zero, new Vector3(1.45f, 1.45f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(0.32f, 0.92f, 1f, 0.22f), 7);
+                case 6: // Kristall-Aura (+ Orbit-Ring & doppelte Kristallsplitter)
+                    AddAccSprite("CrystalCoreGlow", transform, Vector3.zero, new Vector3(1.50f, 1.50f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(0.32f, 0.92f, 1f, 0.24f), 7);
+                    AddAccSprite("CrystalOrbitRing", transform, Vector3.zero, new Vector3(1.16f, 1.16f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.32f, 0.92f, 1f, 0.32f), 8);
                     for (int i = 0; i < 3; i++)
                     {
                         float ang = i * 120f * Mathf.Deg2Rad;
                         Vector3 pos = new Vector3(Mathf.Cos(ang) * 0.58f, Mathf.Sin(ang) * 0.58f, 0f);
                         Color cCol = i % 2 == 0 ? new Color(0.32f, 0.92f, 1f) : new Color(0.76f, 0.42f, 1f);
-                        var cr = AddAccSprite($"CrystalShard_{i}", transform, pos, new Vector3(0.15f, 0.28f, 1f), ProceduralAssetFactory.SquareSprite, cCol, 11);
+                        var cr = AddAccSprite($"CrystalShard_{i}", transform, pos, new Vector3(0.16f, 0.30f, 1f), ProceduralAssetFactory.SquareSprite, cCol, 11);
                         cr.transform.localRotation = Quaternion.Euler(0f, 0f, ang * Mathf.Rad2Deg - 90f);
-                        var crIn = AddAccSprite($"CrystalInner_{i}", transform, pos, new Vector3(0.07f, 0.16f, 1f), ProceduralAssetFactory.SquareSprite, Color.white, 12);
+                        var crIn = AddAccSprite($"CrystalInner_{i}", transform, pos, new Vector3(0.08f, 0.17f, 1f), ProceduralAssetFactory.SquareSprite, Color.white, 12);
                         crIn.transform.localRotation = cr.transform.localRotation;
                     }
                     break;
-                case 7: // Piraten-Kopftuch
+                case 7: // Piraten-Kopftuch (+ Totenkopf-Emblem & Knoten-Ende)
                     AddAccSprite("BandanaTop", transform, new Vector3(0f, 0.22f, 0f), new Vector3(0.80f, 0.36f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.82f, 0.18f, 0.22f), 11);
                     AddAccSprite("BandanaTrim", transform, new Vector3(0f, 0.08f, 0f), new Vector3(0.82f, 0.08f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.96f, 0.84f, 0.32f), 12);
+                    AddAccSprite("BandanaEmblem", transform, new Vector3(0f, 0.22f, 0f), new Vector3(0.14f, 0.14f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.96f, 0.94f, 0.88f), 13);
                     AddAccSprite("BandanaKnot", transform, new Vector3(-0.46f, 0.18f, 0f), new Vector3(0.22f, 0.18f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.68f, 0.12f, 0.16f), 11);
                     var bTail = AddAccSprite("BandanaTail", transform, new Vector3(-0.56f, 0.06f, 0f), new Vector3(0.14f, 0.26f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.78f, 0.16f, 0.20f), 10);
                     bTail.transform.localRotation = Quaternion.Euler(0f, 0f, 32f);
                     break;
-                case 8: // Ninja-Stirnband
+                case 8: // Ninja-Stirnband (+ Nieten auf Metallplatte & Schwanz-Streifen)
                     AddAccSprite("Headband", _weaponPivot, new Vector3(0.26f, 0f, 0f), new Vector3(0.15f, 0.74f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.16f, 0.18f, 0.24f), 11);
                     AddAccSprite("HeadbandPlate", _weaponPivot, new Vector3(0.36f, 0f, 0f), new Vector3(0.11f, 0.32f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.78f, 0.82f, 0.88f), 12);
+                    AddAccSprite("HeadbandRivetL", _weaponPivot, new Vector3(0.36f, 0.12f, 0f), new Vector3(0.04f, 0.04f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.32f, 0.36f, 0.42f), 13);
+                    AddAccSprite("HeadbandRivetR", _weaponPivot, new Vector3(0.36f, -0.12f, 0f), new Vector3(0.04f, 0.04f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.32f, 0.36f, 0.42f), 13);
                     AddAccSprite("HeadbandCrest", _weaponPivot, new Vector3(0.38f, 0f, 0f), new Vector3(0.06f, 0.12f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.88f, 0.22f, 0.24f), 13);
                     var nTail1 = AddAccSprite("NinjaTail1", _weaponPivot, new Vector3(-0.44f, 0.14f, 0f), new Vector3(0.34f, 0.09f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.16f, 0.18f, 0.24f), 9);
                     nTail1.transform.localRotation = Quaternion.Euler(0f, 0f, 18f);
                     var nTail2 = AddAccSprite("NinjaTail2", _weaponPivot, new Vector3(-0.42f, -0.12f, 0f), new Vector3(0.30f, 0.08f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.16f, 0.18f, 0.24f), 9);
                     nTail2.transform.localRotation = Quaternion.Euler(0f, 0f, -20f);
                     break;
-                case 9: // Engel-Flügel (mehrschichtige Federn)
+                case 9: // Engel-Flügel (3. goldene Federspitzen + Lichtkante)
                     var wL = AddAccSprite("WingL", transform, new Vector3(-0.56f, 0.04f, 0f), new Vector3(0.46f, 0.78f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(0.95f, 0.98f, 1f, 0.92f), 8);
                     wL.transform.localRotation = Quaternion.Euler(0f, 0f, 24f);
                     var wL2 = AddAccSprite("WingLInner", transform, new Vector3(-0.48f, -0.06f, 0f), new Vector3(0.28f, 0.52f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.86f, 0.92f, 1f, 0.90f), 9);
                     wL2.transform.localRotation = Quaternion.Euler(0f, 0f, 30f);
+                    var wL3 = AddAccSprite("WingLGold", transform, new Vector3(-0.44f, 0.14f, 0f), new Vector3(0.12f, 0.32f, 1f), ProceduralAssetFactory.SquareSprite, new Color(1f, 0.92f, 0.56f, 0.85f), 10);
+                    wL3.transform.localRotation = Quaternion.Euler(0f, 0f, 18f);
                     var wR = AddAccSprite("WingR", transform, new Vector3(0.56f, 0.04f, 0f), new Vector3(0.46f, 0.78f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(0.95f, 0.98f, 1f, 0.92f), 8);
                     wR.transform.localRotation = Quaternion.Euler(0f, 0f, -24f);
                     var wR2 = AddAccSprite("WingRInner", transform, new Vector3(0.48f, -0.06f, 0f), new Vector3(0.28f, 0.52f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.86f, 0.92f, 1f, 0.90f), 9);
                     wR2.transform.localRotation = Quaternion.Euler(0f, 0f, -30f);
+                    var wR3 = AddAccSprite("WingRGold", transform, new Vector3(0.44f, 0.14f, 0f), new Vector3(0.12f, 0.32f, 1f), ProceduralAssetFactory.SquareSprite, new Color(1f, 0.92f, 0.56f, 0.85f), 10);
+                    wR3.transform.localRotation = Quaternion.Euler(0f, 0f, -18f);
                     break;
-                case 10: // Teufel-Hörner
+                case 10: // Teufel-Hörner (+ Basisringe & Glutkern)
                     var dL = AddAccSprite("DevilHornL", transform, new Vector3(-0.30f, 0.36f, 0f), new Vector3(0.15f, 0.42f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.86f, 0.14f, 0.16f), 11);
                     dL.transform.localRotation = Quaternion.Euler(0f, 0f, 30f);
+                    var dLBase = AddAccSprite("DevilBaseL", transform, new Vector3(-0.22f, 0.24f, 0f), new Vector3(0.18f, 0.08f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.32f, 0.08f, 0.10f), 12);
+                    dLBase.transform.localRotation = dL.transform.localRotation;
                     AddAccSprite("DevilTipL", transform, new Vector3(-0.42f, 0.52f, 0f), new Vector3(0.09f, 0.16f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.20f, 0.06f, 0.08f), 12);
                     var dR = AddAccSprite("DevilHornR", transform, new Vector3(0.30f, 0.36f, 0f), new Vector3(0.15f, 0.42f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.86f, 0.14f, 0.16f), 11);
                     dR.transform.localRotation = Quaternion.Euler(0f, 0f, -30f);
+                    var dRBase = AddAccSprite("DevilBaseR", transform, new Vector3(0.22f, 0.24f, 0f), new Vector3(0.18f, 0.08f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.32f, 0.08f, 0.10f), 12);
+                    dRBase.transform.localRotation = dR.transform.localRotation;
                     AddAccSprite("DevilTipR", transform, new Vector3(0.42f, 0.52f, 0f), new Vector3(0.09f, 0.16f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.20f, 0.06f, 0.08f), 12);
                     break;
-                case 11: // Laser-Visier
+                case 11: // Laser-Visier (+ Scanlinie & Seiten-Sensor)
                     AddAccSprite("LaserFrame", _weaponPivot, new Vector3(0.34f, 0f, 0f), new Vector3(0.16f, 0.66f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.16f, 0.18f, 0.22f), 11);
                     AddAccSprite("LaserVisor", _weaponPivot, new Vector3(0.40f, 0f, 0f), new Vector3(0.10f, 0.58f, 1f), ProceduralAssetFactory.SquareSprite, new Color(1f, 0.22f, 0.30f), 12);
-                    AddAccSprite("LaserDot", _weaponPivot, new Vector3(0.44f, 0.18f, 0f), new Vector3(0.07f, 0.07f, 1f), ProceduralAssetFactory.CircleSprite, Color.white, 13);
-                    AddAccSprite("LaserVisorGlow", _weaponPivot, new Vector3(0.50f, 0f, 0f), new Vector3(0.38f, 0.80f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(1f, 0.18f, 0.24f, 0.45f), 10);
+                    AddAccSprite("LaserScanLine", _weaponPivot, new Vector3(0.42f, 0f, 0f), new Vector3(0.03f, 0.50f, 1f), ProceduralAssetFactory.SquareSprite, new Color(1f, 0.72f, 0.76f), 13);
+                    AddAccSprite("LaserDot", _weaponPivot, new Vector3(0.44f, 0.18f, 0f), new Vector3(0.07f, 0.07f, 1f), ProceduralAssetFactory.CircleSprite, Color.white, 14);
+                    AddAccSprite("LaserVisorGlow", _weaponPivot, new Vector3(0.50f, 0f, 0f), new Vector3(0.42f, 0.84f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(1f, 0.18f, 0.24f, 0.48f), 10);
                     break;
-                case 12: // Zylinder-Hut
+                case 12: // Zylinder-Hut (+ Glanzstreifen & Hutband-Rand)
                     AddAccSprite("TopHatBrim", transform, new Vector3(0f, 0.34f, 0f), new Vector3(0.80f, 0.15f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.16f, 0.16f, 0.20f), 11);
                     AddAccSprite("TopHatBody", transform, new Vector3(0f, 0.56f, 0f), new Vector3(0.48f, 0.44f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.24f, 0.24f, 0.28f), 11);
+                    AddAccSprite("TopHatShine", transform, new Vector3(-0.12f, 0.58f, 0f), new Vector3(0.07f, 0.36f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.36f, 0.36f, 0.44f), 12);
                     AddAccSprite("TopHatBand", transform, new Vector3(0f, 0.42f, 0f), new Vector3(0.50f, 0.10f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.86f, 0.22f, 0.24f), 12);
                     AddAccSprite("TopHatBuckle", transform, new Vector3(0.10f, 0.42f, 0f), new Vector3(0.12f, 0.12f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.96f, 0.82f, 0.24f), 13);
+                    AddAccSprite("TopHatBucklePin", transform, new Vector3(0.10f, 0.42f, 0f), new Vector3(0.05f, 0.05f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.20f, 0.16f, 0.12f), 14);
                     break;
-                case 13: // Katzen-Ohren
+                case 13: // Katzen-Ohren (+ Haar-Büschel & Spitzen)
                     var cL = AddAccSprite("CatEarL", transform, new Vector3(-0.28f, 0.38f, 0f), new Vector3(0.22f, 0.28f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.96f, 0.56f, 0.78f), 11);
                     cL.transform.localRotation = Quaternion.Euler(0f, 0f, 22f);
                     var cLIn = AddAccSprite("CatEarLIn", transform, new Vector3(-0.28f, 0.36f, 0f), new Vector3(0.11f, 0.16f, 1f), ProceduralAssetFactory.SquareSprite, new Color(1f, 0.84f, 0.92f), 12);
                     cLIn.transform.localRotation = cL.transform.localRotation;
+                    AddAccSprite("CatEarRingL", transform, new Vector3(-0.37f, 0.42f, 0f), new Vector3(0.07f, 0.07f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(1f, 0.86f, 0.24f), 13);
                     var cR = AddAccSprite("CatEarR", transform, new Vector3(0.28f, 0.38f, 0f), new Vector3(0.22f, 0.28f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.96f, 0.56f, 0.78f), 11);
                     cR.transform.localRotation = Quaternion.Euler(0f, 0f, -22f);
                     var cRIn = AddAccSprite("CatEarRIn", transform, new Vector3(0.28f, 0.36f, 0f), new Vector3(0.11f, 0.16f, 1f), ProceduralAssetFactory.SquareSprite, new Color(1f, 0.84f, 0.92f), 12);
                     cRIn.transform.localRotation = cR.transform.localRotation;
+                    AddAccSprite("CatEarRingR", transform, new Vector3(0.37f, 0.42f, 0f), new Vector3(0.07f, 0.07f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(1f, 0.86f, 0.24f), 13);
                     break;
-                case 14: // Samurai-Kamm
-                    AddAccSprite("SamuraiBase", transform, new Vector3(0f, 0.32f, 0f), new Vector3(0.32f, 0.16f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.22f, 0.22f, 0.26f), 11);
+                case 14: // Samurai-Kamm (+ Nackenschutz & Goldring)
+                    AddAccSprite("SamuraiBase", transform, new Vector3(0f, 0.32f, 0f), new Vector3(0.36f, 0.16f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.22f, 0.22f, 0.26f), 11);
+                    AddAccSprite("SamuraiRim", transform, new Vector3(0f, 0.24f, 0f), new Vector3(0.68f, 0.08f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.36f, 0.36f, 0.42f), 10);
                     var sL = AddAccSprite("SamuraiL", transform, new Vector3(-0.22f, 0.50f, 0f), new Vector3(0.12f, 0.46f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.94f, 0.76f, 0.24f), 12);
                     sL.transform.localRotation = Quaternion.Euler(0f, 0f, 34f);
                     var sR = AddAccSprite("SamuraiR", transform, new Vector3(0.22f, 0.50f, 0f), new Vector3(0.12f, 0.46f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.94f, 0.76f, 0.24f), 12);
                     sR.transform.localRotation = Quaternion.Euler(0f, 0f, -34f);
-                    AddAccSprite("SamuraiCrest", transform, new Vector3(0f, 0.40f, 0f), new Vector3(0.14f, 0.14f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.92f, 0.22f, 0.22f), 13);
+                    AddAccSprite("SamuraiCrestRing", transform, new Vector3(0f, 0.40f, 0f), new Vector3(0.18f, 0.18f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.98f, 0.82f, 0.28f), 12);
+                    AddAccSprite("SamuraiCrest", transform, new Vector3(0f, 0.40f, 0f), new Vector3(0.12f, 0.12f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.92f, 0.22f, 0.22f), 13);
                     break;
-                case 15: // Sternen-Kranz
-                    AddAccSprite("StarRing", transform, Vector3.zero, new Vector3(1.14f, 1.14f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.76f, 0.88f, 1f, 0.45f), 9);
+                case 15: // Sternen-Kranz (+ Zwischensterne)
+                    AddAccSprite("StarRing", transform, Vector3.zero, new Vector3(1.14f, 1.14f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.76f, 0.88f, 1f, 0.48f), 9);
                     for (int i = 0; i < 4; i++)
                     {
                         float ang = i * 90f * Mathf.Deg2Rad;
                         Vector3 pos = new Vector3(Mathf.Cos(ang) * 0.57f, Mathf.Sin(ang) * 0.57f, 0f);
-                        AddAccSprite($"StarOrbit_{i}", transform, pos, new Vector3(0.17f, 0.17f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.76f, 0.88f, 1f), 11);
-                        AddAccSprite($"StarCore_{i}", transform, pos, new Vector3(0.08f, 0.08f, 1f), ProceduralAssetFactory.CircleSprite, Color.white, 12);
+                        AddAccSprite($"StarOrbit_{i}", transform, pos, new Vector3(0.18f, 0.18f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.76f, 0.88f, 1f), 11);
+                        AddAccSprite($"StarCore_{i}", transform, pos, new Vector3(0.09f, 0.09f, 1f), ProceduralAssetFactory.CircleSprite, Color.white, 12);
+                        float mAng = (i * 90f + 45f) * Mathf.Deg2Rad;
+                        AddAccSprite($"StarMini_{i}", transform, new Vector3(Mathf.Cos(mAng) * 0.57f, Mathf.Sin(mAng) * 0.57f, 0f), new Vector3(0.08f, 0.08f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.88f, 0.94f, 1f), 11);
                     }
                     break;
-                case 16: // Energie-Kern
-                    AddAccSprite("EnergyRing", transform, Vector3.zero, new Vector3(1.18f, 1.18f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.28f, 1f, 0.72f, 0.80f), 8);
-                    AddAccSprite("EnergyRingInner", transform, Vector3.zero, new Vector3(0.98f, 0.98f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.75f, 1f, 0.90f, 0.55f), 9);
-                    AddAccSprite("EnergyGlow", transform, Vector3.zero, new Vector3(1.42f, 1.42f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(0.28f, 1f, 0.72f, 0.28f), 7);
+                case 16: // Energie-Kern (+ 4 Kern-Knoten)
+                    AddAccSprite("EnergyRing", transform, Vector3.zero, new Vector3(1.18f, 1.18f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.28f, 1f, 0.72f, 0.84f), 8);
+                    AddAccSprite("EnergyRingInner", transform, Vector3.zero, new Vector3(0.98f, 0.98f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.75f, 1f, 0.90f, 0.60f), 9);
+                    AddAccSprite("EnergyGlow", transform, Vector3.zero, new Vector3(1.48f, 1.48f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(0.28f, 1f, 0.72f, 0.30f), 7);
+                    for (int i = 0; i < 4; i++)
+                    {
+                        float ang = (i * 90f + 45f) * Mathf.Deg2Rad;
+                        AddAccSprite($"EnergyNode_{i}", transform, new Vector3(Mathf.Cos(ang) * 0.59f, Mathf.Sin(ang) * 0.59f, 0f), new Vector3(0.11f, 0.11f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.82f, 1f, 0.94f), 11);
+                    }
                     break;
-                case 17: // Schatten-Umhang
-                    AddAccSprite("ShadowCloak", transform, new Vector3(0f, -0.06f, 0f), new Vector3(1.32f, 1.32f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(0.46f, 0.22f, 0.72f, 0.60f), 7);
-                    AddAccSprite("ShadowRim", transform, new Vector3(0f, -0.06f, 0f), new Vector3(1.12f, 1.12f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.68f, 0.38f, 0.96f, 0.45f), 8);
+                case 17: // Schatten-Umhang (+ Kragen-Spitzen & Edelstein)
+                    AddAccSprite("ShadowCloak", transform, new Vector3(0f, -0.06f, 0f), new Vector3(1.36f, 1.36f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(0.46f, 0.22f, 0.72f, 0.64f), 7);
+                    AddAccSprite("ShadowRim", transform, new Vector3(0f, -0.06f, 0f), new Vector3(1.14f, 1.14f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.68f, 0.38f, 0.96f, 0.52f), 8);
+                    AddAccSprite("ShadowClasp", transform, new Vector3(0f, 0.28f, 0f), new Vector3(0.14f, 0.14f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.84f, 0.54f, 1f), 11);
                     break;
-                case 18: // Phönix-Flügel
+                case 18: // Phönix-Flügel (+ weiße Glutkerne)
                     var pwL = AddAccSprite("PhoenixWingL", transform, new Vector3(-0.62f, 0.04f, 0f), new Vector3(0.52f, 0.86f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(1f, 0.46f, 0.10f, 0.92f), 8);
                     pwL.transform.localRotation = Quaternion.Euler(0f, 0f, 26f);
                     var pwL2 = AddAccSprite("PhoenixTipL", transform, new Vector3(-0.56f, -0.08f, 0f), new Vector3(0.28f, 0.54f, 1f), ProceduralAssetFactory.SquareSprite, new Color(1f, 0.84f, 0.22f, 0.92f), 9);
                     pwL2.transform.localRotation = Quaternion.Euler(0f, 0f, 34f);
+                    var pwL3 = AddAccSprite("PhoenixCoreL", transform, new Vector3(-0.52f, 0.06f, 0f), new Vector3(0.12f, 0.30f, 1f), ProceduralAssetFactory.SquareSprite, new Color(1f, 0.98f, 0.74f), 10);
+                    pwL3.transform.localRotation = Quaternion.Euler(0f, 0f, 28f);
                     var pwR = AddAccSprite("PhoenixWingR", transform, new Vector3(0.62f, 0.04f, 0f), new Vector3(0.52f, 0.86f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(1f, 0.46f, 0.10f, 0.92f), 8);
                     pwR.transform.localRotation = Quaternion.Euler(0f, 0f, -26f);
                     var pwR2 = AddAccSprite("PhoenixTipR", transform, new Vector3(0.56f, -0.08f, 0f), new Vector3(0.28f, 0.54f, 1f), ProceduralAssetFactory.SquareSprite, new Color(1f, 0.84f, 0.22f, 0.92f), 9);
                     pwR2.transform.localRotation = Quaternion.Euler(0f, 0f, -34f);
+                    var pwR3 = AddAccSprite("PhoenixCoreR", transform, new Vector3(0.52f, 0.06f, 0f), new Vector3(0.12f, 0.30f, 1f), ProceduralAssetFactory.SquareSprite, new Color(1f, 0.98f, 0.74f), 10);
+                    pwR3.transform.localRotation = Quaternion.Euler(0f, 0f, -28f);
                     break;
-                case 19: // Cyber-Antennen
+                case 19: // Cyber-Antennen (+ Verbindungskabel & weiße Spitzenkerne)
+                    AddAccSprite("AntBridge", transform, new Vector3(0f, 0.28f, 0f), new Vector3(0.54f, 0.06f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.18f, 0.22f, 0.28f), 10);
                     AddAccSprite("AntBaseL", transform, new Vector3(-0.24f, 0.42f, 0f), new Vector3(0.08f, 0.34f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.22f, 0.26f, 0.32f), 11);
-                    AddAccSprite("AntTipL", transform, new Vector3(-0.24f, 0.60f, 0f), new Vector3(0.14f, 0.14f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.18f, 0.94f, 1f), 12);
+                    AddAccSprite("AntTipL", transform, new Vector3(-0.24f, 0.60f, 0f), new Vector3(0.15f, 0.15f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.18f, 0.94f, 1f), 12);
+                    AddAccSprite("AntCoreL", transform, new Vector3(-0.24f, 0.60f, 0f), new Vector3(0.06f, 0.06f, 1f), ProceduralAssetFactory.CircleSprite, Color.white, 13);
                     AddAccSprite("AntBaseR", transform, new Vector3(0.24f, 0.42f, 0f), new Vector3(0.08f, 0.34f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.22f, 0.26f, 0.32f), 11);
-                    AddAccSprite("AntTipR", transform, new Vector3(0.24f, 0.60f, 0f), new Vector3(0.14f, 0.14f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.18f, 0.94f, 1f), 12);
+                    AddAccSprite("AntTipR", transform, new Vector3(0.24f, 0.60f, 0f), new Vector3(0.15f, 0.15f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.18f, 0.94f, 1f), 12);
+                    AddAccSprite("AntCoreR", transform, new Vector3(0.24f, 0.60f, 0f), new Vector3(0.06f, 0.06f, 1f), ProceduralAssetFactory.CircleSprite, Color.white, 13);
                     break;
-                case 20: // Platin-Tiara
+                case 20: // Platin-Tiara (+ Saphir-Seitenedelsteine & Lichtkante)
                     AddAccSprite("TiaraBase", transform, new Vector3(0f, 0.38f, 0f), new Vector3(0.68f, 0.16f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.84f, 0.92f, 1f), 11);
                     AddAccSprite("TiaraPeakC", transform, new Vector3(0f, 0.52f, 0f), new Vector3(0.14f, 0.28f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.95f, 0.98f, 1f), 12);
                     AddAccSprite("TiaraPeakL", transform, new Vector3(-0.22f, 0.47f, 0f), new Vector3(0.10f, 0.18f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.88f, 0.94f, 1f), 12);
                     AddAccSprite("TiaraPeakR", transform, new Vector3(0.22f, 0.47f, 0f), new Vector3(0.10f, 0.18f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.88f, 0.94f, 1f), 12);
                     AddAccSprite("TiaraGem", transform, new Vector3(0f, 0.44f, 0f), new Vector3(0.12f, 0.12f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.22f, 0.68f, 1f), 13);
+                    AddAccSprite("TiaraGemL", transform, new Vector3(-0.22f, 0.40f, 0f), new Vector3(0.07f, 0.07f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.45f, 0.90f, 1f), 13);
+                    AddAccSprite("TiaraGemR", transform, new Vector3(0.22f, 0.40f, 0f), new Vector3(0.07f, 0.07f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.45f, 0.90f, 1f), 13);
                     break;
-                case 21: // Blitz-Kranz
-                    AddAccSprite("BlitzHalo", transform, Vector3.zero, new Vector3(1.20f, 1.20f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.32f, 0.86f, 1f, 0.58f), 9);
+                case 21: // Blitz-Kranz (+ äußerer Lichtbogen)
+                    AddAccSprite("BlitzHalo", transform, Vector3.zero, new Vector3(1.20f, 1.20f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.32f, 0.86f, 1f, 0.62f), 9);
+                    AddAccSprite("BlitzOuterArc", transform, Vector3.zero, new Vector3(1.34f, 1.34f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.68f, 0.94f, 1f, 0.28f), 8);
                     for (int i = 0; i < 4; i++)
                     {
                         float ang = (i * 90f + 45f) * Mathf.Deg2Rad;
@@ -1253,49 +1454,66 @@ namespace CircleRoyale
                         AddAccSprite($"BlitzCore_{i}", transform, pos, new Vector3(0.09f, 0.09f, 1f), ProceduralAssetFactory.CircleSprite, new Color(1f, 0.94f, 0.45f), 12);
                     }
                     break;
-                case 22: // Mecha-Visier
+                case 22: // Mecha-Visier (+ zentrale Sensorlinse & Optik-Reflexe)
                     AddAccSprite("MechaFrame", _weaponPivot, new Vector3(0.34f, 0f, 0f), new Vector3(0.20f, 0.72f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.24f, 0.26f, 0.30f), 11);
+                    AddAccSprite("MechaSensor", _weaponPivot, new Vector3(0.42f, 0f, 0f), new Vector3(0.08f, 0.08f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.28f, 0.94f, 1f), 13);
                     AddAccSprite("MechaOpticL", _weaponPivot, new Vector3(0.42f, 0.17f, 0f), new Vector3(0.12f, 0.24f, 1f), ProceduralAssetFactory.SquareSprite, new Color(1f, 0.68f, 0.14f), 12);
                     AddAccSprite("MechaOpticR", _weaponPivot, new Vector3(0.42f, -0.17f, 0f), new Vector3(0.12f, 0.24f, 1f), ProceduralAssetFactory.SquareSprite, new Color(1f, 0.68f, 0.14f), 12);
-                    AddAccSprite("MechaGlow", _weaponPivot, new Vector3(0.54f, 0f, 0f), new Vector3(0.34f, 0.78f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(1f, 0.68f, 0.14f, 0.36f), 10);
+                    AddAccSprite("MechaGlintL", _weaponPivot, new Vector3(0.44f, 0.21f, 0f), new Vector3(0.04f, 0.08f, 1f), ProceduralAssetFactory.SquareSprite, Color.white, 13);
+                    AddAccSprite("MechaGlintR", _weaponPivot, new Vector3(0.44f, -0.13f, 0f), new Vector3(0.04f, 0.08f, 1f), ProceduralAssetFactory.SquareSprite, Color.white, 13);
+                    AddAccSprite("MechaGlow", _weaponPivot, new Vector3(0.54f, 0f, 0f), new Vector3(0.36f, 0.80f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(1f, 0.68f, 0.14f, 0.38f), 10);
                     break;
-                case 23: // Dämonen-Flügel
+                case 23: // Dämonen-Flügel (+ Krallenspitzen)
                     var dwL = AddAccSprite("DemonWingL", transform, new Vector3(-0.62f, 0.06f, 0f), new Vector3(0.54f, 0.82f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(0.76f, 0.10f, 0.18f, 0.90f), 8);
                     dwL.transform.localRotation = Quaternion.Euler(0f, 0f, 30f);
                     var dwL2 = AddAccSprite("DemonRibL", transform, new Vector3(-0.56f, 0.14f, 0f), new Vector3(0.14f, 0.56f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.24f, 0.06f, 0.10f), 9);
                     dwL2.transform.localRotation = Quaternion.Euler(0f, 0f, 48f);
+                    AddAccSprite("DemonClawL", transform, new Vector3(-0.76f, 0.34f, 0f), new Vector3(0.10f, 0.14f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.95f, 0.24f, 0.28f), 10);
                     var dwR = AddAccSprite("DemonWingR", transform, new Vector3(0.62f, 0.06f, 0f), new Vector3(0.54f, 0.82f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(0.76f, 0.10f, 0.18f, 0.90f), 8);
                     dwR.transform.localRotation = Quaternion.Euler(0f, 0f, -30f);
                     var dwR2 = AddAccSprite("DemonRibR", transform, new Vector3(0.56f, 0.14f, 0f), new Vector3(0.14f, 0.56f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.24f, 0.06f, 0.10f), 9);
                     dwR2.transform.localRotation = Quaternion.Euler(0f, 0f, -48f);
+                    AddAccSprite("DemonClawR", transform, new Vector3(0.76f, 0.34f, 0f), new Vector3(0.10f, 0.14f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.95f, 0.24f, 0.28f), 10);
                     break;
-                case 24: // Runen-Zirkel
-                    AddAccSprite("RuneRing", transform, Vector3.zero, new Vector3(1.26f, 1.26f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.76f, 0.36f, 1f, 0.62f), 8);
+                case 24: // Runen-Zirkel (+ innerer Ring & Runenkerne)
+                    AddAccSprite("RuneRing", transform, Vector3.zero, new Vector3(1.26f, 1.26f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.76f, 0.36f, 1f, 0.65f), 8);
+                    AddAccSprite("RuneInner", transform, Vector3.zero, new Vector3(1.04f, 1.04f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.90f, 0.62f, 1f, 0.36f), 8);
                     for (int i = 0; i < 6; i++)
                     {
                         float ang = i * 60f * Mathf.Deg2Rad;
                         Vector3 pos = new Vector3(Mathf.Cos(ang) * 0.62f, Mathf.Sin(ang) * 0.62f, 0f);
                         var rn = AddAccSprite($"RuneGem_{i}", transform, pos, new Vector3(0.12f, 0.20f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.76f, 0.36f, 1f), 11);
                         rn.transform.localRotation = Quaternion.Euler(0f, 0f, ang * Mathf.Rad2Deg - 90f);
+                        AddAccSprite($"RuneCore_{i}", transform, pos, new Vector3(0.06f, 0.09f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.96f, 0.86f, 1f), 12);
                     }
                     break;
-                case 25: // Drachen-Hörner
+                case 25: // Drachen-Hörner (+ goldene Ringe & Glutkern)
                     var drL = AddAccSprite("DragonHornL", transform, new Vector3(-0.34f, 0.38f, 0f), new Vector3(0.18f, 0.54f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.26f, 0.18f, 0.12f), 11);
                     drL.transform.localRotation = Quaternion.Euler(0f, 0f, 36f);
+                    var drLB = AddAccSprite("DragonBandL", transform, new Vector3(-0.32f, 0.35f, 0f), new Vector3(0.21f, 0.08f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.96f, 0.72f, 0.20f), 12);
+                    drLB.transform.localRotation = drL.transform.localRotation;
                     AddAccSprite("DragonTipL", transform, new Vector3(-0.50f, 0.58f, 0f), new Vector3(0.12f, 0.22f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.98f, 0.68f, 0.16f), 12);
                     var drR = AddAccSprite("DragonHornR", transform, new Vector3(0.34f, 0.38f, 0f), new Vector3(0.18f, 0.54f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.26f, 0.18f, 0.12f), 11);
                     drR.transform.localRotation = Quaternion.Euler(0f, 0f, -36f);
+                    var drRB = AddAccSprite("DragonBandR", transform, new Vector3(0.32f, 0.35f, 0f), new Vector3(0.21f, 0.08f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.96f, 0.72f, 0.20f), 12);
+                    drRB.transform.localRotation = drR.transform.localRotation;
                     AddAccSprite("DragonTipR", transform, new Vector3(0.50f, 0.58f, 0f), new Vector3(0.12f, 0.22f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.98f, 0.68f, 0.16f), 12);
                     break;
-                case 26: // Nova-Reaktor
+                case 26: // Nova-Reaktor (+ 4 Orbit-Reaktorknoten)
                     AddAccSprite("NovaOuter", transform, Vector3.zero, new Vector3(1.30f, 1.30f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(1f, 0.72f, 0.18f, 0.85f), 8);
                     AddAccSprite("NovaInner", transform, Vector3.zero, new Vector3(1.06f, 1.06f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.38f, 0.94f, 1f, 0.75f), 9);
                     AddAccSprite("NovaGlow", transform, Vector3.zero, new Vector3(1.56f, 1.56f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(1f, 0.78f, 0.24f, 0.34f), 7);
+                    for (int i = 0; i < 4; i++)
+                    {
+                        float ang = i * 90f * Mathf.Deg2Rad;
+                        AddAccSprite($"NovaCell_{i}", transform, new Vector3(Mathf.Cos(ang) * 0.65f, Mathf.Sin(ang) * 0.65f, 0f), new Vector3(0.11f, 0.11f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.38f, 0.94f, 1f), 12);
+                    }
                     break;
-                case 27: // Götter-Aura
-                    AddAccSprite("GodGlow", transform, Vector3.zero, new Vector3(1.75f, 1.75f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(1f, 0.94f, 0.56f, 0.42f), 7);
-                    AddAccSprite("GodHaloRing", transform, Vector3.zero, new Vector3(1.26f, 1.26f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(1f, 0.90f, 0.42f, 0.85f), 8);
+                case 27: // Götter-Aura (+ äußerer Strahlenring & Kronenjuwel)
+                    AddAccSprite("GodGlow", transform, Vector3.zero, new Vector3(1.75f, 1.75f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(1f, 0.94f, 0.56f, 0.44f), 7);
+                    AddAccSprite("GodHaloRing", transform, Vector3.zero, new Vector3(1.26f, 1.26f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(1f, 0.90f, 0.42f, 0.88f), 8);
                     AddAccSprite("GodCrown", transform, new Vector3(0f, 0.54f, 0f), new Vector3(0.68f, 0.68f, 1f), ProceduralAssetFactory.UiCrownSprite, new Color(1f, 0.92f, 0.44f), 12);
+                    AddAccSprite("GodCrownGem", transform, new Vector3(0f, 0.47f, 0f), new Vector3(0.11f, 0.11f, 1f), ProceduralAssetFactory.CircleSprite, Color.white, 13);
                     for (int i = 0; i < 4; i++)
                     {
                         float ang = i * 90f * Mathf.Deg2Rad;
@@ -1303,117 +1521,149 @@ namespace CircleRoyale
                         AddAccSprite($"GodOrb_{i}", transform, pos, new Vector3(0.16f, 0.16f, 1f), ProceduralAssetFactory.CircleSprite, Color.white, 13);
                     }
                     break;
-                case 28: // Taktik-Helm
+                case 28: // Taktik-Helm (+ Funkantenne & NVG-Optikringe)
                     AddAccSprite("TacHelmShell", transform, new Vector3(0f, 0.18f, 0f), new Vector3(0.86f, 0.56f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.28f, 0.36f, 0.24f), 10);
                     AddAccSprite("TacHelmBand", transform, new Vector3(0f, 0.14f, 0f), new Vector3(0.88f, 0.14f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.18f, 0.20f, 0.18f), 11);
+                    AddAccSprite("TacHelmComms", transform, new Vector3(-0.42f, 0.30f, 0f), new Vector3(0.06f, 0.26f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.14f, 0.16f, 0.14f), 11);
                     AddAccSprite("TacHelmMount", _weaponPivot, new Vector3(0.40f, 0f, 0f), new Vector3(0.16f, 0.26f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.16f, 0.18f, 0.20f), 12);
-                    AddAccSprite("TacHelmNvg", _weaponPivot, new Vector3(0.47f, 0.08f, 0f), new Vector3(0.10f, 0.10f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.32f, 0.98f, 0.42f), 13);
-                    AddAccSprite("TacHelmNvg2", _weaponPivot, new Vector3(0.47f, -0.08f, 0f), new Vector3(0.10f, 0.10f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.32f, 0.98f, 0.42f), 13);
+                    AddAccSprite("TacHelmNvg", _weaponPivot, new Vector3(0.47f, 0.08f, 0f), new Vector3(0.11f, 0.11f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.32f, 0.98f, 0.42f), 13);
+                    AddAccSprite("TacHelmNvg2", _weaponPivot, new Vector3(0.47f, -0.08f, 0f), new Vector3(0.11f, 0.11f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.32f, 0.98f, 0.42f), 13);
+                    AddAccSprite("TacHelmNvgDot1", _weaponPivot, new Vector3(0.48f, 0.08f, 0f), new Vector3(0.05f, 0.05f, 1f), ProceduralAssetFactory.CircleSprite, Color.white, 14);
+                    AddAccSprite("TacHelmNvgDot2", _weaponPivot, new Vector3(0.48f, -0.08f, 0f), new Vector3(0.05f, 0.05f, 1f), ProceduralAssetFactory.CircleSprite, Color.white, 14);
                     break;
-                case 29: // Feuer-Kranz
-                    AddAccSprite("FireAuraGlow", transform, Vector3.zero, new Vector3(1.52f, 1.52f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(1f, 0.38f, 0.08f, 0.36f), 7);
-                    AddAccSprite("FireRing", transform, Vector3.zero, new Vector3(1.18f, 1.18f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(1f, 0.56f, 0.12f, 0.72f), 8);
+                case 29: // Feuer-Kranz (+ weiße Kernfunken)
+                    AddAccSprite("FireAuraGlow", transform, Vector3.zero, new Vector3(1.56f, 1.56f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(1f, 0.38f, 0.08f, 0.38f), 7);
+                    AddAccSprite("FireRing", transform, Vector3.zero, new Vector3(1.18f, 1.18f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(1f, 0.56f, 0.12f, 0.78f), 8);
                     for (int i = 0; i < 6; i++)
                     {
                         float ang = i * 60f * Mathf.Deg2Rad;
                         Vector3 pos = new Vector3(Mathf.Cos(ang) * 0.60f, Mathf.Sin(ang) * 0.60f, 0f);
-                        var fl = AddAccSprite($"Flame_{i}", transform, pos, new Vector3(0.18f, 0.28f, 1f), ProceduralAssetFactory.CircleSprite, new Color(1f, 0.44f, 0.10f), 11);
+                        var fl = AddAccSprite($"Flame_{i}", transform, pos, new Vector3(0.19f, 0.30f, 1f), ProceduralAssetFactory.CircleSprite, new Color(1f, 0.44f, 0.10f), 11);
                         fl.transform.localRotation = Quaternion.Euler(0f, 0f, ang * Mathf.Rad2Deg - 90f);
                         AddAccSprite($"FlameCore_{i}", transform, pos, new Vector3(0.09f, 0.14f, 1f), ProceduralAssetFactory.CircleSprite, new Color(1f, 0.90f, 0.32f), 12);
+                        AddAccSprite($"FlameHot_{i}", transform, pos, new Vector3(0.04f, 0.06f, 1f), ProceduralAssetFactory.CircleSprite, Color.white, 13);
                     }
                     break;
-                case 30: // Kryo-Visier
+                case 30: // Kryo-Visier (+ Frost-Reflexlinie)
                     AddAccSprite("CryoFrame", _weaponPivot, new Vector3(0.34f, 0f, 0f), new Vector3(0.18f, 0.70f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.16f, 0.24f, 0.32f), 11);
                     AddAccSprite("CryoGlass", _weaponPivot, new Vector3(0.41f, 0f, 0f), new Vector3(0.12f, 0.62f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.36f, 0.94f, 1f, 0.92f), 12);
-                    AddAccSprite("CryoGlow", _weaponPivot, new Vector3(0.48f, 0f, 0f), new Vector3(0.42f, 0.84f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(0.36f, 0.94f, 1f, 0.42f), 10);
+                    AddAccSprite("CryoFrostLine", _weaponPivot, new Vector3(0.43f, 0.12f, 0f), new Vector3(0.04f, 0.26f, 1f), ProceduralAssetFactory.SquareSprite, Color.white, 13);
+                    AddAccSprite("CryoGlow", _weaponPivot, new Vector3(0.48f, 0f, 0f), new Vector3(0.44f, 0.86f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(0.36f, 0.94f, 1f, 0.44f), 10);
                     break;
-                case 31: // Fuchs-Ohren
+                case 31: // Fuchs-Ohren (+ weiße Fellspitzen)
                     var fL = AddAccSprite("FoxEarL", transform, new Vector3(-0.30f, 0.40f, 0f), new Vector3(0.24f, 0.36f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.96f, 0.48f, 0.14f), 11);
                     fL.transform.localRotation = Quaternion.Euler(0f, 0f, 24f);
                     var fLIn = AddAccSprite("FoxEarLIn", transform, new Vector3(-0.30f, 0.36f, 0f), new Vector3(0.12f, 0.20f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.98f, 0.94f, 0.88f), 12);
                     fLIn.transform.localRotation = fL.transform.localRotation;
+                    AddAccSprite("FoxTipL", transform, new Vector3(-0.37f, 0.54f, 0f), new Vector3(0.09f, 0.09f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.98f, 0.96f, 0.92f), 13);
                     var fR = AddAccSprite("FoxEarR", transform, new Vector3(0.30f, 0.40f, 0f), new Vector3(0.24f, 0.36f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.96f, 0.48f, 0.14f), 11);
                     fR.transform.localRotation = Quaternion.Euler(0f, 0f, -24f);
                     var fRIn = AddAccSprite("FoxEarRIn", transform, new Vector3(0.30f, 0.36f, 0f), new Vector3(0.12f, 0.20f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.98f, 0.94f, 0.88f), 12);
                     fRIn.transform.localRotation = fR.transform.localRotation;
+                    AddAccSprite("FoxTipR", transform, new Vector3(0.37f, 0.54f, 0f), new Vector3(0.09f, 0.09f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.98f, 0.96f, 0.92f), 13);
                     break;
-                case 32: // Donner-Flügel
+                case 32: // Donner-Flügel (+ weiße Blitzkerne)
                     var twL = AddAccSprite("ThunderWingL", transform, new Vector3(-0.62f, 0.05f, 0f), new Vector3(0.52f, 0.86f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(0.28f, 0.84f, 1f, 0.92f), 8);
                     twL.transform.localRotation = Quaternion.Euler(0f, 0f, 28f);
                     var twL2 = AddAccSprite("ThunderBoltL", transform, new Vector3(-0.56f, 0.12f, 0f), new Vector3(0.14f, 0.62f, 1f), ProceduralAssetFactory.SquareSprite, new Color(1f, 0.90f, 0.28f), 9);
                     twL2.transform.localRotation = Quaternion.Euler(0f, 0f, 44f);
+                    var twL3 = AddAccSprite("ThunderCoreL", transform, new Vector3(-0.56f, 0.12f, 0f), new Vector3(0.06f, 0.40f, 1f), ProceduralAssetFactory.SquareSprite, Color.white, 10);
+                    twL3.transform.localRotation = twL2.transform.localRotation;
                     var twR = AddAccSprite("ThunderWingR", transform, new Vector3(0.62f, 0.05f, 0f), new Vector3(0.52f, 0.86f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(0.28f, 0.84f, 1f, 0.92f), 8);
                     twR.transform.localRotation = Quaternion.Euler(0f, 0f, -28f);
                     var twR2 = AddAccSprite("ThunderBoltR", transform, new Vector3(0.56f, 0.12f, 0f), new Vector3(0.14f, 0.62f, 1f), ProceduralAssetFactory.SquareSprite, new Color(1f, 0.90f, 0.28f), 9);
                     twR2.transform.localRotation = Quaternion.Euler(0f, 0f, -44f);
+                    var twR3 = AddAccSprite("ThunderCoreR", transform, new Vector3(0.56f, 0.12f, 0f), new Vector3(0.06f, 0.40f, 1f), ProceduralAssetFactory.SquareSprite, Color.white, 10);
+                    twR3.transform.localRotation = twR2.transform.localRotation;
                     break;
-                case 33: // Pharao-Krone
+                case 33: // Pharao-Krone (+ goldenes Stirnband)
                     AddAccSprite("PharaohCloth", transform, new Vector3(0f, 0.16f, 0f), new Vector3(0.96f, 0.62f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.94f, 0.78f, 0.20f), 9);
                     AddAccSprite("PharaohStripeL", transform, new Vector3(-0.34f, 0.12f, 0f), new Vector3(0.14f, 0.54f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.12f, 0.34f, 0.84f), 10);
                     AddAccSprite("PharaohStripeR", transform, new Vector3(0.34f, 0.12f, 0f), new Vector3(0.14f, 0.54f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.12f, 0.34f, 0.84f), 10);
+                    AddAccSprite("PharaohBand", transform, new Vector3(0f, 0.38f, 0f), new Vector3(0.84f, 0.08f, 1f), ProceduralAssetFactory.SquareSprite, new Color(1f, 0.90f, 0.34f), 11);
                     AddAccSprite("PharaohCrest", transform, new Vector3(0f, 0.50f, 0f), new Vector3(0.20f, 0.34f, 1f), ProceduralAssetFactory.CircleSprite, new Color(1f, 0.86f, 0.24f), 12);
                     AddAccSprite("PharaohGem", transform, new Vector3(0f, 0.46f, 0f), new Vector3(0.10f, 0.10f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.18f, 0.90f, 1f), 13);
                     break;
-                case 34: // Vampir-Kragen
-                    AddAccSprite("VampGlow", transform, new Vector3(0f, -0.04f, 0f), new Vector3(1.40f, 1.40f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(0.72f, 0.08f, 0.18f, 0.45f), 7);
+                case 34: // Vampir-Kragen (+ goldene Kette & Innenfutter)
+                    AddAccSprite("VampGlow", transform, new Vector3(0f, -0.04f, 0f), new Vector3(1.44f, 1.44f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(0.72f, 0.08f, 0.18f, 0.48f), 7);
                     var vcL = AddAccSprite("VampWingL", transform, new Vector3(-0.48f, 0.24f, 0f), new Vector3(0.28f, 0.56f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.20f, 0.05f, 0.10f), 9);
                     vcL.transform.localRotation = Quaternion.Euler(0f, 0f, 34f);
+                    var vcLIn = AddAccSprite("VampWingLIn", transform, new Vector3(-0.44f, 0.24f, 0f), new Vector3(0.14f, 0.44f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.62f, 0.08f, 0.16f), 10);
+                    vcLIn.transform.localRotation = vcL.transform.localRotation;
                     var vcR = AddAccSprite("VampWingR", transform, new Vector3(0.48f, 0.24f, 0f), new Vector3(0.28f, 0.56f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.20f, 0.05f, 0.10f), 9);
                     vcR.transform.localRotation = Quaternion.Euler(0f, 0f, -34f);
+                    var vcRIn = AddAccSprite("VampWingRIn", transform, new Vector3(0.44f, 0.24f, 0f), new Vector3(0.14f, 0.44f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.62f, 0.08f, 0.16f), 10);
+                    vcRIn.transform.localRotation = vcR.transform.localRotation;
                     AddAccSprite("VampRuby", transform, new Vector3(0f, -0.34f, 0f), new Vector3(0.16f, 0.16f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.96f, 0.12f, 0.26f), 12);
+                    AddAccSprite("VampRubyCore", transform, new Vector3(0f, -0.34f, 0f), new Vector3(0.06f, 0.06f, 1f), ProceduralAssetFactory.CircleSprite, Color.white, 13);
                     break;
-                case 35: // Plasma-Heiligenschein
-                    AddAccSprite("PlasmaHaloGlow", transform, new Vector3(0f, 0.50f, 0f), new Vector3(1.12f, 0.52f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(0.96f, 0.30f, 1f, 0.45f), 11);
+                case 35: // Plasma-Heiligenschein (+ Plasma-Knoten)
+                    AddAccSprite("PlasmaHaloGlow", transform, new Vector3(0f, 0.50f, 0f), new Vector3(1.16f, 0.54f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(0.96f, 0.30f, 1f, 0.48f), 11);
                     AddAccSprite("PlasmaHaloOuter", transform, new Vector3(0f, 0.50f, 0f), new Vector3(0.84f, 0.34f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.96f, 0.32f, 1f), 12);
                     AddAccSprite("PlasmaHaloInner", transform, new Vector3(0f, 0.50f, 0f), new Vector3(0.60f, 0.22f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.28f, 0.96f, 1f), 13);
+                    AddAccSprite("PlasmaNodeL", transform, new Vector3(-0.42f, 0.50f, 0f), new Vector3(0.10f, 0.10f, 1f), ProceduralAssetFactory.CircleSprite, Color.white, 14);
+                    AddAccSprite("PlasmaNodeR", transform, new Vector3(0.42f, 0.50f, 0f), new Vector3(0.10f, 0.10f, 1f), ProceduralAssetFactory.CircleSprite, Color.white, 14);
                     break;
-                case 36: // Orbital-Satelliten
+                case 36: // Orbital-Satelliten (+ Solarpaneele)
                     AddAccSprite("OrbitalTrack1", transform, Vector3.zero, new Vector3(1.36f, 1.36f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.42f, 0.86f, 1f, 0.55f), 8);
                     AddAccSprite("OrbitalTrack2", transform, Vector3.zero, new Vector3(1.14f, 1.14f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.92f, 0.96f, 1f, 0.35f), 8);
                     for (int i = 0; i < 3; i++)
                     {
                         float ang = (i * 120f + 30f) * Mathf.Deg2Rad;
                         Vector3 pos = new Vector3(Mathf.Cos(ang) * 0.68f, Mathf.Sin(ang) * 0.68f, 0f);
+                        var panel = AddAccSprite($"SatPanel_{i}", transform, pos, new Vector3(0.32f, 0.08f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.20f, 0.52f, 0.92f), 10);
+                        panel.transform.localRotation = Quaternion.Euler(0f, 0f, ang * Mathf.Rad2Deg + 90f);
                         AddAccSprite($"SatBody_{i}", transform, pos, new Vector3(0.16f, 0.16f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.84f, 0.90f, 0.98f), 11);
                         AddAccSprite($"SatCore_{i}", transform, pos, new Vector3(0.08f, 0.08f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.26f, 0.94f, 1f), 12);
                     }
                     break;
-                case 37: // Mecha-Hörner
+                case 37: // Mecha-Hörner (+ Cyan-Energieadern)
                     AddAccSprite("MechaHornBase", transform, new Vector3(0f, 0.36f, 0f), new Vector3(0.24f, 0.18f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.88f, 0.20f, 0.22f), 12);
                     var mhL = AddAccSprite("MechaHornL", transform, new Vector3(-0.28f, 0.50f, 0f), new Vector3(0.12f, 0.52f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.96f, 0.96f, 1f), 11);
                     mhL.transform.localRotation = Quaternion.Euler(0f, 0f, 52f);
+                    var mhLC = AddAccSprite("MechaHornLCyan", transform, new Vector3(-0.28f, 0.50f, 0f), new Vector3(0.04f, 0.36f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.28f, 0.94f, 1f), 12);
+                    mhLC.transform.localRotation = mhL.transform.localRotation;
                     var mhR = AddAccSprite("MechaHornR", transform, new Vector3(0.28f, 0.50f, 0f), new Vector3(0.12f, 0.52f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.96f, 0.96f, 1f), 11);
                     mhR.transform.localRotation = Quaternion.Euler(0f, 0f, -52f);
+                    var mhRC = AddAccSprite("MechaHornRCyan", transform, new Vector3(0.28f, 0.50f, 0f), new Vector3(0.04f, 0.36f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.28f, 0.94f, 1f), 12);
+                    mhRC.transform.localRotation = mhR.transform.localRotation;
                     AddAccSprite("MechaHornGem", transform, new Vector3(0f, 0.42f, 0f), new Vector3(0.12f, 0.12f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.28f, 0.94f, 1f), 13);
                     break;
-                case 38: // Void-Portal
-                    AddAccSprite("VoidGlow", transform, Vector3.zero, new Vector3(1.64f, 1.64f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(0.46f, 0.14f, 0.92f, 0.48f), 7);
+                case 38: // Void-Portal (+ innere weiße Funkenpunkte)
+                    AddAccSprite("VoidGlow", transform, Vector3.zero, new Vector3(1.66f, 1.66f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(0.46f, 0.14f, 0.92f, 0.50f), 7);
                     AddAccSprite("VoidOuter", transform, Vector3.zero, new Vector3(1.34f, 1.34f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.70f, 0.28f, 1f, 0.88f), 8);
                     AddAccSprite("VoidMid", transform, Vector3.zero, new Vector3(1.12f, 1.12f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.14f, 0.06f, 0.24f, 0.92f), 9);
                     for (int i = 0; i < 4; i++)
                     {
                         float ang = (i * 90f + 45f) * Mathf.Deg2Rad;
-                        AddAccSprite($"VoidSpark_{i}", transform, new Vector3(Mathf.Cos(ang) * 0.65f, Mathf.Sin(ang) * 0.65f, 0f), new Vector3(0.14f, 0.14f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.84f, 0.46f, 1f), 11);
+                        Vector3 pos = new Vector3(Mathf.Cos(ang) * 0.65f, Mathf.Sin(ang) * 0.65f, 0f);
+                        AddAccSprite($"VoidSpark_{i}", transform, pos, new Vector3(0.15f, 0.15f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.84f, 0.46f, 1f), 11);
+                        AddAccSprite($"VoidCore_{i}", transform, pos, new Vector3(0.07f, 0.07f, 1f), ProceduralAssetFactory.CircleSprite, Color.white, 12);
                     }
                     break;
-                case 39: // Smaragd-Flügel
+                case 39: // Smaragd-Flügel (+ Kristallkante)
                     var ewL = AddAccSprite("EmWingL", transform, new Vector3(-0.62f, 0.04f, 0f), new Vector3(0.50f, 0.86f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(0.16f, 0.92f, 0.52f, 0.88f), 8);
                     ewL.transform.localRotation = Quaternion.Euler(0f, 0f, 28f);
                     var ewL2 = AddAccSprite("EmBladeL", transform, new Vector3(-0.56f, -0.06f, 0f), new Vector3(0.24f, 0.56f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.48f, 1f, 0.74f, 0.94f), 9);
                     ewL2.transform.localRotation = Quaternion.Euler(0f, 0f, 36f);
+                    var ewL3 = AddAccSprite("EmEdgeL", transform, new Vector3(-0.54f, 0.06f, 0f), new Vector3(0.08f, 0.40f, 1f), ProceduralAssetFactory.SquareSprite, Color.white, 10);
+                    ewL3.transform.localRotation = ewL2.transform.localRotation;
                     var ewR = AddAccSprite("EmWingR", transform, new Vector3(0.62f, 0.04f, 0f), new Vector3(0.50f, 0.86f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(0.16f, 0.92f, 0.52f, 0.88f), 8);
                     ewR.transform.localRotation = Quaternion.Euler(0f, 0f, -28f);
                     var ewR2 = AddAccSprite("EmBladeR", transform, new Vector3(0.56f, -0.06f, 0f), new Vector3(0.24f, 0.56f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.48f, 1f, 0.74f, 0.94f), 9);
                     ewR2.transform.localRotation = Quaternion.Euler(0f, 0f, -36f);
+                    var ewR3 = AddAccSprite("EmEdgeR", transform, new Vector3(0.54f, 0.06f, 0f), new Vector3(0.08f, 0.40f, 1f), ProceduralAssetFactory.SquareSprite, Color.white, 10);
+                    ewR3.transform.localRotation = ewR2.transform.localRotation;
                     break;
-                case 40: // Ritter-Helm
+                case 40: // Ritter-Helm (+ roter Federkamm-Kern & Visierkreuz)
                     AddAccSprite("KnightBody", transform, new Vector3(0f, 0.18f, 0f), new Vector3(0.84f, 0.56f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.66f, 0.72f, 0.80f), 10);
                     AddAccSprite("KnightSlit", _weaponPivot, new Vector3(0.36f, 0f, 0f), new Vector3(0.12f, 0.48f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.12f, 0.14f, 0.18f), 12);
+                    AddAccSprite("KnightVisorTrim", _weaponPivot, new Vector3(0.39f, 0f, 0f), new Vector3(0.05f, 0.50f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.96f, 0.80f, 0.24f), 13);
                     AddAccSprite("KnightPlume", transform, new Vector3(0f, 0.52f, 0f), new Vector3(0.20f, 0.34f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.90f, 0.18f, 0.24f), 12);
                     AddAccSprite("KnightTrim", transform, new Vector3(0f, 0.36f, 0f), new Vector3(0.86f, 0.08f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.96f, 0.80f, 0.24f), 11);
                     break;
-                case 41: // Sonnen-Korona
-                    AddAccSprite("SunGlow", transform, Vector3.zero, new Vector3(1.72f, 1.72f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(1f, 0.74f, 0.16f, 0.44f), 7);
+                case 41: // Sonnen-Korona (+ leuchtende Strahlenspitzen)
+                    AddAccSprite("SunGlow", transform, Vector3.zero, new Vector3(1.74f, 1.74f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(1f, 0.74f, 0.16f, 0.46f), 7);
                     AddAccSprite("SunRing", transform, Vector3.zero, new Vector3(1.24f, 1.24f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(1f, 0.86f, 0.26f, 0.92f), 8);
                     for (int i = 0; i < 8; i++)
                     {
@@ -1421,41 +1671,49 @@ namespace CircleRoyale
                         Vector3 pos = new Vector3(Mathf.Cos(ang) * 0.68f, Mathf.Sin(ang) * 0.68f, 0f);
                         var ray = AddAccSprite($"SunRay_{i}", transform, pos, new Vector3(0.10f, 0.24f, 1f), ProceduralAssetFactory.SquareSprite, new Color(1f, 0.88f, 0.30f), 11);
                         ray.transform.localRotation = Quaternion.Euler(0f, 0f, ang * Mathf.Rad2Deg - 90f);
+                        AddAccSprite($"SunTip_{i}", transform, new Vector3(Mathf.Cos(ang) * 0.78f, Mathf.Sin(ang) * 0.78f, 0f), new Vector3(0.06f, 0.06f, 1f), ProceduralAssetFactory.CircleSprite, Color.white, 12);
                     }
                     break;
-                case 42: // Cyber-Samurai
+                case 42: // Cyber-Samurai (+ Neon-Stirnsymbol)
                     AddAccSprite("CSamKabuto", transform, new Vector3(0f, 0.22f, 0f), new Vector3(0.88f, 0.44f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.14f, 0.16f, 0.24f), 10);
+                    AddAccSprite("CSamTrim", transform, new Vector3(0f, 0.10f, 0f), new Vector3(0.90f, 0.07f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.22f, 0.96f, 1f), 11);
                     var csL = AddAccSprite("CSamHornL", transform, new Vector3(-0.26f, 0.48f, 0f), new Vector3(0.12f, 0.46f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.22f, 0.96f, 1f), 12);
                     csL.transform.localRotation = Quaternion.Euler(0f, 0f, 36f);
                     var csR = AddAccSprite("CSamHornR", transform, new Vector3(0.26f, 0.48f, 0f), new Vector3(0.12f, 0.46f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.22f, 0.96f, 1f), 12);
                     csR.transform.localRotation = Quaternion.Euler(0f, 0f, -36f);
                     AddAccSprite("CSamVisor", _weaponPivot, new Vector3(0.38f, 0f, 0f), new Vector3(0.12f, 0.56f, 1f), ProceduralAssetFactory.SquareSprite, new Color(1f, 0.22f, 0.38f), 13);
+                    AddAccSprite("CSamCore", _weaponPivot, new Vector3(0.41f, 0f, 0f), new Vector3(0.04f, 0.42f, 1f), ProceduralAssetFactory.SquareSprite, Color.white, 14);
                     break;
-                case 43: // Blut-Katana-Kranz
-                    AddAccSprite("KatanaRing", transform, Vector3.zero, new Vector3(1.28f, 1.28f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.92f, 0.16f, 0.24f, 0.65f), 8);
+                case 43: // Blut-Katana-Kranz (+ weiße Klingen-Schneide & Parier-Kern)
+                    AddAccSprite("KatanaRing", transform, Vector3.zero, new Vector3(1.28f, 1.28f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.92f, 0.16f, 0.24f, 0.68f), 8);
                     for (int i = 0; i < 4; i++)
                     {
                         float ang = (i * 90f + 45f) * Mathf.Deg2Rad;
                         Vector3 pos = new Vector3(Mathf.Cos(ang) * 0.66f, Mathf.Sin(ang) * 0.66f, 0f);
                         var bl = AddAccSprite($"Katana_{i}", transform, pos, new Vector3(0.10f, 0.44f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.94f, 0.96f, 1f), 11);
                         bl.transform.localRotation = Quaternion.Euler(0f, 0f, ang * Mathf.Rad2Deg);
-                        var hilt = AddAccSprite($"KatanaHilt_{i}", transform, pos, new Vector3(0.16f, 0.08f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.92f, 0.18f, 0.24f), 12);
+                        var edge = AddAccSprite($"KatanaEdge_{i}", transform, pos, new Vector3(0.04f, 0.40f, 1f), ProceduralAssetFactory.SquareSprite, new Color(1f, 0.42f, 0.48f), 12);
+                        edge.transform.localRotation = bl.transform.localRotation;
+                        var hilt = AddAccSprite($"KatanaHilt_{i}", transform, pos, new Vector3(0.18f, 0.08f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.92f, 0.18f, 0.24f), 13);
                         hilt.transform.localRotation = bl.transform.localRotation;
                     }
                     break;
-                case 44: // Galaxie-Nebel
-                    AddAccSprite("GalGlow", transform, Vector3.zero, new Vector3(1.78f, 1.78f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(0.46f, 0.24f, 0.96f, 0.42f), 7);
-                    AddAccSprite("GalOuter", transform, Vector3.zero, new Vector3(1.36f, 1.36f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.32f, 0.88f, 1f, 0.78f), 8);
-                    AddAccSprite("GalInner", transform, Vector3.zero, new Vector3(1.12f, 1.12f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(1f, 0.42f, 0.88f, 0.75f), 9);
+                case 44: // Galaxie-Nebel (+ weiße Sternkerne)
+                    AddAccSprite("GalGlow", transform, Vector3.zero, new Vector3(1.80f, 1.80f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(0.46f, 0.24f, 0.96f, 0.44f), 7);
+                    AddAccSprite("GalOuter", transform, Vector3.zero, new Vector3(1.36f, 1.36f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.32f, 0.88f, 1f, 0.80f), 8);
+                    AddAccSprite("GalInner", transform, Vector3.zero, new Vector3(1.12f, 1.12f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(1f, 0.42f, 0.88f, 0.78f), 9);
                     for (int i = 0; i < 6; i++)
                     {
                         float ang = i * 60f * Mathf.Deg2Rad;
                         Color sCol = i % 2 == 0 ? new Color(0.56f, 0.92f, 1f) : new Color(1f, 0.78f, 0.96f);
-                        AddAccSprite($"GalStar_{i}", transform, new Vector3(Mathf.Cos(ang) * 0.66f, Mathf.Sin(ang) * 0.66f, 0f), new Vector3(0.14f, 0.14f, 1f), ProceduralAssetFactory.CircleSprite, sCol, 12);
+                        Vector3 sPos = new Vector3(Mathf.Cos(ang) * 0.66f, Mathf.Sin(ang) * 0.66f, 0f);
+                        AddAccSprite($"GalStar_{i}", transform, sPos, new Vector3(0.15f, 0.15f, 1f), ProceduralAssetFactory.CircleSprite, sCol, 12);
+                        AddAccSprite($"GalCore_{i}", transform, sPos, new Vector3(0.06f, 0.06f, 1f), ProceduralAssetFactory.CircleSprite, Color.white, 13);
                     }
                     break;
-                case 45: // Seraphim-Flügel
-                    AddAccSprite("SeraAura", transform, Vector3.zero, new Vector3(1.70f, 1.70f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(1f, 0.94f, 0.68f, 0.36f), 7);
+                case 45: // Seraphim-Flügel (+ Halo-Ring & weiße Federn)
+                    AddAccSprite("SeraAura", transform, Vector3.zero, new Vector3(1.74f, 1.74f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(1f, 0.94f, 0.68f, 0.38f), 7);
+                    AddAccSprite("SeraRing", transform, Vector3.zero, new Vector3(1.32f, 1.32f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(1f, 0.92f, 0.54f, 0.45f), 8);
                     var swL1 = AddAccSprite("SeraWingL1", transform, new Vector3(-0.66f, 0.14f, 0f), new Vector3(0.56f, 0.92f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(1f, 0.96f, 0.76f, 0.95f), 8);
                     swL1.transform.localRotation = Quaternion.Euler(0f, 0f, 24f);
                     var swL2 = AddAccSprite("SeraWingL2", transform, new Vector3(-0.56f, -0.14f, 0f), new Vector3(0.42f, 0.68f, 1f), ProceduralAssetFactory.SquareSprite, new Color(1f, 0.86f, 0.36f, 0.92f), 9);
@@ -1465,17 +1723,20 @@ namespace CircleRoyale
                     var swR2 = AddAccSprite("SeraWingR2", transform, new Vector3(0.56f, -0.14f, 0f), new Vector3(0.42f, 0.68f, 1f), ProceduralAssetFactory.SquareSprite, new Color(1f, 0.86f, 0.36f, 0.92f), 9);
                     swR2.transform.localRotation = Quaternion.Euler(0f, 0f, -40f);
                     break;
-                case 46: // Kaiser-Krone
-                    AddAccSprite("EmpGlow", transform, new Vector3(0f, 0.56f, 0f), new Vector3(1.12f, 0.90f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(1f, 0.84f, 0.22f, 0.42f), 11);
+                case 46: // Kaiser-Krone (+ Spitzen-Perlen & Samtband)
+                    AddAccSprite("EmpGlow", transform, new Vector3(0f, 0.56f, 0f), new Vector3(1.16f, 0.92f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(1f, 0.84f, 0.22f, 0.44f), 11);
                     AddAccSprite("EmpCrown", transform, new Vector3(0f, 0.56f, 0f), new Vector3(0.76f, 0.76f, 1f), ProceduralAssetFactory.UiCrownSprite, new Color(1f, 0.84f, 0.22f), 12);
+                    AddAccSprite("EmpBand", transform, new Vector3(0f, 0.40f, 0f), new Vector3(0.58f, 0.06f, 1f), ProceduralAssetFactory.SquareSprite, new Color(0.74f, 0.14f, 0.22f), 12);
                     AddAccSprite("EmpGemC", transform, new Vector3(0f, 0.48f, 0f), new Vector3(0.14f, 0.14f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.28f, 0.94f, 1f), 13);
                     AddAccSprite("EmpGemL", transform, new Vector3(-0.20f, 0.46f, 0f), new Vector3(0.10f, 0.10f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.98f, 0.22f, 0.34f), 13);
                     AddAccSprite("EmpGemR", transform, new Vector3(0.20f, 0.46f, 0f), new Vector3(0.10f, 0.10f, 1f), ProceduralAssetFactory.CircleSprite, new Color(0.98f, 0.22f, 0.34f), 13);
+                    AddAccSprite("EmpTopPearl", transform, new Vector3(0f, 0.76f, 0f), new Vector3(0.08f, 0.08f, 1f), ProceduralAssetFactory.CircleSprite, Color.white, 14);
                     break;
-                case 47: // Apex-Singularität
-                    AddAccSprite("ApexGlow", transform, Vector3.zero, new Vector3(1.92f, 1.92f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(0.78f, 0.52f, 1f, 0.46f), 7);
+                case 47: // Apex-Singularität (+ 3. Prisma-Ring & Kronen-Kern)
+                    AddAccSprite("ApexGlow", transform, Vector3.zero, new Vector3(1.94f, 1.94f, 1f), ProceduralAssetFactory.SoftGlowSprite, new Color(0.78f, 0.52f, 1f, 0.48f), 7);
                     AddAccSprite("ApexRing1", transform, Vector3.zero, new Vector3(1.40f, 1.40f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(0.32f, 0.96f, 1f, 0.92f), 8);
                     AddAccSprite("ApexRing2", transform, Vector3.zero, new Vector3(1.16f, 1.16f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(1f, 0.84f, 0.26f, 0.92f), 9);
+                    AddAccSprite("ApexRing3", transform, Vector3.zero, new Vector3(0.96f, 0.96f, 1f), ProceduralAssetFactory.CircleOutlineSprite, new Color(1f, 0.36f, 0.86f, 0.72f), 9);
                     AddAccSprite("ApexCrown", transform, new Vector3(0f, 0.58f, 0f), new Vector3(0.68f, 0.68f, 1f), ProceduralAssetFactory.UiCrownSprite, Color.white, 13);
                     for (int i = 0; i < 6; i++)
                     {
@@ -4243,6 +4504,16 @@ namespace CircleRoyale
             if (_outlineSr != null) _outlineSr.enabled = visible;
             if (_shadowSr != null) _shadowSr.enabled = visible && !IsDropping;
             if (_dropShadowRingSr != null) _dropShadowRingSr.enabled = (visible || IsHumanPlayer) && IsDropping;
+            if (_dropRopeLr != null) _dropRopeLr.enabled = (visible || IsHumanPlayer) && IsDropping;
+            if (_dropRope != null)
+            {
+                bool showRope = (visible || IsHumanPlayer) && IsDropping;
+                var ropeSrs = _dropRope.GetComponentsInChildren<SpriteRenderer>(true);
+                for (int r = 0; r < ropeSrs.Length; r++)
+                {
+                    if (ropeSrs[r] != null) ropeSrs[r].enabled = showRope;
+                }
+            }
             if (_overshieldAuraSr != null) _overshieldAuraSr.enabled = visible && Overshield > 0f && !IsDropping;
             if (_handLeftSr != null) _handLeftSr.enabled = visible;
             if (_handRightSr != null) _handRightSr.enabled = visible;
@@ -4286,6 +4557,8 @@ namespace CircleRoyale
         {
             if (kills > Kills) Kills = kills;
             if (assists > Assists) Assists = assists;
+            if (GameManager.Instance != null && GameManager.Instance.IsGunGameMode)
+                GunGameTier = Mathf.Clamp(Kills, 0, GameManager.GunGameLadder.Length - 1);
 
             if (hp < 0f)
             {
@@ -4541,32 +4814,58 @@ namespace CircleRoyale
 
     public class DropRopeDetachAnim : MonoBehaviour
     {
-        private Vector3 _startPos;
-        private Vector3 _targetPos;
-        private Vector3 _startScale;
-        private float _startAngle;
-        private float _targetAngle;
+        private Vector3[] _startNodes;
+        private Vector3[] _targetNodes;
+        private Vector3 _hookStartPos;
+        private Vector3 _hookTargetPos;
+        private Transform _hookTf;
+        private LineRenderer _lr;
         private float _age;
         private SpriteRenderer[] _srs;
         private Color[] _baseColors;
-        private const float FallDuration = 0.42f;
-        private const float FadeDuration = 1.45f;
+        private float _coilDir;
+        private const float FallDuration = 0.52f;
+        private const float FadeDuration = 1.65f;
 
-        public void Initialize(Vector3 currentPos, Vector3 groundPos)
+        public void Initialize(Vector3[] currentNodes, Vector3 groundPos)
         {
-            _startPos = currentPos;
-            float dirX = Random.value < 0.5f ? -1f : 1f;
-            float height = transform.localScale.y;
-            _targetPos = groundPos + new Vector3(dirX * (height * 0.32f), -0.10f, 0f);
-            _startScale = transform.localScale;
-            _startAngle = transform.eulerAngles.z;
-            _targetAngle = dirX * Random.Range(68f, 84f);
+            _lr = GetComponent<LineRenderer>();
+            int n = (currentNodes != null && currentNodes.Length >= 2) ? currentNodes.Length : 12;
+            _startNodes = new Vector3[n];
+            _targetNodes = new Vector3[n];
+            _coilDir = Random.value < 0.5f ? -1f : 1f;
+
+            for (int i = 0; i < n; i++)
+            {
+                float f = i / (float)(n - 1);
+                _startNodes[i] = (currentNodes != null && i < currentNodes.Length)
+                    ? currentNodes[i]
+                    : groundPos + new Vector3(0f, f * 5.2f, 0f);
+
+                // Realistic slack S-coil & whip landing layout on the ground
+                float coilAng = f * 3.8f * _coilDir;
+                float radial = Mathf.Lerp(0.12f, 2.35f, f);
+                Vector3 groundOff = new Vector3(
+                    _coilDir * radial * 0.85f + Mathf.Sin(coilAng) * 0.48f * f,
+                    Mathf.Cos(coilAng) * 0.34f * f - 0.08f,
+                    0f);
+                _targetNodes[i] = groundPos + groundOff;
+            }
+
+            if (transform.childCount > 0)
+            {
+                _hookTf = transform.GetChild(0);
+                _hookStartPos = _hookTf.position;
+                _hookTargetPos = _targetNodes[0] + new Vector3(_coilDir * 0.16f, -0.04f, 0f);
+            }
+
+            if (_lr != null) _lr.sortingOrder = 5;
             _srs = GetComponentsInChildren<SpriteRenderer>(true);
             _baseColors = new Color[_srs.Length];
             for (int i = 0; i < _srs.Length; i++)
             {
                 _baseColors[i] = _srs[i].color;
-                _srs[i].sortingOrder = 5;
+                _srs[i].sortingOrder = 6 + i;
             }
         }
 
@@ -4576,16 +4875,40 @@ namespace CircleRoyale
             if (_age < FallDuration)
             {
                 float t = Mathf.Clamp01(_age / FallDuration);
-                float ease = t * t;
-                transform.position = Vector3.Lerp(_startPos, _targetPos, ease);
-                transform.rotation = Quaternion.Euler(0f, 0f, Mathf.LerpAngle(_startAngle, _targetAngle, ease));
-                transform.localScale = new Vector3(_startScale.x, Mathf.Lerp(_startScale.y, _startScale.y * 0.62f, ease), 1f);
+                float fallEase = t * t;
+                float whipWave = Mathf.Sin(t * Mathf.PI) * 0.32f * _coilDir;
+                if (_lr != null && _startNodes != null)
+                {
+                    for (int i = 0; i < _startNodes.Length; i++)
+                    {
+                        float f = i / (float)(_startNodes.Length - 1);
+                        // Tip whips later than the detached harness end
+                        float localT = Mathf.Clamp01(fallEase * Mathf.Lerp(1.18f, 0.86f, f));
+                        Vector3 p = Vector3.Lerp(_startNodes[i], _targetNodes[i], localT);
+                        p.x += whipWave * Mathf.Sin(f * Mathf.PI);
+                        p.y += Mathf.Sin(localT * Mathf.PI) * 0.22f * f;
+                        _lr.SetPosition(i, p);
+                    }
+                }
+                if (_hookTf != null)
+                {
+                    _hookTf.position = Vector3.Lerp(_hookStartPos, _hookTargetPos, fallEase);
+                    _hookTf.Rotate(0f, 0f, _coilDir * 240f * Time.deltaTime);
+                }
             }
             else
             {
                 float fadeT = Mathf.Clamp01((_age - FallDuration) / FadeDuration);
-                transform.position = _targetPos;
-                transform.rotation = Quaternion.Euler(0f, 0f, _targetAngle);
+                if (_lr != null && _targetNodes != null)
+                {
+                    for (int i = 0; i < _targetNodes.Length; i++)
+                        _lr.SetPosition(i, _targetNodes[i]);
+                    float a = 1f - fadeT;
+                    _lr.startColor = new Color(0.84f, 0.70f, 0.44f, a * 0.90f);
+                    _lr.endColor = new Color(0.46f, 0.36f, 0.24f, a * 0.35f);
+                }
+                if (_hookTf != null)
+                    _hookTf.position = _hookTargetPos;
                 for (int i = 0; i < _srs.Length; i++)
                 {
                     if (_srs[i] == null) continue;

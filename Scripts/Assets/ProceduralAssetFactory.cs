@@ -32,7 +32,8 @@
             public static Sprite InteriorWallTileVertSprite => GetOrCreateInteriorWallTile("InteriorWall_V_64", true);
             public static Sprite BunkerWallTileSprite => GetOrCreateBunkerWallTile("BunkerWall_H_128", false);
             public static Sprite BunkerWallTileVertSprite => GetOrCreateBunkerWallTile("BunkerWall_V_128", true);
-            public static Sprite CaveWallTileSprite => GetOrCreateCaveWallTile("CaveWall_128", 128);
+            public static Sprite CaveWallTileSprite => GetOrCreateCaveWallTile("CaveWall_256", 256);
+            public static Sprite BorderCliffDecalSprite => GetOrCreateBorderCliffDecal("BorderCliffDecal_192", 192);
             public static Sprite FurnitureCrateTileSprite => GetOrCreateFurnitureCrateTile("FurnitureCrate_64", 64);
             public static Sprite WoodDoorPanelSprite => GetOrCreateDoorPanel("WoodDoor_H_96", false, false);
             public static Sprite WoodDoorPanelVertSprite => GetOrCreateDoorPanel("WoodDoor_V_96", true, false);
@@ -47,7 +48,7 @@
             public static Sprite TreeTrunkSprite => GetOrCreateCircle("TreeTrunk_32", 32, false, 0f);
             public static Sprite TreeCanopySprite => GetTreeCanopySprite(0);
             public static Sprite CampfireSprite => GetOrCreateCampfire("Campfire_64");
-            public static Sprite RockSprite => GetOrCreateRock("Rock_64", 64);
+            public static Sprite RockSprite => GetOrCreateRock("Rock_128", 128);
             public static Sprite ShieldPlaceableSprite => GetOrCreateShieldWall("ShieldWall_64", 64);
             public static Sprite HealCrossSprite => GetOrCreateHealIcon("HealCross_32", 32);
             public static Sprite ShieldFlaskSprite => GetOrCreateShieldFlask("ShieldFlask_32", 32);
@@ -2403,21 +2404,28 @@
                 if (_spriteCache.TryGetValue(key, out var cached) && cached != null) return cached;
                 Texture2D tex = CreateTex(size, size);
                 Vector2 center = new Vector2(size * 0.5f, size * 0.5f);
+                float scaleInv = 64f / size;
                 for (int y = 0; y < size; y++)
                 {
                     for (int x = 0; x < size; x++)
                     {
                         Vector2 d = new Vector2(x, y) - center;
                         float angle = Mathf.Atan2(d.y, d.x);
-                        float edge = size * 0.38f + Mathf.Sin(angle * 5f) * 3.5f + Mathf.Cos(angle * 3f) * 2.5f;
+                        float rough = (Mathf.PerlinNoise(x * 0.09f + 7f, y * 0.09f + 13f) - 0.5f) * (size * 0.06f);
+                        float edge = size * 0.38f + Mathf.Sin(angle * 5f) * (3.5f / scaleInv) + Mathf.Cos(angle * 3f) * (2.5f / scaleInv) + rough;
                         float dist = d.magnitude;
                         if (dist <= edge)
                         {
-                            float rim = dist > edge - 2.5f ? 0.62f : 1.0f;
-                            float grain = Mathf.PerlinNoise(x * 0.18f, y * 0.18f) * 0.16f - 0.08f;
-                            float light = Mathf.Clamp01((0.76f + (y - center.y) / size * 0.34f - (x - center.x) / size * 0.15f + grain) * rim);
-                            float a = Mathf.Clamp01(edge - dist + 0.5f);
-                            tex.SetPixel(x, y, new Color(0.43f * light, 0.45f * light, 0.49f * light, a));
+                            float edgeDist = edge - dist;
+                            float rim = edgeDist < (3.0f / scaleInv) ? 0.56f : 1.0f;
+                            float strata = Mathf.Abs(Mathf.Sin((x * 0.14f + y * 0.22f) * scaleInv + Mathf.PerlinNoise(x * 0.07f, y * 0.07f) * 2.4f));
+                            float fissure = strata < 0.12f ? 0.68f : 1.0f;
+                            float grain = (Mathf.PerlinNoise(x * 0.18f * scaleInv, y * 0.18f * scaleInv) - 0.5f) * 0.20f;
+                            float facet = (Mathf.PerlinNoise(x * 0.42f * scaleInv, y * 0.42f * scaleInv) - 0.5f) * 0.10f;
+                            float topSpec = Mathf.Clamp01((y - center.y) / (size * 0.42f)) * 0.14f;
+                            float light = Mathf.Clamp01((0.76f + (y - center.y) / size * 0.36f - (x - center.x) / size * 0.16f + grain + facet + topSpec) * rim * fissure);
+                            float a = Mathf.Clamp01(edgeDist + 0.6f);
+                            tex.SetPixel(x, y, new Color(0.42f * light, 0.45f * light, 0.50f * light, a));
                         }
                     }
                 }
@@ -3043,21 +3051,70 @@
                     {
                         float nx = x / (float)size * Mathf.PI * 2f;
                         float ny = y / (float)size * Mathf.PI * 2f;
-                        // Diagonal fractured basalt/bedrock strata
-                        float ridge = Mathf.Abs(Mathf.Sin(nx * 2f + ny * 3f + PeriodicSmoothNoise(x, y, size, size, 16, 1009) * 3.2f));
-                        float macro = (PeriodicSmoothNoise(x, y, size, size, 32, 1013) - 0.5f) * 0.24f;
-                        float mid = (PeriodicSmoothNoise(x, y, size, size, 8, 1019) - 0.5f) * 0.14f;
-                        float speckle = (TileHash(x, y, 1021) - 0.5f) * 0.08f;
+                        // High-resolution fractured basalt strata, secondary micro-fissures & mineral flecks
+                        float warp = PeriodicSmoothNoise(x, y, size, size, 16, 1009) * 3.4f
+                                   + PeriodicSmoothNoise(x, y, size, size, 8, 1031) * 1.1f;
+                        float ridge = Mathf.Abs(Mathf.Sin(nx * 2f + ny * 3f + warp));
+                        float crossRidge = Mathf.Abs(Mathf.Cos(nx * 4f - ny * 2f + warp * 0.7f));
+                        float macro = (PeriodicSmoothNoise(x, y, size, size, 32, 1013) - 0.5f) * 0.25f;
+                        float mid = (PeriodicSmoothNoise(x, y, size, size, 12, 1019) - 0.5f) * 0.15f;
+                        float fine = (PeriodicSmoothNoise(x, y, size, size, 4, 1039) - 0.5f) * 0.08f;
+                        float speckle = (TileHash(x, y, 1021) - 0.5f) * 0.06f;
 
-                        float lum = 0.80f + ridge * 0.22f + macro + mid + speckle;
-                        // Deep dark rock fissures
-                        if (ridge < 0.10f) lum *= 0.54f;
+                        float lum = 0.79f + ridge * 0.22f + macro + mid + fine + speckle;
+                        if (ridge < 0.09f) lum *= 0.48f;
+                        else if (ridge < 0.16f) lum += 0.07f; // Crisp fracture rim highlight
+                        if (crossRidge < 0.065f) lum *= 0.68f;
 
-                        lum = Mathf.Clamp(lum, 0.30f, 1.0f);
-                        px[y * size + x] = new Color(lum, lum, Mathf.Min(1f, lum * 1.04f), 1f);
+                        // Subtle quartz/mineral flecks inside basalt rock
+                        float mineral = TileHash(x / 2, y / 2, 1049);
+                        float bBoost = mineral > 0.992f ? 0.14f : 0f;
+
+                        lum = Mathf.Clamp(lum, 0.26f, 1.0f);
+                        px[y * size + x] = new Color(lum + bBoost * 0.5f, lum + bBoost * 0.7f, Mathf.Min(1f, lum * 1.05f + bBoost), 1f);
                     }
                 }
-                return CreateTiledSpriteFromPixels(key, size, size, px, 18f);
+                return CreateTiledSpriteFromPixels(key, size, size, px, 36f);
+            }
+
+            private static Sprite GetOrCreateBorderCliffDecal(string key, int size)
+            {
+                if (_spriteCache.TryGetValue(key, out var cached) && cached != null) return cached;
+                Texture2D tex = CreateTex(size, size);
+                Color[] px = new Color[size * size];
+                Vector2 center = new Vector2(size * 0.5f, size * 0.5f);
+
+                for (int y = 0; y < size; y++)
+                {
+                    for (int x = 0; x < size; x++)
+                    {
+                        Vector2 d = new Vector2(x, y) - center;
+                        float dist = d.magnitude / (size * 0.47f);
+                        float ang = Mathf.Atan2(d.y, d.x);
+                        float lobes = 0.74f + 0.16f * Mathf.Sin(ang * 4f + 0.8f) + 0.10f * Mathf.Cos(ang * 7f - 1.1f);
+                        float n1 = Mathf.PerlinNoise(x * 0.06f + 13f, y * 0.06f + 29f);
+                        float n2 = Mathf.PerlinNoise(x * 0.17f + 41f, y * 0.17f + 67f);
+                        float bound = lobes + (n1 - 0.5f) * 0.24f;
+                        if (dist > bound) continue;
+
+                        float edgeFade = Mathf.Clamp01((bound - dist) * 5.5f);
+                        float crackWave = Mathf.Abs(Mathf.Sin((d.x * 0.09f - d.y * 0.13f) + n1 * 4.2f));
+                        float crackMask = crackWave < 0.09f ? 0.44f : 1.0f;
+                        float grit = (n2 - 0.5f) * 0.22f;
+                        float moss = (n1 > 0.68f && dist > bound * 0.55f) ? 0.12f : 0f;
+                        float lum = Mathf.Clamp01((0.36f + grit + (y - center.y) / (size * 0.9f) * 0.14f) * crackMask);
+                        px[y * size + x] = new Color(
+                            Mathf.Clamp01(lum * 0.95f - moss * 0.3f),
+                            Mathf.Clamp01(lum * 0.98f + moss),
+                            Mathf.Clamp01(lum * 1.08f),
+                            edgeFade * 0.86f);
+                    }
+                }
+                tex.SetPixels(px);
+                tex.Apply();
+                Sprite sp = Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), size / 5.4f);
+                _spriteCache[key] = sp;
+                return sp;
             }
 
             private static Sprite GetOrCreateFurnitureCrateTile(string key, int size)
@@ -3453,7 +3510,8 @@
             {
                 if (_accCache.TryGetValue(accIdx, out Sprite cached) && cached != null) return cached;
 
-                const int sz = 64;
+                const int sz = 96;
+                const float sc = sz / 64f;
                 Texture2D tex = new Texture2D(sz, sz, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear };
                 Color[] px = new Color[sz * sz];
 
@@ -3474,12 +3532,15 @@
                 }
                 void FillRect(int x0, int y0, int x1, int y1, Color c)
                 {
-                    for (int y = y0; y <= y1; y++)
-                        for (int x = x0; x <= x1; x++)
+                    int sx0 = Mathf.RoundToInt(x0 * sc), sy0 = Mathf.RoundToInt(y0 * sc);
+                    int sx1 = Mathf.RoundToInt(x1 * sc), sy1 = Mathf.RoundToInt(y1 * sc);
+                    for (int y = sy0; y <= sy1; y++)
+                        for (int x = sx0; x <= sx1; x++)
                             Plot(x, y, c);
                 }
                 void FillRotBox(float cx, float cy, float w, float h, float deg, Color c)
                 {
+                    cx *= sc; cy *= sc; w *= sc; h *= sc;
                     float rad = -deg * Mathf.Deg2Rad;
                     float cos = Mathf.Cos(rad);
                     float sin = Mathf.Sin(rad);
@@ -3505,6 +3566,7 @@
                 }
                 void FillDiamond(float cx, float cy, float w, float h, float deg, Color c)
                 {
+                    cx *= sc; cy *= sc; w *= sc; h *= sc;
                     float rad = -deg * Mathf.Deg2Rad;
                     float cos = Mathf.Cos(rad);
                     float sin = Mathf.Sin(rad);
@@ -3522,6 +3584,7 @@
                 }
                 void FillCircle(float cx, float cy, float r, Color c)
                 {
+                    cx *= sc; cy *= sc; r *= sc;
                     float r2 = r * r;
                     for (int y = Mathf.FloorToInt(cy - r); y <= Mathf.CeilToInt(cy + r); y++)
                         for (int x = Mathf.FloorToInt(cx - r); x <= Mathf.CeilToInt(cx + r); x++)
@@ -3530,6 +3593,7 @@
                 }
                 void FillGlow(float cx, float cy, float rx, float ry, Color c)
                 {
+                    cx *= sc; cy *= sc; rx *= sc; ry *= sc;
                     for (int y = Mathf.Max(0, Mathf.FloorToInt(cy - ry)); y <= Mathf.Min(sz - 1, Mathf.CeilToInt(cy + ry)); y++)
                         for (int x = Mathf.Max(0, Mathf.FloorToInt(cx - rx)); x <= Mathf.Min(sz - 1, Mathf.CeilToInt(cx + rx)); x++)
                         {
@@ -3545,6 +3609,7 @@
                 }
                 void DrawRing(float cx, float cy, float rx, float ry, float thickness, Color c)
                 {
+                    cx *= sc; cy *= sc; rx *= sc; ry *= sc; thickness *= sc;
                     for (int y = 0; y < sz; y++)
                         for (int x = 0; x < sz; x++)
                         {
@@ -3931,7 +3996,25 @@
                         break;
                 }
 
-                tex.SetPixels(px);
+                // Detail-Pass: sanfte 3D-Lichtschattierung + knackige Kanten-Kontur auf opaken Elementen
+                Color[] shaded = (Color[])px.Clone();
+                for (int y = 1; y < sz - 1; y++)
+                {
+                    for (int x = 1; x < sz - 1; x++)
+                    {
+                        int idx = y * sz + x;
+                        Color c = px[idx];
+                        if (c.a > 0.72f)
+                        {
+                            bool edgeBelow = px[(y - 1) * sz + x].a < 0.35f;
+                            bool edgeTop = px[(y + 1) * sz + x].a < 0.35f;
+                            float shade = edgeBelow ? 0.74f : (edgeTop ? 1.12f : (0.90f + 0.20f * (y / (float)sz)));
+                            shaded[idx] = new Color(Mathf.Clamp01(c.r * shade), Mathf.Clamp01(c.g * shade), Mathf.Clamp01(c.b * shade), c.a);
+                        }
+                    }
+                }
+
+                tex.SetPixels(shaded);
                 tex.Apply();
                 Sprite sp = Sprite.Create(tex, new Rect(0, 0, sz, sz), new Vector2(0.5f, 0.5f), sz);
                 _accCache[accIdx] = sp;
@@ -4807,10 +4890,68 @@
                                 col = Color.Lerp(col, Color.white, sunCore);
                                 break;
                             }
+                            case 36: // Violett-Sturm: Dunkle Sturmwolken & Magenta-Blitzader
+                            {
+                                float cloud = Fbm(nx * 3.4f, ny * 3.4f, 3607);
+                                Color stormDark = new Color(0.18f, 0.07f, 0.42f);
+                                Color stormMid = new Color(0.56f, 0.24f, 0.98f);
+                                col = Color.Lerp(stormDark, stormMid, Mathf.SmoothStep(0.22f, 0.80f, cloud));
+                                float arc = Mathf.Abs(Mathf.Sin(ang * 3f + cloud * 5.2f));
+                                float bolt = Mathf.Pow(Mathf.Clamp01(1f - arc), 4.6f);
+                                col = Color.Lerp(col, new Color(0.96f, 0.68f, 1.00f), bolt * 0.90f);
+                                float eye = Mathf.Pow(Mathf.Clamp01(1f - rr * 1.65f), 2.0f);
+                                col = Color.Lerp(col, new Color(0.90f, 0.82f, 1.00f), eye * 0.55f);
+                                break;
+                            }
+                            case 37: // Smaragd-Monarch: Edelstein-Facetten mit Gold-Filigran
+                            {
+                                float facet = Mathf.Floor((ang + Mathf.PI) / (Mathf.PI * 0.333f));
+                                float fNoise = Hash2D((int)facet, Mathf.FloorToInt(rr * 3f), 3713);
+                                Color deepEm = new Color(0.05f, 0.36f, 0.24f);
+                                Color brightEm = new Color(0.18f, 0.94f, 0.58f);
+                                col = Color.Lerp(deepEm, brightEm, 0.35f + fNoise * 0.65f);
+                                float goldRing = Mathf.Exp(-Mathf.Pow((rr - 0.58f) * 22f, 2f)) + Mathf.Exp(-Mathf.Pow((rr - 0.86f) * 24f, 2f));
+                                float goldFiligree = Mathf.Clamp01(goldRing + Mathf.Pow(Mathf.Abs(Mathf.Cos(ang * 3f)), 7f) * 0.65f);
+                                col = Color.Lerp(col, new Color(1.00f, 0.84f, 0.24f), goldFiligree * 0.82f);
+                                float gemCore = Mathf.Pow(Mathf.Clamp01(1f - rr * 2.0f), 2.2f);
+                                col = Color.Lerp(col, new Color(0.76f, 1.00f, 0.88f), gemCore * 0.85f);
+                                break;
+                            }
+                            case 38: // Cyber-Phantom: Obsidian-Platinen mit Neon-Cyan & Magenta-Leiterbahnen
+                            {
+                                Color hull = new Color(0.06f, 0.09f, 0.16f);
+                                Color traceCyan = new Color(0.16f, 0.96f, 1.00f);
+                                Color tracePink = new Color(1.00f, 0.22f, 0.78f);
+                                float gx = Mathf.Abs(Mathf.Repeat(nx * 2.8f + 0.25f, 1f) - 0.5f);
+                                float gy = Mathf.Abs(Mathf.Repeat(ny * 2.8f + 0.25f, 1f) - 0.5f);
+                                float circuit = Mathf.Max(1f - Mathf.SmoothStep(0.02f, 0.08f, gx), 1f - Mathf.SmoothStep(0.02f, 0.08f, gy));
+                                float diag = 1f - Mathf.SmoothStep(0.02f, 0.08f, Mathf.Abs(nx - ny));
+                                col = Color.Lerp(hull, traceCyan, circuit * 0.90f);
+                                col = Color.Lerp(col, tracePink, diag * 0.75f);
+                                float ringGlow = Mathf.Exp(-Mathf.Pow((rr - 0.84f) * 18f, 2f));
+                                col = Color.Lerp(col, traceCyan, ringGlow * 0.85f);
+                                float node = Mathf.Pow(Mathf.Clamp01(1f - rr * 2.2f), 2.4f);
+                                col = Color.Lerp(col, Color.white, node);
+                                break;
+                            }
+                            case 39: // Götter-Äther: Perlmutt-Lichtkern, Gold-Mandala & Himmelssaphir-Korona
+                            {
+                                float wave = Fbm(nx * 2.6f, ny * 2.6f, 3919);
+                                float petals = Mathf.Pow(Mathf.Abs(Mathf.Cos(ang * 6f)), 2.2f);
+                                Color pearl = new Color(0.92f, 0.97f, 1.00f);
+                                Color aetherCyan = new Color(0.42f, 0.90f, 1.00f);
+                                Color divineGold = new Color(1.00f, 0.88f, 0.34f);
+                                col = Color.Lerp(pearl, aetherCyan, Mathf.SmoothStep(0.30f, 0.90f, rr) * 0.58f + wave * 0.22f);
+                                float haloRing = Mathf.Exp(-Mathf.Pow((rr - 0.62f) * 20f, 2f)) + Mathf.Exp(-Mathf.Pow((rr - 0.88f) * 22f, 2f));
+                                col = Color.Lerp(col, divineGold, Mathf.Clamp01(haloRing * 0.85f + petals * 0.32f * rr));
+                                float star = StarSparkle(nx, ny, 0f, 0f, 0.24f) + StarSparkle(nx, ny, 0.42f, 0.42f, 0.09f) + StarSparkle(nx, ny, -0.42f, -0.42f, 0.09f);
+                                col = Color.Lerp(col, Color.white, Mathf.Clamp01(star));
+                                break;
+                            }
                         }
 
                         // Apply crisp spherical depth shading (gentler on chrome/laser/mythic self-lit skins)
-                        float lightStrength = (colorIndex == 27 || colorIndex == 28 || colorIndex == 34) ? 0.25f : 0.75f;
+                        float lightStrength = (colorIndex == 27 || colorIndex == 28 || colorIndex == 34 || colorIndex == 38 || colorIndex == 39) ? 0.25f : 0.75f;
                         float finalShade = Mathf.Lerp(1f, sphereLight * rimShade, lightStrength);
                         col.r = Mathf.Clamp01(col.r * finalShade);
                         col.g = Mathf.Clamp01(col.g * finalShade);

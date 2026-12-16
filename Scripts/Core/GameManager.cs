@@ -33,11 +33,69 @@ namespace CircleRoyale
             public bool contested;
         }
 
+        public static readonly string[] GunGameLadder =
+        {
+            "pistol_p9",
+            "pistol_akimbo",
+            "hpistol_revolver",
+            "hpistol_magnum",
+            "apistol_g18",
+            "smg_vector",
+            "smg_mp45",
+            "shotgun_pump",
+            "shotgun_combat",
+            "ar_m4a1",
+            "ar_ak74",
+            "single_fal",
+            "dmr_mk14",
+            "lmg_m249",
+            "sniper_awp",
+            "gl_thumper",
+            "melee_katana",
+            "melee_knife"
+        };
+
+        public static string GetGunGameWeaponId(int tier)
+        {
+            return GunGameLadder[Mathf.Clamp(tier, 0, GunGameLadder.Length - 1)];
+        }
+
+        public static MatchModeType DeriveMatchMode(bool isFfa, int tdmTeams, bool isDomination)
+        {
+            if (isDomination) return MatchModeType.Domination;
+            if (tdmTeams == 2) return MatchModeType.Tdm2;
+            if (tdmTeams == 4) return MatchModeType.Tdm4;
+            if (isFfa) return MatchModeType.FfaEndless;
+            return MatchModeType.Royale;
+        }
+
+        public static string GetMatchModeDisplayName(MatchModeType mode, TeamMode teamMode = TeamMode.Solo)
+        {
+            return mode switch
+            {
+                MatchModeType.EndlessRoyale => "Endlos-Royale",
+                MatchModeType.FfaEndless => "FFA Endlos",
+                MatchModeType.Ffa200 => "FFA 200 Kills",
+                MatchModeType.Ffa400 => "FFA 400 Kills",
+                MatchModeType.GunGame => "Gungame",
+                MatchModeType.Tdm2 => "TDM (2 Teams)",
+                MatchModeType.Tdm4 => "TDM (4 Teams)",
+                MatchModeType.Domination => "Zonenkontrolle (A/B/C)",
+                _ => teamMode.ToString()
+            };
+        }
+
         public GameState State { get; private set; } = GameState.Lobby;
         public bool IsLobbyDemo { get; private set; }
         public bool IsShootingRange { get; private set; }
+        public MatchModeType SelectedMatchMode { get; private set; } = MatchModeType.Royale;
+        public MatchModeType CurrentMatchMode { get; private set; } = MatchModeType.Royale;
         public bool IsFfaMode { get; private set; }
         public bool SelectedFfaMode { get; private set; }
+        public bool IsGunGameMode { get; private set; }
+        public int FfaKillTarget { get; private set; }
+        public bool IsEndlessRoyaleMode { get; private set; }
+        public int EndlessRoundCount { get; private set; }
         public int TdmTeamCount { get; private set; }
         public int SelectedTdmTeamCount { get; private set; }
         public bool IsDominationMode { get; private set; }
@@ -131,6 +189,10 @@ namespace CircleRoyale
         private float _lastTdmFlipAnnounceTime = -99f;
         private readonly int[] _tdmActiveBaseIndex = { 0, 1, 2, 3 };
         private bool _localEndScreenShown;
+        private readonly Dictionary<AugmentId, int> _endlessSavedAugments = new Dictionary<AugmentId, int>();
+        private int _endlessSavedPendingAugments;
+        private readonly Dictionary<ulong, Dictionary<AugmentId, int>> _endlessSavedRemoteAugments = new Dictionary<ulong, Dictionary<AugmentId, int>>();
+        private Coroutine _endlessNextRoundCoroutine;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void AutoBootstrap()
@@ -204,6 +266,11 @@ namespace CircleRoyale
                 StopCoroutine(_transitionCoroutine);
                 _transitionCoroutine = null;
             }
+            if (_endlessNextRoundCoroutine != null)
+            {
+                StopCoroutine(_endlessNextRoundCoroutine);
+                _endlessNextRoundCoroutine = null;
+            }
 #if UNITY_RELAY_ENABLED
             if (!IsLobbyDemo && !IsShootingRange && State != GameState.Lobby)
             {
@@ -235,6 +302,14 @@ namespace CircleRoyale
             FogOfWar?.SetFogActive(false);
             CleanupMatchObjects();
             IsFfaMode = false;
+            IsGunGameMode = false;
+            FfaKillTarget = 0;
+            IsEndlessRoyaleMode = false;
+            EndlessRoundCount = 0;
+            CurrentMatchMode = MatchModeType.Royale;
+            _endlessSavedAugments.Clear();
+            _endlessSavedPendingAugments = 0;
+            _endlessSavedRemoteAugments.Clear();
             TdmTeamCount = 0;
             MapGenerator.tdmTeamCount = 0;
             MapGenerator.disableChests = false;
@@ -256,6 +331,7 @@ namespace CircleRoyale
             bool wasFfa = IsFfaMode;
             int wasTdm = TdmTeamCount;
             bool wasDom = IsDominationMode;
+            MatchModeType wasMode = CurrentMatchMode;
             ReturnToLobby();
             StartMatch(
                 PlayerPrefs.GetString("CR_PlayerName", "Spieler"),
@@ -263,7 +339,8 @@ namespace CircleRoyale
                 SelectedTeamMode,
                 wasFfa,
                 wasTdm,
-                wasDom);
+                wasDom,
+                wasMode);
         }
 
         private void StartLobbyDemo()
@@ -271,6 +348,10 @@ namespace CircleRoyale
             CleanupMatchObjects();
             IsLobbyDemo = true;
             IsFfaMode = false;
+            IsGunGameMode = false;
+            FfaKillTarget = 0;
+            IsEndlessRoyaleMode = false;
+            CurrentMatchMode = MatchModeType.Royale;
             TdmTeamCount = 0;
             IsDominationMode = false;
             AudioListener.volume = PlayerPrefs.GetFloat("CR_Volume", 1f); // SoundLibrary mutes demo SFX so Lobby music stays audible
@@ -334,26 +415,56 @@ namespace CircleRoyale
         private int _syncedHumanTeamIndex = -1;
         private ulong[] _syncedClientIds;
 
-        public void StartMatch(string playerName, BotDifficulty difficulty = BotDifficulty.Normal, TeamMode teamMode = TeamMode.Solo, bool isFfa = false, int tdmTeams = 0, bool isDomination = false)
+        public void StartMatch(string playerName, BotDifficulty difficulty = BotDifficulty.Normal, TeamMode teamMode = TeamMode.Solo, bool isFfa = false, int tdmTeams = 0, bool isDomination = false, MatchModeType? matchMode = null, bool preserveEndlessProgress = false)
         {
             if (NetSession != null && NetSession.Role == NetSessionRole.Client) return;
+            if (_endlessNextRoundCoroutine != null)
+            {
+                StopCoroutine(_endlessNextRoundCoroutine);
+                _endlessNextRoundCoroutine = null;
+            }
+
+            MatchModeType resolved = matchMode ?? DeriveMatchMode(isFfa, tdmTeams, isDomination);
+            CurrentMatchMode = resolved;
+            SelectedMatchMode = resolved;
+            IsEndlessRoyaleMode = resolved == MatchModeType.EndlessRoyale;
+            if (!IsEndlessRoyaleMode || !preserveEndlessProgress)
+            {
+                _endlessSavedAugments.Clear();
+                _endlessSavedPendingAugments = 0;
+                _endlessSavedRemoteAugments.Clear();
+                EndlessRoundCount = IsEndlessRoyaleMode ? 1 : 0;
+            }
+            else
+            {
+                EndlessRoundCount = Mathf.Max(1, EndlessRoundCount);
+            }
+
             ItemCustomizationSystem.ClearMatchOverride();
             CosmeticShopSystem.ClearLastEarnedCoins();
             CosmeticShopSystem.CommitMatchBetForMatchStart();
             IsLobbyDemo = false;
             IsShootingRange = false;
-            IsDominationMode = isDomination;
-            SelectedDominationMode = isDomination;
-            int clampedTdm = isDomination ? 2 : ((tdmTeams == 2 || tdmTeams == 4) ? tdmTeams : 0);
+            IsDominationMode = resolved == MatchModeType.Domination;
+            SelectedDominationMode = IsDominationMode;
+            int clampedTdm = IsDominationMode ? 2 : (resolved == MatchModeType.Tdm2 ? 2 : (resolved == MatchModeType.Tdm4 ? 4 : 0));
             TdmTeamCount = clampedTdm;
-            SelectedTdmTeamCount = isDomination ? 0 : clampedTdm;
-            IsFfaMode = !isDomination && clampedTdm == 0 && isFfa;
+            SelectedTdmTeamCount = IsDominationMode ? 0 : clampedTdm;
+            IsGunGameMode = resolved == MatchModeType.GunGame;
+            IsFfaMode = resolved == MatchModeType.FfaEndless || resolved == MatchModeType.Ffa200 || resolved == MatchModeType.Ffa400 || IsGunGameMode;
             SelectedFfaMode = IsFfaMode;
+            FfaKillTarget = resolved switch
+            {
+                MatchModeType.Ffa200 => 200,
+                MatchModeType.Ffa400 => 400,
+                MatchModeType.GunGame => GunGameLadder.Length,
+                _ => 0
+            };
             _localEndScreenShown = false;
             Music?.ResetMatchTracks();
             AudioListener.volume = PlayerPrefs.GetFloat("CR_Volume", 1f);
             SelectedDifficulty = difficulty;
-            SelectedTeamMode = (IsFfaMode || IsTdmMode) ? TeamMode.Solo : teamMode;
+            SelectedTeamMode = (IsFfaMode || IsTdmMode || IsEndlessRoyaleMode) ? TeamMode.Solo : teamMode;
             _syncedHumanTeamIndex = -1;
             if (NetSession != null && NetSession.Role == NetSessionRole.Host)
             {
@@ -387,26 +498,56 @@ namespace CircleRoyale
             _transitionCoroutine = StartCoroutine(DropInTransitionRoutine(playerName));
         }
 
-        public void StartClientMatchFromSync(int mapSeed, BotDifficulty difficulty, TeamMode teamMode, int humanTeamIndex, ulong[] clientIds, bool isFfa = false, int tdmTeams = 0, bool isDomination = false)
+        public void StartClientMatchFromSync(int mapSeed, BotDifficulty difficulty, TeamMode teamMode, int humanTeamIndex, ulong[] clientIds, bool isFfa = false, int tdmTeams = 0, bool isDomination = false, MatchModeType? matchMode = null, int endlessRound = 0)
         {
             if (NetSession == null || NetSession.Role != NetSessionRole.Client) return;
+            if (_endlessNextRoundCoroutine != null)
+            {
+                StopCoroutine(_endlessNextRoundCoroutine);
+                _endlessNextRoundCoroutine = null;
+            }
+
+            MatchModeType resolved = matchMode ?? DeriveMatchMode(isFfa, tdmTeams, isDomination);
+            CurrentMatchMode = resolved;
+            SelectedMatchMode = resolved;
+            IsEndlessRoyaleMode = resolved == MatchModeType.EndlessRoyale;
+            if (!IsEndlessRoyaleMode || endlessRound <= 1)
+            {
+                _endlessSavedAugments.Clear();
+                _endlessSavedPendingAugments = 0;
+                _endlessSavedRemoteAugments.Clear();
+                EndlessRoundCount = IsEndlessRoyaleMode ? 1 : 0;
+            }
+            else
+            {
+                EndlessRoundCount = endlessRound;
+            }
+
             CosmeticShopSystem.ClearLastEarnedCoins();
             CosmeticShopSystem.CommitMatchBetForMatchStart();
             IsLobbyDemo = false;
             IsShootingRange = false;
-            IsDominationMode = isDomination;
-            SelectedDominationMode = isDomination;
-            int clampedTdm = isDomination ? 2 : ((tdmTeams == 2 || tdmTeams == 4) ? tdmTeams : 0);
+            IsDominationMode = resolved == MatchModeType.Domination;
+            SelectedDominationMode = IsDominationMode;
+            int clampedTdm = IsDominationMode ? 2 : (resolved == MatchModeType.Tdm2 ? 2 : (resolved == MatchModeType.Tdm4 ? 4 : 0));
             TdmTeamCount = clampedTdm;
-            SelectedTdmTeamCount = isDomination ? 0 : clampedTdm;
-            IsFfaMode = !isDomination && clampedTdm == 0 && isFfa;
+            SelectedTdmTeamCount = IsDominationMode ? 0 : clampedTdm;
+            IsGunGameMode = resolved == MatchModeType.GunGame;
+            IsFfaMode = resolved == MatchModeType.FfaEndless || resolved == MatchModeType.Ffa200 || resolved == MatchModeType.Ffa400 || IsGunGameMode;
             SelectedFfaMode = IsFfaMode;
+            FfaKillTarget = resolved switch
+            {
+                MatchModeType.Ffa200 => 200,
+                MatchModeType.Ffa400 => 400,
+                MatchModeType.GunGame => GunGameLadder.Length,
+                _ => 0
+            };
             _localEndScreenShown = false;
             Music?.ResetMatchTracks();
             NetSession.SetSyncedMapSeed(mapSeed);
             AudioListener.volume = PlayerPrefs.GetFloat("CR_Volume", 1f);
             SelectedDifficulty = difficulty;
-            SelectedTeamMode = (IsFfaMode || IsTdmMode) ? TeamMode.Solo : teamMode;
+            SelectedTeamMode = (IsFfaMode || IsTdmMode || IsEndlessRoyaleMode) ? TeamMode.Solo : teamMode;
             _syncedHumanTeamIndex = humanTeamIndex;
             _syncedClientIds = clientIds;
             Random.InitState(mapSeed);
@@ -442,7 +583,7 @@ namespace CircleRoyale
                 MapGenerator.rockCount = 34;
                 MapGenerator.treeCount = 72;
                 MapGenerator.extraWildChests = 0;
-                MapGenerator.looseLootCount = 120;
+                MapGenerator.looseLootCount = IsGunGameMode ? 0 : 120;
                 MapGenerator.disableChests = true;
                 MapGenerator.denseFfaLayout = true;
                 MapGenerator.tdmTeamCount = IsTdmMode ? TdmTeamCount : 0;
@@ -476,9 +617,20 @@ namespace CircleRoyale
 
             float dropDuration = isArena ? 0f : 2.4f;
             SpawnAll50Players(playerName, dropDuration);
+            if (IsEndlessRoyaleMode)
+            {
+                if (LocalPlayer != null && (_endlessSavedAugments.Count > 0 || _endlessSavedPendingAugments > 0))
+                    LocalPlayer.RestoreEndlessAugments(_endlessSavedAugments, _endlessSavedPendingAugments);
+                for (int i = 0; i < AllCombatants.Count; i++)
+                {
+                    var rem = AllCombatants[i];
+                    if (rem != null && rem.IsRemoteHuman && _endlessSavedRemoteAugments.TryGetValue(rem.NetworkOwnerClientId, out var rAugs))
+                        rem.RestoreEndlessAugments(rAugs, 0);
+                }
+            }
 #if UNITY_RELAY_ENABLED
             if (NetSession != null && NetSession.Role == NetSessionRole.Host && RelayMatchSync.Instance != null)
-                RelayMatchSync.Instance.StartMatchClientRpc(seed, (int)SelectedDifficulty, (int)SelectedTeamMode, _syncedHumanTeamIndex, _syncedClientIds, IsFfaMode, TdmTeamCount, IsDominationMode);
+                RelayMatchSync.Instance.StartMatchClientRpc(seed, (int)SelectedDifficulty, (int)SelectedTeamMode, _syncedHumanTeamIndex, _syncedClientIds, IsFfaMode, TdmTeamCount, IsDominationMode, (byte)CurrentMatchMode, EndlessRoundCount);
 #endif
             FogOfWar.Initialize(LocalPlayer.transform);
             FogOfWar.SetFogActive(true);
@@ -496,11 +648,16 @@ namespace CircleRoyale
                     cam.orthographicSize = 11.5f;
                 }
                 UI.ShowGameplay(LocalPlayer);
-                UI.PushKillFeed(IsDominationMode
+                string arenaBanner = IsDominationMode
                     ? $"Zonenkontrolle (A / B / C) • Ziel: {DominationScoreTarget} Pkt"
                     : (IsTdmMode
                         ? $"Team Deathmatch ({TdmTeamCount} Teams) • Ziel: {TdmKillTarget} Kills"
-                        : "FFA Endlos • Alle gegen alle"));
+                        : (IsGunGameMode
+                            ? $"Gungame • {GunGameLadder.Length} Waffenstufen bis zum Sieg!"
+                            : (FfaKillTarget > 0
+                                ? $"FFA Ziel • Erster mit {FfaKillTarget} Kills gewinnt!"
+                                : "FFA Endlos • Alle gegen alle")));
+                UI.PushKillFeed(arenaBanner);
                 _ffaLootCheckTimer = 2.0f;
                 _arenaLootRefreshTimer = 60f;
                 State = GameState.Playing;
@@ -511,6 +668,8 @@ namespace CircleRoyale
             FogOfWar.visionRadius = 4.5f;
             FogOfWar.SetTargetVisionRadius(4.5f);
             UI.ShowGameplay(LocalPlayer);
+            if (IsEndlessRoyaleMode)
+                UI.PushKillFeed($"Endlos-Royale • Runde {Mathf.Max(1, EndlessRoundCount)} ({_endlessSavedAugments.Count} Augments aktiv)");
 
             string zoneLabel = GetNearestPoiLabel(spawnPos);
             UI.ShowDropTransition(zoneLabel);
@@ -1050,6 +1209,10 @@ namespace CircleRoyale
             IsLobbyDemo = false;
             IsShootingRange = true;
             IsFfaMode = false;
+            IsGunGameMode = false;
+            FfaKillTarget = 0;
+            IsEndlessRoyaleMode = false;
+            CurrentMatchMode = MatchModeType.Royale;
             TdmTeamCount = 0;
             IsDominationMode = false;
             ItemCustomizationSystem.ClearMatchOverride();
@@ -1247,6 +1410,11 @@ namespace CircleRoyale
             if (_localEndScreenShown || State == GameState.Lobby) return;
             _localEndScreenShown = true;
             int finalAssists = Mathf.Max(assists, LocalPlayer != null ? LocalPlayer.Assists : 0);
+            if (IsEndlessRoyaleMode)
+            {
+                TriggerEndlessRoundTransition(victory, placement, killerName, kills, damage, duration, finalAssists);
+                return;
+            }
             RecordCareerStats(victory, kills, placement, finalAssists);
             State = victory ? GameState.Victory : GameState.Defeat;
             StormZone.StopZone();
@@ -1558,15 +1726,29 @@ namespace CircleRoyale
                     ? (stormDeath ? $"{killer.PlayerName} drängt {victim.PlayerName} in die Zone" : $"{killer.PlayerName} hat {victim.PlayerName} eliminiert")
                     : (stormDeath ? $"{victim.PlayerName} ist im Sturm gefallen" : $"{victim.PlayerName} eliminiert");
                 UI.PushKillFeed(ffaMsg);
+#if UNITY_RELAY_ENABLED
+                if (NetSession != null && NetSession.Role == NetSessionRole.Host)
+                    RelayMatchSync.Instance?.BroadcastKillFeed(ffaMsg, AliveCount);
+#endif
+                if (killer != null && killer != victim)
+                {
+                    if (IsGunGameMode && killer.GunGameTier >= GunGameLadder.Length)
+                    {
+                        EndFfaTargetMatch(killer, isGunGame: true);
+                        return;
+                    }
+                    if (!IsGunGameMode && FfaKillTarget > 0 && killer.Kills >= FfaKillTarget)
+                    {
+                        EndFfaTargetMatch(killer, isGunGame: false);
+                        return;
+                    }
+                }
+
                 if (victim.IsHumanPlayer)
                     LocalRespawnSecondsLeft = 2.5f;
 #if UNITY_RELAY_ENABLED
-                if (NetSession != null && NetSession.Role == NetSessionRole.Host)
-                {
-                    RelayMatchSync.Instance?.BroadcastKillFeed(ffaMsg, AliveCount);
-                    if (victim.IsRemoteHuman)
-                        RelayMatchSync.Instance?.SendRespawnTimerToClient(victim.NetworkOwnerClientId, 2.5f);
-                }
+                if (NetSession != null && NetSession.Role == NetSessionRole.Host && victim.IsRemoteHuman)
+                    RelayMatchSync.Instance?.SendRespawnTimerToClient(victim.NetworkOwnerClientId, 2.5f);
 #endif
                 StartCoroutine(FfaRespawnRoutine(victim, 2.5f));
                 return;
@@ -1690,11 +1872,26 @@ namespace CircleRoyale
                     ? (stormDeath ? $"{killer.PlayerName} (Zone)" : killer.PlayerName)
                     : null;
                 SpectateTarget = GetFirstAliveTeammate(LocalPlayer) ?? killer;
+
+                bool waitRemote = NetSession != null && NetSession.Role == NetSessionRole.Host && HasAnyAliveRemoteHuman();
+                if (IsEndlessRoyaleMode && !waitRemote)
+                {
+                    TriggerEndlessRoundTransition(false, placement, localKillerName, finalKills, finalDmg, Time.time - _matchStartTime, finalAssists);
+                    return;
+                }
+
                 RecordCareerStats(victory: false, kills: finalKills, placement: placement, assists: finalAssists);
+                if (IsEndlessRoyaleMode && waitRemote)
+                {
+                    FogOfWar?.SetFogActive(false);
+                    UI.ShowEndlessRoundTransition(false, placement, localKillerName, finalKills, EndlessRoundCount, 0f, waitingForHostOrLobby: true);
+                    return;
+                }
+
                 UI.ShowEndScreen(false, placement, localKillerName, finalKills, finalDmg, Time.time - _matchStartTime, sf, sh, co, finalAssists);
 
                 // Keep Host simulation alive if remote human clients are still fighting!
-                if (!(NetSession != null && NetSession.Role == NetSessionRole.Host && HasAnyAliveRemoteHuman()))
+                if (!waitRemote)
                 {
                     State = GameState.Defeat;
                     FogOfWar?.SetFogActive(false);
@@ -1730,6 +1927,25 @@ namespace CircleRoyale
                     }
                 }
 #endif
+                if (IsEndlessRoyaleMode)
+                {
+                    bool localWin = LocalPlayer != null && LocalPlayer.TeamId == survivingTeam;
+                    int lKills = LocalPlayer != null ? LocalPlayer.Kills : 0;
+                    int lAssists = LocalPlayer != null ? LocalPlayer.Assists : 0;
+                    float lDmg = LocalPlayer != null ? LocalPlayer.DamageDealt : 0f;
+                    if (!localWin && _localEndScreenShown)
+                    {
+                        // Host already recorded local defeat while spectating remote humans; now trigger next round for everyone!
+                        StartEndlessNextRoundLoopOnly();
+                    }
+                    else
+                    {
+                        _localEndScreenShown = true;
+                        TriggerEndlessRoundTransition(localWin, localWin ? 1 : 2, null, lKills, lDmg, Time.time - _matchStartTime, lAssists);
+                    }
+                    return;
+                }
+
                 if (LocalPlayer != null && LocalPlayer.TeamId == survivingTeam && !_localEndScreenShown)
                 {
                     _localEndScreenShown = true;
@@ -1845,6 +2061,133 @@ namespace CircleRoyale
             StormZone.StopZone();
             FogOfWar?.SetFogActive(false);
             UI.ShowEndScreen(localWin, localPlace, winnerName, localKills, localDmg, duration, sf, sh, co, localAssists);
+        }
+
+        public void NotifyGunGameKill(CharacterEntity killer)
+        {
+            if (!IsGunGameMode || killer == null || State != GameState.Playing) return;
+            int nextTier = killer.GunGameTier + 1;
+            if (nextTier >= GunGameLadder.Length)
+            {
+                killer.EquipGunGameTierWeapon(GunGameLadder.Length - 1);
+                // Set GunGameTier past ladder end so ReportElimination finishes the match
+                EndFfaTargetMatch(killer, isGunGame: true);
+                return;
+            }
+            killer.EquipGunGameTierWeapon(nextTier);
+            if (killer == LocalPlayer)
+            {
+                string nextId = GetGunGameWeaponId(nextTier);
+                string nextName = WeaponDatabase.Instance.GetWeapon(nextId)?.displayName ?? nextId;
+                UI?.PushKillFeed($"WAFFEN-AUFSTIEG ({nextTier + 1}/{GunGameLadder.Length}): {nextName}");
+                SoundLibrary.PlayUi("rank_up", 0.56f, 0.03f);
+            }
+        }
+
+        private void EndFfaTargetMatch(CharacterEntity winner, bool isGunGame)
+        {
+            if (_localEndScreenShown || winner == null) return;
+            float duration = Time.time - _matchStartTime;
+            string winnerName = string.IsNullOrEmpty(winner.PlayerName) ? "Spieler" : winner.PlayerName;
+
+            int GetFfaPlacement(CharacterEntity target)
+            {
+                if (target == null) return AllCombatants.Count;
+                if (target == winner) return 1;
+                int better = 0;
+                for (int i = 0; i < AllCombatants.Count; i++)
+                {
+                    var o = AllCombatants[i];
+                    if (o == null || o == target) continue;
+                    if (o.Kills > target.Kills || (o.Kills == target.Kills && o.DamageDealt > target.DamageDealt))
+                        better++;
+                }
+                return Mathf.Max(2, 1 + better);
+            }
+
+#if UNITY_RELAY_ENABLED
+            if (NetSession != null && NetSession.Role == NetSessionRole.Host)
+            {
+                for (int i = 0; i < AllCombatants.Count; i++)
+                {
+                    var c = AllCombatants[i];
+                    if (c == null || !c.IsRemoteHuman) continue;
+                    bool clientWin = c == winner;
+                    RelayMatchSync.Instance?.SendMatchEndToClient(c.NetworkOwnerClientId, clientWin, GetFfaPlacement(c), winnerName, c.Kills, c.DamageDealt, duration, c.Assists);
+                }
+            }
+#endif
+            _localEndScreenShown = true;
+            bool localWin = LocalPlayer != null && LocalPlayer == winner;
+            int localKills = LocalPlayer != null ? LocalPlayer.Kills : 0;
+            int localAssists = LocalPlayer != null ? LocalPlayer.Assists : 0;
+            float localDmg = LocalPlayer != null ? LocalPlayer.DamageDealt : 0f;
+            int sf = LocalPlayer != null ? LocalPlayer.ShotsFired : 0;
+            int sh = LocalPlayer != null ? LocalPlayer.ShotsHit : 0;
+            int co = LocalPlayer != null ? LocalPlayer.ChestsOpened : 0;
+            int localPlace = GetFfaPlacement(LocalPlayer);
+            RecordCareerStats(localWin, localKills, localPlace, localAssists);
+            State = localWin ? GameState.Victory : GameState.Defeat;
+            StormZone.StopZone();
+            FogOfWar?.SetFogActive(false);
+            UI.ShowEndScreen(localWin, localPlace, winnerName, localKills, localDmg, duration, sf, sh, co, localAssists);
+        }
+
+        private void SnapshotEndlessAugments()
+        {
+            _endlessSavedAugments.Clear();
+            if (LocalPlayer != null)
+            {
+                foreach (var kv in LocalPlayer.Augments)
+                    _endlessSavedAugments[kv.Key] = kv.Value;
+                _endlessSavedPendingAugments = LocalPlayer.PendingAugmentChoices;
+            }
+            for (int i = 0; i < AllCombatants.Count; i++)
+            {
+                var c = AllCombatants[i];
+                if (c == null || !c.IsRemoteHuman) continue;
+                var dict = new Dictionary<AugmentId, int>();
+                foreach (var kv in c.Augments)
+                    dict[kv.Key] = kv.Value;
+                _endlessSavedRemoteAugments[c.NetworkOwnerClientId] = dict;
+            }
+        }
+
+        private void TriggerEndlessRoundTransition(bool victory, int placement, string killerName, int kills, float dmg, float duration, int assists)
+        {
+            SnapshotEndlessAugments();
+            RecordCareerStats(victory, kills, placement, assists);
+            StormZone.StopZone();
+            FogOfWar?.SetFogActive(false);
+            State = victory ? GameState.Victory : GameState.Defeat;
+
+            bool isClient = NetSession != null && NetSession.Role == NetSessionRole.Client;
+            const float delay = 3.2f;
+            UI.ShowEndlessRoundTransition(victory, placement, killerName, kills, EndlessRoundCount, delay, waitingForHostOrLobby: isClient);
+
+            if (!isClient)
+                StartEndlessNextRoundLoopOnly(delay);
+        }
+
+        private void StartEndlessNextRoundLoopOnly(float delay = 3.2f)
+        {
+            if (_endlessNextRoundCoroutine != null)
+                StopCoroutine(_endlessNextRoundCoroutine);
+            _endlessNextRoundCoroutine = StartCoroutine(EndlessNextRoundRoutine(delay));
+        }
+
+        private System.Collections.IEnumerator EndlessNextRoundRoutine(float delay)
+        {
+            yield return new WaitForSeconds(delay);
+            _endlessNextRoundCoroutine = null;
+            if (!IsEndlessRoyaleMode || State == GameState.Lobby) yield break;
+            if (NetSession != null && NetSession.Role == NetSessionRole.Client) yield break;
+
+            EndlessRoundCount++;
+            string pName = NetSession != null
+                ? NetSession.GetLocalPreferredPlayerName(PlayerPrefs.GetString("CR_PlayerName", "Spieler"))
+                : PlayerPrefs.GetString("CR_PlayerName", "Spieler");
+            StartMatch(pName, SelectedDifficulty, TeamMode.Solo, isFfa: false, tdmTeams: 0, isDomination: false, matchMode: MatchModeType.EndlessRoyale, preserveEndlessProgress: true);
         }
 
         private System.Collections.IEnumerator FfaRespawnRoutine(CharacterEntity victim, float delay)
@@ -2009,6 +2352,7 @@ namespace CircleRoyale
 
         private void MaintainFfaGroundWeapons()
         {
+            if (IsGunGameMode) return;
             const int targetFloorWeapons = 56;
             const int targetFloorHeals = 12;
 
@@ -2089,7 +2433,7 @@ namespace CircleRoyale
         private void RefreshArenaGroundLoot()
         {
             if (State != GameState.Playing || IsLobbyDemo || IsShootingRange) return;
-            if (!IsFfaMode && !IsTdmMode) return;
+            if ((!IsFfaMode && !IsTdmMode) || IsGunGameMode) return;
             if (MapGenerator == null) return;
 
             var existing = FindObjectsByType<PickupItem>(FindObjectsSortMode.None);
@@ -2133,7 +2477,7 @@ namespace CircleRoyale
                 RankedSystem.ClearLastMatchReport();
 
             ProgressionQuestSystem.RecordMatchFinished(victory, !IsTdmMode && !IsFfaMode && !IsDominationMode);
-            CosmeticShopSystem.AwardMatchCoins(victory, kills, SelectedDifficulty, placement, IsTdmMode, assists, IsFfaMode);
+            CosmeticShopSystem.AwardMatchCoins(victory, kills, SelectedDifficulty, placement, IsTdmMode, assists, IsFfaMode, isFfaTargetMatch: IsFfaMode && FfaKillTarget > 0);
             ProgressionQuestSystem.FinalizeMatchReport();
         }
 

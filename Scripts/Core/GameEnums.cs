@@ -216,6 +216,19 @@ namespace CircleRoyale
         OrbitalStrike = 4
     }
 
+    public enum MatchModeType : byte
+    {
+        Royale = 0,
+        EndlessRoyale = 1,
+        FfaEndless = 2,
+        Ffa200 = 3,
+        Ffa400 = 4,
+        GunGame = 5,
+        Tdm2 = 6,
+        Tdm4 = 7,
+        Domination = 8
+    }
+
     public static class GameLayers
     {
         public const int DefaultLayer = 0;

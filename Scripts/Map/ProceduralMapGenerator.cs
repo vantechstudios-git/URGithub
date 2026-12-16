@@ -21,7 +21,8 @@ namespace CircleRoyale
         PowerPlant,
         SubwayHub,
         BotanicalVault,
-        ScrapFortress
+        ScrapFortress,
+        Metropolis
     }
 
     public enum BiomeType
@@ -397,8 +398,8 @@ namespace CircleRoyale
 
         private void CreateGroundAndBorders()
         {
-            // Seamless 256x256 bilinear biome terrain texture (1 draw call, crisp biome transitions & multi-octave detail)
-            const int texRes = 256;
+            // Seamless 512x512 bilinear biome terrain texture (1 draw call, crisp biome transitions & multi-octave detail)
+            const int texRes = 512;
             _biomeGroundTex = new Texture2D(texRes, texRes, TextureFormat.RGBA32, false);
             _biomeGroundTex.filterMode = FilterMode.Bilinear;
             _biomeGroundTex.wrapMode = TextureWrapMode.Clamp;
@@ -501,7 +502,7 @@ namespace CircleRoyale
                 wall.transform.rotation = Quaternion.Euler(0f, 0f, angle);
                 wall.tag = "Wall";
 
-                // Rugged multi-scale rock protrusions along the inner cavern edge
+                // Rugged multi-scale rock protrusions + high-res cliff fracture decals along the inner cavern edge
                 Vector2 inward = -mid.normalized;
                 Vector2 rockPos = mid + inward * Random.Range(5.0f, 7.6f);
                 GameObject outcrop = new GameObject($"CaveOutcrop_{i}");
@@ -516,6 +517,18 @@ namespace CircleRoyale
                 rsr.color = i % 2 == 0 ? new Color(0.22f, 0.22f, 0.27f) : new Color(0.17f, 0.18f, 0.22f);
                 rsr.sortingOrder = 6;
                 outcrop.AddComponent<CircleCollider2D>().radius = 0.85f;
+
+                // High-resolution border cliff & crack decal right on the transition into the arena
+                GameObject decal = new GameObject($"BorderCliffDecal_{i}");
+                decal.transform.SetParent(_mapRoot);
+                decal.transform.position = mid + inward * Random.Range(7.4f, 10.6f);
+                float dScale = Random.Range(1.35f, 2.25f);
+                decal.transform.localScale = new Vector3(dScale, dScale * Random.Range(0.75f, 1.15f), 1f);
+                decal.transform.rotation = Quaternion.Euler(0f, 0f, angle + Random.Range(-25f, 25f));
+                var dsr = decal.AddComponent<SpriteRenderer>();
+                dsr.sprite = ProceduralAssetFactory.BorderCliffDecalSprite;
+                dsr.color = new Color(0.24f, 0.25f, 0.30f, 0.72f);
+                dsr.sortingOrder = -44;
             }
 
             // Outer safety bounds
@@ -529,7 +542,7 @@ namespace CircleRoyale
 
         private void CreateTdmGroundAndBorders()
         {
-            const int texRes = 256;
+            const int texRes = 512;
             _biomeGroundTex = new Texture2D(texRes, texRes, TextureFormat.RGBA32, false);
             _biomeGroundTex.filterMode = FilterMode.Bilinear;
             _biomeGroundTex.wrapMode = TextureWrapMode.Clamp;
@@ -600,6 +613,26 @@ namespace CircleRoyale
                 GameObject bevel = CreateTiledBox($"TdmBevel_{i}", cornerCenters[i], new Vector2(bevelLen, 7f), ProceduralAssetFactory.CaveWallTileSprite, caveColB, 5, true);
                 bevel.transform.rotation = Quaternion.Euler(0f, 0f, cornerAngles[i]);
                 bevel.tag = "Wall";
+            }
+
+            // Crisp high-res cliff & rubble decals framing the TDM/FFA perimeter walls
+            for (int i = 0; i < 16; i++)
+            {
+                float t = i / 16f;
+                Vector2 edgePos = (i < 4) ? new Vector2(Mathf.Lerp(-_tdmHalfW + 10f, _tdmHalfW - 10f, (i % 4) / 3f), _tdmHalfH - 2.2f)
+                    : (i < 8) ? new Vector2(Mathf.Lerp(-_tdmHalfW + 10f, _tdmHalfW - 10f, (i % 4) / 3f), -_tdmHalfH + 2.2f)
+                    : (i < 12) ? new Vector2(-_tdmHalfW + 2.2f, Mathf.Lerp(-_tdmHalfH + 10f, _tdmHalfH - 10f, (i % 4) / 3f))
+                    : new Vector2(_tdmHalfW - 2.2f, Mathf.Lerp(-_tdmHalfH + 10f, _tdmHalfH - 10f, (i % 4) / 3f));
+                GameObject decal = new GameObject($"TdmBorderDecal_{i}");
+                decal.transform.SetParent(_mapRoot);
+                decal.transform.position = edgePos;
+                float ds = Random.Range(1.1f, 1.75f);
+                decal.transform.localScale = new Vector3(ds, ds, 1f);
+                decal.transform.rotation = Quaternion.Euler(0f, 0f, t * 360f);
+                var dsr = decal.AddComponent<SpriteRenderer>();
+                dsr.sprite = ProceduralAssetFactory.BorderCliffDecalSprite;
+                dsr.color = new Color(0.24f, 0.25f, 0.30f, 0.64f);
+                dsr.sortingOrder = -44;
             }
 
             // Outer safety bounds
@@ -1369,6 +1402,7 @@ namespace CircleRoyale
             string[] subwayNames = { "Metro-Knoten", "Alte U-Bahn", "Schacht-Station" };
             string[] vaultNames = { "Sporen-Kuppel", "Grün-Gewölbe", "Flora-Sektor" };
             string[] scrapNames = { "Rost-Zitadelle", "Schrott-Bastion", "Eisen-Ring" };
+            string[] metropolisNames = { "Großstadt-Zentrum", "Mega-Metro", "Kapitol-Sektor", "Titan-City", "Neopolis" };
 
             if (denseFfaLayout)
             {
@@ -1398,8 +1432,13 @@ namespace CircleRoyale
                 return;
             }
 
+            // Optional mega Metropolis ("Großstadt") POI: spawns sometimes (~48%) in Royale matches
+            bool hasMetropolis = Random.value < 0.48f;
+            if (hasMetropolis)
+                PlacePoiGroup(1, PoiType.Metropolis, 48f, metropolisNames, 54f, 28f);
+
             // Core cities & settlements always present, plus a randomized selection of specialized POIs so every match feels unique!
-            PlacePoiGroup(Random.Range(2, 4), PoiType.City, 34f, cityNames, 34f, 22f);
+            PlacePoiGroup(hasMetropolis ? Random.Range(1, 3) : Random.Range(2, 4), PoiType.City, 34f, cityNames, 34f, 22f);
             PlacePoiGroup(Random.Range(1, 3), PoiType.MilitaryBase, 25f, militaryNames, 28f, 18f);
             PlacePoiGroup(Random.Range(1, 3), PoiType.BunkerComplex, 23f, bunkerNames, 26f, 17f);
             PlacePoiGroup(Random.Range(2, 4), PoiType.Outpost, 20f, outpostNames, 24f, 16f);
@@ -1490,7 +1529,7 @@ namespace CircleRoyale
                     p.type == PoiType.BunkerComplex || p.type == PoiType.Outpost ||
                     p.type == PoiType.CrystalMine || p.type == PoiType.UndergroundMarket ||
                     p.type == PoiType.PowerPlant || p.type == PoiType.SubwayHub ||
-                    p.type == PoiType.ScrapFortress)
+                    p.type == PoiType.ScrapFortress || p.type == PoiType.Metropolis)
                     settlements.Add(p);
             }
             int n = settlements.Count;
@@ -1673,6 +1712,9 @@ namespace CircleRoyale
                     case PoiType.ScrapFortress:
                         BuildScrapFortressPoi(poi);
                         break;
+                    case PoiType.Metropolis:
+                        BuildMetropolisPoi(poi);
+                        break;
                 }
                 Waypoints.Add(poi.center);
             }
@@ -1781,6 +1823,91 @@ namespace CircleRoyale
 
             for (int i = 0; i < 5; i++)
                 SpawnRandomLooseLoot(c + Random.insideUnitCircle * 18f, true);
+        }
+
+        private void BuildMetropolisPoi(PoiZone poi)
+        {
+            Vector2 c = poi.center;
+            float plazaSize = 84f;
+            PlazaRects.Add(new Rect(c.x - plazaSize * 0.5f, c.y - plazaSize * 0.5f, plazaSize, plazaSize));
+
+            CreateTiledBox($"MetropolisGround_{poi.name}", c, new Vector2(plazaSize, plazaSize), ProceduralAssetFactory.ConcretePlazaTileSprite, new Color(0.28f, 0.30f, 0.35f), -44, false);
+
+            // 3x3 urban avenue grid
+            float aveOffset = 14f;
+            CreateTiledBox("MetroAveH1", c + new Vector2(0f, aveOffset), new Vector2(plazaSize + 6f, 6.2f), ProceduralAssetFactory.AsphaltRoadTileSprite, new Color(0.22f, 0.23f, 0.27f), -43, false);
+            CreateTiledBox("MetroAveH2", c + new Vector2(0f, -aveOffset), new Vector2(plazaSize + 6f, 6.2f), ProceduralAssetFactory.AsphaltRoadTileSprite, new Color(0.22f, 0.23f, 0.27f), -43, false);
+            CreateTiledBox("MetroAveV1", c + new Vector2(-aveOffset, 0f), new Vector2(6.2f, plazaSize + 6f), ProceduralAssetFactory.AsphaltRoadTileSprite, new Color(0.22f, 0.23f, 0.27f), -43, false);
+            CreateTiledBox("MetroAveV2", c + new Vector2(aveOffset, 0f), new Vector2(6.2f, plazaSize + 6f), ProceduralAssetFactory.AsphaltRoadTileSprite, new Color(0.22f, 0.23f, 0.27f), -43, false);
+
+            // Road lane dashes along main boulevards
+            for (int d = -36; d <= 36; d += 8)
+            {
+                GroundDecor("MetroDashH1", c + new Vector2(d, aveOffset), new Vector2(3.2f, 0.26f), ProceduralAssetFactory.SquareSprite, new Color(0.88f, 0.76f, 0.32f, 0.65f), -42);
+                GroundDecor("MetroDashH2", c + new Vector2(d, -aveOffset), new Vector2(3.2f, 0.26f), ProceduralAssetFactory.SquareSprite, new Color(0.88f, 0.76f, 0.32f, 0.65f), -42);
+                GroundDecor("MetroDashV1", c + new Vector2(-aveOffset, d), new Vector2(0.26f, 3.2f), ProceduralAssetFactory.SquareSprite, new Color(0.88f, 0.76f, 0.32f, 0.65f), -42);
+                GroundDecor("MetroDashV2", c + new Vector2(aveOffset, d), new Vector2(0.26f, 3.2f), ProceduralAssetFactory.SquareSprite, new Color(0.88f, 0.76f, 0.32f, 0.65f), -42);
+            }
+
+            // Central Capitol Square & Monument
+            CreateTiledBox("MetroCapitolSquare", c, new Vector2(20f, 20f), ProceduralAssetFactory.StoneTileFloorSprite, new Color(0.36f, 0.39f, 0.45f), -42, false);
+            CreateTiledBox("MetroCapitolPark", c, new Vector2(10.5f, 10.5f), ProceduralAssetFactory.GrassTileSprite, new Color(0.58f, 0.86f, 0.62f), -41, false);
+            SpawnFurniture(_mapRoot, c, new Vector2(2.6f, 2.6f), new Color(0.68f, 0.66f, 0.60f), 260f);
+
+            // 8 outer district blocks + 2 peripheral corner blocks with varied buildings
+            Vector2[] districtSlots =
+            {
+                new Vector2(-28.5f, 28.5f), new Vector2(0f, 28.5f), new Vector2(28.5f, 28.5f),
+                new Vector2(-28.5f, 0f),                              new Vector2(28.5f, 0f),
+                new Vector2(-28.5f, -28.5f), new Vector2(0f, -28.5f), new Vector2(28.5f, -28.5f),
+                new Vector2(-46f, 14f), new Vector2(46f, -14f)
+            };
+
+            for (int i = 0; i < districtSlots.Length; i++)
+            {
+                float w = (i == 1 || i == 6) ? Random.Range(15.5f, 18.5f) : Random.Range(13.5f, 17.0f);
+                float h = (i == 3 || i == 4) ? Random.Range(15.5f, 18.5f) : Random.Range(12.0f, 15.5f);
+                Vector2 hc = c + districtSlots[i];
+                Rect r = new Rect(hc.x - w * 0.5f, hc.y - h * 0.5f, w, h);
+                if (!OverlapsAnyHouse(r, 2.2f))
+                {
+                    int hIdx = ++_houseSequence;
+                    if (i == 0 || i == 7)
+                    {
+                        HouseBounds.Add(r);
+                        BuildBunkerBuilding(r, hIdx, highTierLoot: true);
+                    }
+                    else
+                    {
+                        BuildHouse(r, hIdx, highTierLoot: true, addBounds: true);
+                    }
+                }
+            }
+
+            // Inner intersection streetlights
+            Vector2[] innerLamps =
+            {
+                new Vector2(-10.5f, 10.5f), new Vector2(10.5f, 10.5f),
+                new Vector2(-10.5f, -10.5f), new Vector2(10.5f, -10.5f)
+            };
+            for (int i = 0; i < innerLamps.Length; i++)
+            {
+                Vector2 lp = c + innerLamps[i];
+                if (!IsInsideAnyHouse(lp, 1.5f) && Physics2D.OverlapCircle(lp, 0.8f) == null)
+                    SpawnLampPost(lp, 6.5f);
+            }
+
+            DecorateCityStreets(c, plazaSize);
+
+            // High-value Metropolis Plaza Chests & 2 Upgrade Stations
+            SpawnChest(c + new Vector2(4.2f, 4.2f));
+            SpawnChest(c + new Vector2(-4.2f, -4.2f));
+            SpawnChest(c + new Vector2(0f, 20f));
+            SpawnUpgradeStation(c + new Vector2(7.2f, -7.2f));
+            SpawnUpgradeStation(c + new Vector2(-7.2f, 7.2f));
+
+            for (int i = 0; i < 9; i++)
+                SpawnRandomLooseLoot(c + Random.insideUnitCircle * 34f, true);
         }
 
         // Street furniture: lamps along the plaza edge, jersey-barrier chokes, kiosks, planters and bench pairs
@@ -4467,7 +4594,7 @@ namespace CircleRoyale
         {
             foreach (var p in Pois)
             {
-                if ((p.type == PoiType.City || p.type == PoiType.Village || p.type == PoiType.Campsite) &&
+                if ((p.type == PoiType.City || p.type == PoiType.Metropolis || p.type == PoiType.Village || p.type == PoiType.Campsite) &&
                     Vector2.Distance(pos, p.center) < p.radius * 0.85f)
                     return true;
             }

@@ -42,21 +42,58 @@ namespace CircleRoyale
             "lune_fps", "soren.val", "riku_zz", "blxze.99", "zyro_",
             "echo.aim", "kyro.live", "finn_notfound", "jaxx.mov", "oshi_04",
             "taki.w", "mori_x", "solis.gg", "drft_", "kepler.io",
-            "kael.wav", "ryu.diff", "vanta_0", "nyko.gg", "arlo_xd"
+            "kael.wav", "ryu.diff", "vanta_0", "nyko.gg", "arlo_xd",
+
+            // Taktik / Arena / Sweat-Namen (DE & EN)
+            "FlickShot_Jonas", "PreFirePaul", "StrafeStefan", "CornerPeek_DE", "RotateRonny",
+            "ClutchKalle", "ZoneWächter", "SturmBremse", "ThirdPartyTom", "PushPaule",
+            "OneTapOlaf", "SprayControl_88", "SlideCancelSam", "AirdropAnton", "BunkerBernd",
+            "LootMagnet_DE", "SniperSabine", "PumpgunPiet", "SchildKröte_OP", "LaserLukas",
+            "RauchGranate_X", "DashDancer", "HeadglitchHans", "WinkelWilli", "CrosshairChris",
+            "LowHP_Leon", "MedkitMax", "ReloadRico", "TriggerTimo", "AimTrainer_Joe",
+
+            // Neue Deutsche Meme- & Alltagsnamen
+            "DönerMitAlles", "BrezelBoss", "SenfGlas_Pro", "Kabelsalat_99", "AluhutAlex",
+            "Pfandflasche_HD", "RollmopsRoyale", "Leberkas_King", "Quarktasche_GG", "Möhrenschreck",
+            "ZwiebelZorro", "BratwurstBlitz", "Kaffeepause_TV", "Bürostuhl_Racer", "SofaSniper",
+            "Hauspantoffel", "KlopapierKing", "Flaschenpfand", "SpeziTrinker", "PaulanerPro",
+            "Kräuterbutter", "MarmeladenMax", "Gießkanne_X", "Laubbläser_3000", "RasenmäherRalf",
+            "Einkaufswagen", "BäckerBerti", "FahrradKlingel", "StauMelder_DE", "Regenschirm_OP",
+
+            // Gaming-Trolle & Chaos-Tags
+            "OopsWrongKey", "LagSpike_Enjoyer", "MouseDisconnected", "CatOnKeyboard", "BatteryLow_GG",
+            "AltTabAndDied", "MutedMic_Hero", "DPI_8000", "PacketLoss_Pete", "FrameDrop_Fred",
+            "Sensitivity99", "PanicGrenade", "FriendlyFireOff", "FlashbangSelf", "ReloadingNow",
+            "OneMoreGame_02", "SleepyTryhard", "NoArmorRun", "PistolOnlyPls", "CheckMyVod",
+            "StreamSnipedMe", "TouchWater_99", "GrassIsLava", "KeyboardWarrior", "ChairDiff_EZ",
+            "ZeroPingDream", "WiFi_From_Aldi", "BluetoothAim", "TrackpadGod", "ControllerDrift",
+
+            // Internationale & Streetwear / Esports Tags
+            "Kage_Noir", "SoraWave", "Vesper_99", "Aetheris", "Krypton_BR",
+            "TundraFox", "ObsidianWolf", "CinderBlade", "VoltPhantom", "ApexRaptor",
+            "RogueFalcon", "Helios_GG", "OrionStrike", "Nautilus_X", "CobaltViper",
+            "PyroLynx", "GlacierBear", "TempestCrow", "IronJackal", "CrimsonKite",
+            "ShadowMantis", "PulseTiger", "Chronos_77", "NebulaHawk", "RiftStalker",
+            "Boreal_FPS", "KrakowKid", "PragueProwler", "ViennaViper", "ZurichZero",
+            "BerlinBlitz", "HamburgHaze", "MunichMamba", "CologneClutch", "FrankfurtFury",
+            "NordicLynx", "FjordFighter", "OsloOutlaw", "MadridMirage", "LisbonLancer",
+            "LyonLegend", "MilanMaverick", "AthensAce", "TokyoTactix", "OsakaOnyx"
         };
 
         private static readonly string[] Prefixes =
         {
             "Dark", "Turbo", "Hyper", "Salty", "Crispy", "Toxic", "Sneaky", "Mega",
             "Ultra", "Lazy", "Crazy", "Pro", "Noob", "Chilli", "Shadow", "Pixel",
-            "nyx", "kuro", "vex", "ez", "diff", "taco", "cyber", "neo"
+            "nyx", "kuro", "vex", "ez", "diff", "taco", "cyber", "neo",
+            "Blitz", "Frost", "Nova", "Apex", "Phantom", "Iron", "Volt", "Crimson"
         };
 
         private static readonly string[] Nouns =
         {
             "Wurst", "Keks", "Dachs", "Fuchs", "Tiger", "Toast", "Goblin", "Panda",
             "Krieger", "Camper", "Sniper", "Lama", "Gurke", "Nudel", "Drache", "Biber",
-            "Clap", "Diff", "Baguette", "Kitsune", "Viking", "Ghost", "Aim", "Clutch"
+            "Clap", "Diff", "Baguette", "Kitsune", "Viking", "Ghost", "Aim", "Clutch",
+            "Falke", "Wolf", "Viper", "Phantom", "Brezel", "Blitz", "Ninja", "Raptor"
         };
 
         public static List<string> GenerateUniqueNames(int count)

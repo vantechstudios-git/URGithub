@@ -1,7 +1,9 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
 using UnityEngine;
@@ -72,6 +74,8 @@ namespace CircleRoyale
             public string modeName;
             public int playerCount;
             public float lastSeenTime;
+            public bool isGlobal;
+            public string lobbyId;
         }
 
         public struct ClientProfile
@@ -88,12 +92,17 @@ namespace CircleRoyale
 
         public TeamMode HostedTeamMode { get; private set; } = TeamMode.Solo;
         public TeamMode SyncedTeamMode { get; private set; } = TeamMode.Solo;
+        public MatchModeType HostedMatchMode { get; private set; } = MatchModeType.Royale;
+        public MatchModeType SyncedMatchMode { get; private set; } = MatchModeType.Royale;
         public bool HostedIsFfa { get; private set; }
         public bool SyncedIsFfa { get; private set; }
         public int HostedTdmTeams { get; private set; }
         public int SyncedTdmTeams { get; private set; }
         public bool HostedIsDomination { get; private set; }
         public bool SyncedIsDomination { get; private set; }
+        public bool IsPublicLobby { get; private set; } = true;
+        public bool IsGlobalBrowserBusy { get; private set; }
+        public string GlobalBrowserStatus { get; private set; } = "";
 
         public readonly List<string> LobbyMembers = new List<string>();
         public readonly List<ulong> ConnectedClientIds = new List<ulong>();
@@ -107,27 +116,76 @@ namespace CircleRoyale
         private UdpClient _udpListener;
         private float _nextBroadcastTime;
         private string _hostedModeName = "Solo";
+        private string _activeGlobalLobbyId;
+        private float _nextGlobalHeartbeatTime;
+        private bool _lastGlobalLockedState;
 
-        public void SetHostedMode(TeamMode mode, bool isFfa, int tdmTeams = 0, bool isDomination = false)
+        private static string FormatHostedModeLabel(MatchModeType matchMode, TeamMode teamMode)
         {
-            HostedIsDomination = isDomination;
-            HostedTdmTeams = isDomination ? 2 : ((tdmTeams == 2 || tdmTeams == 4) ? tdmTeams : 0);
-            HostedIsFfa = !isDomination && HostedTdmTeams == 0 && isFfa;
-            HostedTeamMode = (HostedIsFfa || HostedTdmTeams > 0) ? TeamMode.Solo : mode;
-            _hostedModeName = HostedIsDomination
-                ? "Zonenkontrolle (A/B/C)"
-                : (HostedTdmTeams > 0
-                    ? $"TDM ({HostedTdmTeams} Teams)"
-                    : (HostedIsFfa ? "FFA Endlos" : mode.ToString()));
+            return matchMode switch
+            {
+                MatchModeType.EndlessRoyale => "Endlos-Royale",
+                MatchModeType.FfaEndless => "FFA Endlos",
+                MatchModeType.Ffa200 => "FFA 200 Kills",
+                MatchModeType.Ffa400 => "FFA 400 Kills",
+                MatchModeType.GunGame => "Gungame",
+                MatchModeType.Tdm2 => "TDM (2 Teams)",
+                MatchModeType.Tdm4 => "TDM (4 Teams)",
+                MatchModeType.Domination => "Zonenkontrolle (A/B/C)",
+                _ => teamMode.ToString()
+            };
+        }
+
+        private void ApplyHostedModeInternal(TeamMode mode, bool isFfa, int tdmTeams, bool isDomination, MatchModeType? matchMode)
+        {
+            MatchModeType resolved = matchMode ?? GameManager.DeriveMatchMode(isFfa, tdmTeams, isDomination);
+            HostedMatchMode = resolved;
+            HostedIsDomination = resolved == MatchModeType.Domination;
+            HostedTdmTeams = HostedIsDomination ? 2 : (resolved == MatchModeType.Tdm2 ? 2 : (resolved == MatchModeType.Tdm4 ? 4 : 0));
+            HostedIsFfa = resolved == MatchModeType.FfaEndless || resolved == MatchModeType.Ffa200 || resolved == MatchModeType.Ffa400 || resolved == MatchModeType.GunGame;
+            HostedTeamMode = (HostedIsFfa || HostedTdmTeams > 0 || resolved == MatchModeType.EndlessRoyale) ? TeamMode.Solo : mode;
+            _hostedModeName = FormatHostedModeLabel(resolved, HostedTeamMode);
+        }
+
+        public void SetHostedMode(TeamMode mode, bool isFfa, int tdmTeams = 0, bool isDomination = false, MatchModeType? matchMode = null)
+        {
+            ApplyHostedModeInternal(mode, isFfa, tdmTeams, isDomination, matchMode);
 #if UNITY_RELAY_ENABLED
             if (Role == NetSessionRole.Host)
+            {
                 RelayMatchSync.Instance?.BroadcastLobbyInfo(ConnectedPlayersCount);
+                _ = UpdateGlobalLobbyMetadataAsync();
+            }
 #endif
+        }
+
+        public void SetPublicLobby(bool isPublic)
+        {
+            IsPublicLobby = isPublic;
+            PlayerPrefs.SetInt("CR_PublicLobby", isPublic ? 1 : 0);
+            PlayerPrefs.Save();
+#if UNITY_RELAY_ENABLED
+            if (Role == NetSessionRole.Host && !string.IsNullOrEmpty(CurrentJoinCode))
+            {
+                if (isPublic && string.IsNullOrEmpty(_activeGlobalLobbyId))
+                {
+                    string hName = LobbyMembers.Count > 0 ? LobbyMembers[0].Replace(" (Host / Leader)", "") : GetLocalPreferredPlayerName("Host");
+                    _ = CreateGlobalLobbyAsync(hName);
+                }
+                else if (!isPublic && !string.IsNullOrEmpty(_activeGlobalLobbyId))
+                {
+                    string idToDelete = _activeGlobalLobbyId;
+                    _activeGlobalLobbyId = null;
+                    _ = DeleteGlobalLobbyAsync(idToDelete);
+                }
+            }
+#endif
+            OnSessionStateChanged?.Invoke();
         }
 
         public void SetHostedTeamMode(TeamMode mode)
         {
-            SetHostedMode(mode, HostedIsFfa, HostedTdmTeams, HostedIsDomination);
+            SetHostedMode(mode, HostedIsFfa, HostedTdmTeams, HostedIsDomination, HostedMatchMode);
         }
 
         public void RegisterLocalHostProfile(string hostName)
@@ -205,24 +263,58 @@ namespace CircleRoyale
                 return;
             }
             Instance = this;
+            IsPublicLobby = PlayerPrefs.GetInt("CR_PublicLobby", 1) == 1;
             DontDestroyOnLoad(gameObject);
         }
 
         private void OnDestroy()
         {
             StopLanDiscovery();
+            if (!string.IsNullOrEmpty(_activeGlobalLobbyId))
+            {
+                string id = _activeGlobalLobbyId;
+                _activeGlobalLobbyId = null;
+                _ = DeleteGlobalLobbyAsync(id);
+            }
+        }
+
+        private void OnApplicationQuit()
+        {
+            if (!string.IsNullOrEmpty(_activeGlobalLobbyId))
+            {
+                string id = _activeGlobalLobbyId;
+                _activeGlobalLobbyId = null;
+                _ = DeleteGlobalLobbyAsync(id);
+            }
         }
 
         private void Update()
         {
+            bool inLobbyState = GameManager.Instance == null || GameManager.Instance.State == GameState.Lobby;
+
             // Host broadcasts active Relay lobby over LAN for the Lobby Browser
-            if (Role == NetSessionRole.Host && !string.IsNullOrEmpty(CurrentJoinCode) &&
-                GameManager.Instance != null && GameManager.Instance.State == GameState.Lobby)
+            if (Role == NetSessionRole.Host && !string.IsNullOrEmpty(CurrentJoinCode) && inLobbyState)
             {
                 if (Time.unscaledTime >= _nextBroadcastTime)
                 {
                     _nextBroadcastTime = Time.unscaledTime + 1.5f;
                     BroadcastLanBeacon();
+                }
+            }
+
+            // Host keeps Global UGS Lobby alive + updates lock status when match starts/ends
+            if (Role == NetSessionRole.Host && !string.IsNullOrEmpty(_activeGlobalLobbyId))
+            {
+                bool shouldLock = !inLobbyState;
+                if (shouldLock != _lastGlobalLockedState)
+                {
+                    _lastGlobalLockedState = shouldLock;
+                    _ = UpdateGlobalLobbyMetadataAsync();
+                }
+                if (Time.unscaledTime >= _nextGlobalHeartbeatTime)
+                {
+                    _nextGlobalHeartbeatTime = Time.unscaledTime + 15f;
+                    _ = SendGlobalHeartbeatAsync();
                 }
             }
 
@@ -250,18 +342,27 @@ namespace CircleRoyale
                             joinCode = jCode,
                             modeName = parts[3],
                             playerCount = pCount,
-                            lastSeenTime = Time.unscaledTime
+                            lastSeenTime = Time.unscaledTime,
+                            isGlobal = false,
+                            lobbyId = null
                         };
 
-                        int existing = DiscoveredLobbies.FindIndex(l => l.joinCode == jCode);
+                        int existing = DiscoveredLobbies.FindIndex(l => l.joinCode == jCode && !l.isGlobal);
                         if (existing >= 0) DiscoveredLobbies[existing] = entry;
-                        else DiscoveredLobbies.Add(entry);
+                        else
+                        {
+                            // Keep LAN or Global without duplicates (prefer upgrading slot cleanly)
+                            int globalIdx = DiscoveredLobbies.FindIndex(l => l.joinCode == jCode);
+                            if (globalIdx < 0)
+                                DiscoveredLobbies.Add(entry);
+                        }
                         changed = true;
                     }
 
                     for (int i = DiscoveredLobbies.Count - 1; i >= 0; i--)
                     {
-                        if (Time.unscaledTime - DiscoveredLobbies[i].lastSeenTime > 5f)
+                        float timeout = DiscoveredLobbies[i].isGlobal ? 45f : 5f;
+                        if (Time.unscaledTime - DiscoveredLobbies[i].lastSeenTime > timeout)
                         {
                             DiscoveredLobbies.RemoveAt(i);
                             changed = true;
@@ -315,17 +416,9 @@ namespace CircleRoyale
             catch { }
         }
 
-        public async Task<bool> StartHostRelayAsync(string hostName, TeamMode mode, bool isFfa = false, int tdmTeams = 0, bool isDomination = false)
+        public async Task<bool> StartHostRelayAsync(string hostName, TeamMode mode, bool isFfa = false, int tdmTeams = 0, bool isDomination = false, MatchModeType? matchMode = null)
         {
-            HostedIsDomination = isDomination;
-            HostedTdmTeams = isDomination ? 2 : ((tdmTeams == 2 || tdmTeams == 4) ? tdmTeams : 0);
-            HostedIsFfa = !isDomination && HostedTdmTeams == 0 && isFfa;
-            HostedTeamMode = (HostedIsFfa || HostedTdmTeams > 0) ? TeamMode.Solo : mode;
-            _hostedModeName = HostedIsDomination
-                ? "Zonenkontrolle (A/B/C)"
-                : (HostedTdmTeams > 0
-                    ? $"TDM ({HostedTdmTeams} Teams)"
-                    : (HostedIsFfa ? "FFA Endlos" : mode.ToString()));
+            ApplyHostedModeInternal(mode, isFfa, tdmTeams, isDomination, matchMode);
             const int maxConnections = 7; // Up to 8 human players across Solo, Duo, Trio, Squad, FFA, and TDM
             Disconnect();
             LobbyMembers.Clear();
@@ -397,7 +490,11 @@ namespace CircleRoyale
                 }
 
                 Role = NetSessionRole.Host;
-                StatusMessage = $"Host aktiv (Relay) • Join-Code: {CurrentJoinCode}";
+                if (IsPublicLobby)
+                    await CreateGlobalLobbyAsync(hostName);
+
+                string pubTag = !string.IsNullOrEmpty(_activeGlobalLobbyId) ? " [Global]" : "";
+                StatusMessage = $"Host aktiv (Relay{pubTag}) • Join-Code: {CurrentJoinCode}";
                 OnSessionStateChanged?.Invoke();
                 return true;
             }
@@ -522,6 +619,12 @@ namespace CircleRoyale
 
         public void Disconnect()
         {
+            if (!string.IsNullOrEmpty(_activeGlobalLobbyId))
+            {
+                string idToDelete = _activeGlobalLobbyId;
+                _activeGlobalLobbyId = null;
+                _ = DeleteGlobalLobbyAsync(idToDelete);
+            }
 #if UNITY_RELAY_ENABLED
             if (RelayMatchSync.Instance != null)
                 RelayMatchSync.Instance.ResetSessionState();
@@ -531,6 +634,7 @@ namespace CircleRoyale
             Role = NetSessionRole.Offline;
             CurrentJoinCode = "";
             ConnectedPlayersCount = 1;
+            SyncedMatchMode = MatchModeType.Royale;
             SyncedIsFfa = false;
             SyncedTdmTeams = 0;
             SyncedIsDomination = false;
@@ -542,14 +646,16 @@ namespace CircleRoyale
             OnSessionStateChanged?.Invoke();
         }
 
-        public void ApplyClientLobbyInfo(int playerCount, string[] memberNames = null, TeamMode hostTeamMode = TeamMode.Solo, bool hostIsFfa = false, int hostTdmTeams = 0, bool hostIsDomination = false)
+        public void ApplyClientLobbyInfo(int playerCount, string[] memberNames = null, TeamMode hostTeamMode = TeamMode.Solo, bool hostIsFfa = false, int hostTdmTeams = 0, bool hostIsDomination = false, MatchModeType? hostMatchMode = null)
         {
             if (Role != NetSessionRole.Client) return;
             ConnectedPlayersCount = Mathf.Max(1, playerCount);
-            SyncedIsDomination = hostIsDomination;
-            SyncedTdmTeams = hostIsDomination ? 2 : ((hostTdmTeams == 2 || hostTdmTeams == 4) ? hostTdmTeams : 0);
-            SyncedIsFfa = !hostIsDomination && SyncedTdmTeams == 0 && hostIsFfa;
-            SyncedTeamMode = (SyncedIsFfa || SyncedTdmTeams > 0) ? TeamMode.Solo : hostTeamMode;
+            MatchModeType resolved = hostMatchMode ?? GameManager.DeriveMatchMode(hostIsFfa, hostTdmTeams, hostIsDomination);
+            SyncedMatchMode = resolved;
+            SyncedIsDomination = resolved == MatchModeType.Domination;
+            SyncedTdmTeams = SyncedIsDomination ? 2 : (resolved == MatchModeType.Tdm2 ? 2 : (resolved == MatchModeType.Tdm4 ? 4 : 0));
+            SyncedIsFfa = resolved == MatchModeType.FfaEndless || resolved == MatchModeType.Ffa200 || resolved == MatchModeType.Ffa400 || resolved == MatchModeType.GunGame;
+            SyncedTeamMode = (SyncedIsFfa || SyncedTdmTeams > 0 || resolved == MatchModeType.EndlessRoyale) ? TeamMode.Solo : hostTeamMode;
             if (memberNames != null && memberNames.Length > 0)
             {
                 LobbyMembers.Clear();
@@ -711,6 +817,313 @@ namespace CircleRoyale
             RelayMatchSync.Instance.RegisterHandlers();
         }
 #endif
+
+        // ────────────────────── GLOBAL UGS LOBBY BROWSER ──────────────────────
+
+        private static bool _lobbyTypesResolved;
+        private static Type _lobbyServiceType;
+        private static Type _createLobbyOptionsType;
+        private static Type _updateLobbyOptionsType;
+        private static Type _queryLobbiesOptionsType;
+        private static Type _dataObjectType;
+        private static Type _visibilityOptionsType;
+
+        private static bool EnsureLobbyReflectionTypes()
+        {
+            if (_lobbyTypesResolved) return _lobbyServiceType != null;
+            _lobbyTypesResolved = true;
+            try
+            {
+                _lobbyServiceType = Type.GetType("Unity.Services.Lobbies.LobbyService, Unity.Services.Lobbies");
+                if (_lobbyServiceType == null)
+                {
+                    var asms = AppDomain.CurrentDomain.GetAssemblies();
+                    for (int i = 0; i < asms.Length; i++)
+                    {
+                        var t = asms[i].GetType("Unity.Services.Lobbies.LobbyService", false);
+                        if (t != null)
+                        {
+                            _lobbyServiceType = t;
+                            break;
+                        }
+                    }
+                }
+                if (_lobbyServiceType == null) return false;
+                var asm = _lobbyServiceType.Assembly;
+                _createLobbyOptionsType = asm.GetType("Unity.Services.Lobbies.CreateLobbyOptions", false);
+                _updateLobbyOptionsType = asm.GetType("Unity.Services.Lobbies.UpdateLobbyOptions", false);
+                _queryLobbiesOptionsType = asm.GetType("Unity.Services.Lobbies.QueryLobbiesOptions", false);
+                _dataObjectType = asm.GetType("Unity.Services.Lobbies.Models.DataObject", false);
+                _visibilityOptionsType = asm.GetType("Unity.Services.Lobbies.Models.DataObject+VisibilityOptions", false);
+                return _createLobbyOptionsType != null && _queryLobbiesOptionsType != null && _dataObjectType != null && _visibilityOptionsType != null;
+            }
+            catch
+            {
+                _lobbyServiceType = null;
+                return false;
+            }
+        }
+
+        private static object GetLobbyServiceInstance()
+        {
+            if (!EnsureLobbyReflectionTypes()) return null;
+            return _lobbyServiceType.GetProperty("Instance", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
+        }
+
+        private static object CreatePublicDataObject(string value)
+        {
+            if (_dataObjectType == null || _visibilityOptionsType == null) return null;
+            object visPublic = Enum.Parse(_visibilityOptionsType, "Public");
+            var ctors = _dataObjectType.GetConstructors(BindingFlags.Public | BindingFlags.Instance);
+            for (int i = 0; i < ctors.Length; i++)
+            {
+                var p = ctors[i].GetParameters();
+                if (p.Length == 2 && p[0].ParameterType == _visibilityOptionsType && p[1].ParameterType == typeof(string))
+                    return ctors[i].Invoke(new object[] { visPublic, value ?? "" });
+            }
+            for (int i = 0; i < ctors.Length; i++)
+            {
+                var p = ctors[i].GetParameters();
+                if (p.Length == 3 && p[0].ParameterType == _visibilityOptionsType && p[1].ParameterType == typeof(string) && p[2].ParameterType.IsEnum)
+                    return ctors[i].Invoke(new object[] { visPublic, value ?? "", Enum.GetValues(p[2].ParameterType).GetValue(0) });
+            }
+            return null;
+        }
+
+        private static IDictionary BuildLobbyDataDictionary(string hostName, string joinCode, string modeName, int playerCount, bool inMatch)
+        {
+            var dictType = typeof(Dictionary<,>).MakeGenericType(typeof(string), _dataObjectType);
+            var dict = (IDictionary)Activator.CreateInstance(dictType);
+            dict["JoinCode"] = CreatePublicDataObject(joinCode ?? "");
+            dict["HostName"] = CreatePublicDataObject(hostName ?? "Host");
+            dict["ModeName"] = CreatePublicDataObject(modeName ?? "Solo");
+            dict["Players"] = CreatePublicDataObject(Mathf.Max(1, playerCount).ToString());
+            dict["MatchState"] = CreatePublicDataObject(inMatch ? "INGAME" : "LOBBY");
+            return dict;
+        }
+
+        private static async Task<object> AwaitGenericTask(Task task)
+        {
+            if (task == null) return null;
+            await task;
+            return task.GetType().GetProperty("Result", BindingFlags.Public | BindingFlags.Instance)?.GetValue(task);
+        }
+
+        private async Task CreateGlobalLobbyAsync(string hostName)
+        {
+#if UNITY_RELAY_ENABLED
+            try
+            {
+                object svc = GetLobbyServiceInstance();
+                if (svc == null || string.IsNullOrEmpty(CurrentJoinCode)) return;
+
+                string cleanHost = string.IsNullOrWhiteSpace(hostName) ? GetLocalPreferredPlayerName("Host") : hostName.Trim();
+                if (cleanHost.Length > 24) cleanHost = cleanHost.Substring(0, 24);
+                string lobbyTitle = $"{cleanHost} ({_hostedModeName})";
+
+                object opts = Activator.CreateInstance(_createLobbyOptionsType);
+                _createLobbyOptionsType.GetProperty("IsPrivate")?.SetValue(opts, false);
+                bool inMatch = GameManager.Instance != null && GameManager.Instance.State != GameState.Lobby;
+                var data = BuildLobbyDataDictionary(cleanHost, CurrentJoinCode, _hostedModeName, ConnectedPlayersCount, inMatch);
+                _createLobbyOptionsType.GetProperty("Data")?.SetValue(opts, data);
+
+                var m = _lobbyServiceType.GetMethod("CreateLobbyAsync", new[] { typeof(string), typeof(int), _createLobbyOptionsType });
+                if (m == null) return;
+                object taskObj = m.Invoke(svc, new object[] { lobbyTitle, 8, opts });
+                object lobby = await AwaitGenericTask(taskObj as Task);
+                if (lobby != null)
+                {
+                    _activeGlobalLobbyId = lobby.GetType().GetProperty("Id")?.GetValue(lobby) as string;
+                    _nextGlobalHeartbeatTime = Time.unscaledTime + 15f;
+                    _lastGlobalLockedState = inMatch;
+                }
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[GlobalLobby] Create skipped: {e.Message}");
+            }
+#else
+            await Task.CompletedTask;
+#endif
+        }
+
+        private async Task SendGlobalHeartbeatAsync()
+        {
+#if UNITY_RELAY_ENABLED
+            if (string.IsNullOrEmpty(_activeGlobalLobbyId)) return;
+            try
+            {
+                object svc = GetLobbyServiceInstance();
+                if (svc == null) return;
+                var m = _lobbyServiceType.GetMethod("SendHeartbeatPingAsync", new[] { typeof(string) });
+                if (m?.Invoke(svc, new object[] { _activeGlobalLobbyId }) is Task t)
+                    await t;
+            }
+            catch { }
+#else
+            await Task.CompletedTask;
+#endif
+        }
+
+        private async Task UpdateGlobalLobbyMetadataAsync()
+        {
+#if UNITY_RELAY_ENABLED
+            if (string.IsNullOrEmpty(_activeGlobalLobbyId) || Role != NetSessionRole.Host) return;
+            try
+            {
+                object svc = GetLobbyServiceInstance();
+                if (svc == null || _updateLobbyOptionsType == null) return;
+                string hostName = LobbyMembers.Count > 0 ? LobbyMembers[0].Replace(" (Host / Leader)", "") : GetLocalPreferredPlayerName("Host");
+                bool inMatch = GameManager.Instance != null && GameManager.Instance.State != GameState.Lobby;
+                object opts = Activator.CreateInstance(_updateLobbyOptionsType);
+                _updateLobbyOptionsType.GetProperty("IsLocked")?.SetValue(opts, inMatch);
+                _updateLobbyOptionsType.GetProperty("Data")?.SetValue(opts, BuildLobbyDataDictionary(hostName, CurrentJoinCode, _hostedModeName, ConnectedPlayersCount, inMatch));
+                var m = _lobbyServiceType.GetMethod("UpdateLobbyAsync", new[] { typeof(string), _updateLobbyOptionsType });
+                if (m?.Invoke(svc, new object[] { _activeGlobalLobbyId, opts }) is Task t)
+                    await t;
+            }
+            catch { }
+#else
+            await Task.CompletedTask;
+#endif
+        }
+
+        private static async Task DeleteGlobalLobbyAsync(string lobbyId)
+        {
+            if (string.IsNullOrEmpty(lobbyId)) return;
+#if UNITY_RELAY_ENABLED
+            try
+            {
+                object svc = GetLobbyServiceInstance();
+                if (svc == null) return;
+                var m = _lobbyServiceType.GetMethod("DeleteLobbyAsync", new[] { typeof(string) });
+                if (m?.Invoke(svc, new object[] { lobbyId }) is Task t)
+                    await t;
+            }
+            catch { }
+#else
+            await Task.CompletedTask;
+#endif
+        }
+
+        public async Task RefreshGlobalLobbiesAsync()
+        {
+            if (IsGlobalBrowserBusy) return;
+            IsGlobalBrowserBusy = true;
+#if !UNITY_RELAY_ENABLED
+            GlobalBrowserStatus = "Nur LAN-Suche aktiv (Relay/Lobby-Paket noch nicht installiert).";
+            OnSessionStateChanged?.Invoke();
+            await Task.Yield();
+            IsGlobalBrowserBusy = false;
+            return;
+#else
+            GlobalBrowserStatus = "Suche globale Relay-Lobbys...";
+            OnSessionStateChanged?.Invoke();
+            try
+            {
+                object svc = GetLobbyServiceInstance();
+                if (svc == null)
+                {
+                    GlobalBrowserStatus = "Globale Lobbys: Bitte 'Simple Royale -> Multiplayer -> Install Unity Relay & Netcode' ausführen.";
+                    return;
+                }
+
+                if (UnityServices.State != ServicesInitializationState.Initialized)
+                    await UnityServices.InitializeAsync();
+                if (!AuthenticationService.Instance.IsSignedIn)
+                    await AuthenticationService.Instance.SignInAnonymouslyAsync();
+
+                object qOpts = Activator.CreateInstance(_queryLobbiesOptionsType);
+                _queryLobbiesOptionsType.GetProperty("Count")?.SetValue(qOpts, 25);
+                var m = _lobbyServiceType.GetMethod("QueryLobbiesAsync", new[] { _queryLobbiesOptionsType });
+                if (m == null)
+                {
+                    GlobalBrowserStatus = "Lobby-Abfrage nicht verfügbar.";
+                    return;
+                }
+
+                object resp = await AwaitGenericTask(m.Invoke(svc, new object[] { qOpts }) as Task);
+                for (int i = DiscoveredLobbies.Count - 1; i >= 0; i--)
+                {
+                    if (DiscoveredLobbies[i].isGlobal)
+                        DiscoveredLobbies.RemoveAt(i);
+                }
+
+                int added = 0;
+                if (resp != null)
+                {
+                    var results = resp.GetType().GetProperty("Results")?.GetValue(resp) as IEnumerable;
+                    if (results != null)
+                    {
+                        foreach (object lobby in results)
+                        {
+                            if (lobby == null) continue;
+                            Type lt = lobby.GetType();
+                            bool isLocked = (lt.GetProperty("IsLocked")?.GetValue(lobby) as bool?) == true;
+                            if (isLocked) continue;
+
+                            var dataDict = lt.GetProperty("Data")?.GetValue(lobby) as IDictionary;
+                            string joinCode = ReadLobbyDataValue(dataDict, "JoinCode");
+                            if (string.IsNullOrEmpty(joinCode) || joinCode == CurrentJoinCode) continue;
+
+                            string matchState = ReadLobbyDataValue(dataDict, "MatchState");
+                            if (matchState == "INGAME") continue;
+
+                            string hostName = ReadLobbyDataValue(dataDict, "HostName");
+                            if (string.IsNullOrEmpty(hostName))
+                                hostName = lt.GetProperty("Name")?.GetValue(lobby) as string ?? "Host";
+
+                            string modeName = ReadLobbyDataValue(dataDict, "ModeName");
+                            if (string.IsNullOrEmpty(modeName)) modeName = "Royale";
+
+                            int pCount = 1;
+                            if (int.TryParse(ReadLobbyDataValue(dataDict, "Players"), out int parsedCnt))
+                                pCount = parsedCnt;
+                            else if (lt.GetProperty("Players")?.GetValue(lobby) is ICollection pCol)
+                                pCount = Mathf.Max(1, pCol.Count);
+
+                            string lobbyId = lt.GetProperty("Id")?.GetValue(lobby) as string;
+                            // Deduplicate against same join code from LAN
+                            int lanIdx = DiscoveredLobbies.FindIndex(l => l.joinCode == joinCode);
+                            var entry = new DiscoveredLobby
+                            {
+                                hostName = hostName,
+                                joinCode = joinCode,
+                                modeName = modeName,
+                                playerCount = pCount,
+                                lastSeenTime = Time.unscaledTime,
+                                isGlobal = true,
+                                lobbyId = lobbyId
+                            };
+                            if (lanIdx >= 0) DiscoveredLobbies[lanIdx] = entry;
+                            else DiscoveredLobbies.Add(entry);
+                            added++;
+                        }
+                    }
+                }
+                GlobalBrowserStatus = added > 0
+                    ? $"Global: {added} aktive Lobby(s) gefunden"
+                    : "Keine öffentlichen globalen Lobbys gefunden (LAN-Suche läuft parallel).";
+            }
+            catch (Exception e)
+            {
+                GlobalBrowserStatus = $"Globale Suche fehlgeschlagen: {e.Message}";
+            }
+            finally
+            {
+                IsGlobalBrowserBusy = false;
+                OnSessionStateChanged?.Invoke();
+            }
+#endif
+        }
+
+        private static string ReadLobbyDataValue(IDictionary dict, string key)
+        {
+            if (dict == null || !dict.Contains(key)) return null;
+            object dataObj = dict[key];
+            if (dataObj == null) return null;
+            return dataObj.GetType().GetProperty("Value")?.GetValue(dataObj) as string;
+        }
 
         private static string GenerateLocalCode()
         {

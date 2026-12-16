@@ -169,7 +169,12 @@ namespace CircleRoyale
             new ShopColorOption { name = "Blutmond", color = new Color(0.56f, 0.06f, 0.12f), price = 11400 },
             new ShopColorOption { name = "Astral-Platin", color = new Color(0.90f, 0.96f, 1.00f), price = 12600 },
             new ShopColorOption { name = "Kosmisch-Violett", color = new Color(0.52f, 0.14f, 0.98f), price = 13800 },
-            new ShopColorOption { name = "Mythisch-Solar", color = new Color(1.00f, 0.92f, 0.36f), price = 15000 }
+            new ShopColorOption { name = "Mythisch-Solar", color = new Color(1.00f, 0.92f, 0.36f), price = 15000 },
+            new ShopColorOption { name = "Korallen-Glut", color = new Color(1.00f, 0.42f, 0.46f), price = 260 },
+            new ShopColorOption { name = "Violett-Sturm", color = new Color(0.54f, 0.24f, 0.96f), price = 780 },
+            new ShopColorOption { name = "Smaragd-Monarch", color = new Color(0.16f, 0.88f, 0.56f), price = 2400 },
+            new ShopColorOption { name = "Cyber-Phantom", color = new Color(0.16f, 0.92f, 0.98f), price = 5000 },
+            new ShopColorOption { name = "Götter-Äther", color = new Color(0.92f, 0.96f, 1.00f), price = 16500 }
         };
 
         public static readonly ShopAccessoryOption[] Accessories =
@@ -452,6 +457,10 @@ namespace CircleRoyale
                 32 => "Textur: Diamant-Prisma",
                 33 => "Textur: Galaxie-Spirale",
                 34 => "Textur: Sonnen-Mandala",
+                36 => "Textur: Sturm-Wirbel",
+                37 => "Textur: Smaragd-Krone",
+                38 => "Textur: Cyber-Schaltkreis",
+                39 => "Textur: Äther-Aurum",
                 _ => "Spezial-Textur"
             };
         }
@@ -894,7 +903,7 @@ namespace CircleRoyale
             return grant;
         }
 
-        public static int AwardMatchCoins(bool victory, int kills, BotDifficulty difficulty, int placement = 1, bool isTdmMode = false, int assists = 0, bool isFfaMode = false)
+        public static int AwardMatchCoins(bool victory, int kills, BotDifficulty difficulty, int placement = 1, bool isTdmMode = false, int assists = 0, bool isFfaMode = false, bool isFfaTargetMatch = false)
         {
             bool isRanked = difficulty == BotDifficulty.Ranked;
             int rankedFlatBonus = isRanked ? 1 : 0;
@@ -909,9 +918,12 @@ namespace CircleRoyale
             }
             int baseEarned = Mathf.RoundToInt(flatMatchCoins * modeRewardMult);
 
-            float perKill = GetEffectiveKillCoinsPerKill(difficulty, isTdmMode, isFfaMode);
-            float killAssistCoins = Mathf.Max(0, kills) * perKill + Mathf.Max(0, assists) * (perKill * 0.5f);
-            baseEarned += Mathf.FloorToInt(killAssistCoins + 0.5f);
+            if (!isFfaTargetMatch)
+            {
+                float perKill = GetEffectiveKillCoinsPerKill(difficulty, isTdmMode, isFfaMode);
+                float killAssistCoins = Mathf.Max(0, kills) * perKill + Mathf.Max(0, assists) * (perKill * 0.5f);
+                baseEarned += Mathf.FloorToInt(killAssistCoins + 0.5f);
+            }
 
             int mult = GetEffectiveBoosterMultiplier();
             int earned = baseEarned * mult;

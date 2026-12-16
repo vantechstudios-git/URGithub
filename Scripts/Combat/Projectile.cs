@@ -26,6 +26,7 @@ namespace CircleRoyale
         private string _relicId;
         private float _helicalSign;
         private float _helicalPhase;
+        private float _flameFlickerPhase;
         private bool _canSplitBounce = true;
         private float _initialSpeed;
         private float _dropoffStartRatio = 0.72f;
@@ -421,7 +422,7 @@ namespace CircleRoyale
             {
                 float progress = Mathf.Clamp01(_traveled / Mathf.Max(0.5f, _maxRange));
                 _speed = Mathf.Lerp(_initialSpeed, _initialSpeed * 0.42f, progress);
-                float flicker = 1f + 0.14f * Mathf.Sin(Time.time * 42f + GetInstanceID());
+                float flicker = 1f + 0.14f * Mathf.Sin(Time.time * 42f + _flameFlickerPhase);
                 float scale = Mathf.Lerp(0.72f, 2.35f, progress) * flicker;
                 transform.localScale = new Vector3(scale, scale * 0.92f, 1f);
                 if (_sr != null)
@@ -1359,6 +1360,7 @@ namespace CircleRoyale
         private float _totalDuration = 4.5f;
         private float _tickTimer;
         private float _emberAccum;
+        private float _emberBedPhase;
         private SpriteRenderer _scorchSr;
         private SpriteRenderer _emberBedSr;
 
@@ -1391,6 +1393,7 @@ namespace CircleRoyale
             _dps = dps;
             _totalDuration = Mathf.Max(0.4f, duration);
             _lifeLeft = _totalDuration;
+            _emberBedPhase = Random.Range(0f, Mathf.PI * 2f);
             BuildVisuals();
         }
 
@@ -1478,7 +1481,7 @@ namespace CircleRoyale
 
             if (_emberBedSr != null)
             {
-                float bedPulse = 0.95f + 0.07f * Mathf.Sin(tNow * 11f + GetInstanceID());
+                float bedPulse = 0.95f + 0.07f * Mathf.Sin(tNow * 11f + _emberBedPhase);
                 _emberBedSr.transform.localScale = new Vector3(_radius * 1.95f * bedPulse, _radius * 1.95f * bedPulse, 1f);
                 _emberBedSr.color = new Color(1.0f, 0.32f + 0.08f * Mathf.Sin(tNow * 16f), 0.03f, (0.56f + 0.14f * Mathf.Sin(tNow * 14f)) * fade);
             }

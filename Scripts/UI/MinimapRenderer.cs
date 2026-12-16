@@ -226,17 +226,18 @@ namespace CircleRoyale
                 float nx = Mathf.Clamp((poi.center.x + _mapSize * 0.5f) / _mapSize, 0.12f, 0.88f) - 0.5f;
                 float ny = Mathf.Clamp((poi.center.y + _mapSize * 0.5f) / _mapSize, 0.10f, 0.90f) - 0.5f;
                 rt.anchoredPosition = new Vector2(nx * mapPixelSize.x, ny * mapPixelSize.y);
-                rt.sizeDelta = new Vector2(96, 16);
+                rt.sizeDelta = poi.type == PoiType.Metropolis ? new Vector2(118, 18) : new Vector2(96, 16);
 
                 var txt = lblObj.AddComponent<Text>();
                 txt.font = _font;
                 txt.text = poi.name;
-                txt.fontSize = poi.type == PoiType.City ? 10 : 8;
-                txt.fontStyle = poi.type == PoiType.City ? FontStyle.Bold : FontStyle.Normal;
+                txt.fontSize = poi.type == PoiType.Metropolis ? 11 : (poi.type == PoiType.City ? 10 : 8);
+                txt.fontStyle = (poi.type == PoiType.City || poi.type == PoiType.Metropolis) ? FontStyle.Bold : FontStyle.Normal;
                 txt.alignment = TextAnchor.MiddleCenter;
                 txt.raycastTarget = false;
                 txt.color = poi.type switch
                 {
+                    PoiType.Metropolis => new Color(1f, 0.82f, 0.24f, 0.98f),
                     PoiType.City => new Color(1f, 0.92f, 0.52f, 0.95f),
                     PoiType.Campsite => new Color(1f, 0.68f, 0.36f, 0.92f),
                     PoiType.ForestGrove => new Color(0.68f, 0.98f, 0.65f, 0.90f),
