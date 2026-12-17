@@ -191,11 +191,15 @@ namespace CircleRoyale
         }
         private readonly List<CrateConfettiItem> _crateConfetti = new List<CrateConfettiItem>();
 
-        // Real-Money Coin Store Modal (Unity IAP)
+        // Real-Money Coin Store Modal (Unity IAP & Tebex Desktop / WebGL Checkout)
         private GameObject _coinStorePanel;
         private Text _coinStoreCoinsText;
         private Text _coinStoreProviderText;
         private Text _coinStoreStatusText;
+        private Text _coinStoreRestoreBtnText;
+        private GameObject _coinStoreQrBox;
+        private RawImage _coinStoreQrImg;
+        private Text _coinStoreQrInfoText;
         private Text[] _coinStoreTitleTexts;
         private Text[] _coinStoreBonusTexts;
         private Text[] _coinStorePriceTexts;
@@ -482,6 +486,7 @@ namespace CircleRoyale
             var iap = CoinStoreIAPManager.EnsureInstance();
             iap.OnStatusChanged += OnCoinStoreStatusChanged;
             iap.OnPurchaseSucceeded += OnCoinStorePurchaseSucceeded;
+            iap.OnCheckoutQrChanged += OnCoinStoreQrChanged;
             Loc.OnLanguageChanged += OnLanguageChanged;
 
             BuildCanvas();
@@ -504,6 +509,7 @@ namespace CircleRoyale
             {
                 CoinStoreIAPManager.Instance.OnStatusChanged -= OnCoinStoreStatusChanged;
                 CoinStoreIAPManager.Instance.OnPurchaseSucceeded -= OnCoinStorePurchaseSucceeded;
+                CoinStoreIAPManager.Instance.OnCheckoutQrChanged -= OnCoinStoreQrChanged;
             }
         }
 
@@ -2426,13 +2432,13 @@ namespace CircleRoyale
         }
 
         // =====================================================================
-        // REAL-MONEY COIN STORE MODAL (UNITY IAP)
+        // REAL-MONEY COIN STORE MODAL (MOBILE IAP + TEBEX DESKTOP / WEBGL)
         // =====================================================================
         private void BuildCoinStorePanel()
         {
             _coinStorePanel = CreatePanel("CoinStoreOverlay", _canvas.transform, Vector2.zero, Vector2.one, new Color(0.01f, 0.02f, 0.05f, 0.78f));
-            GameObject card = CreateRoundedBox("CoinStoreCard", _coinStorePanel.transform, Vector2.zero, new Vector2(780f, 548f), new Color(0.08f, 0.09f, 0.13f, 0.98f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.22f, addShadow: true);
-            DecorateMineshaftBox(card.transform, new Vector2(780f, 548f), includeLanterns: false);
+            GameObject card = CreateRoundedBox("CoinStoreCard", _coinStorePanel.transform, Vector2.zero, new Vector2(780f, 552f), new Color(0.08f, 0.09f, 0.13f, 0.98f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.22f, addShadow: true);
+            DecorateMineshaftBox(card.transform, new Vector2(780f, 552f), includeLanterns: false);
 
             CreateText("CoinStoreTitle", card.transform, new Vector2(-120f, 236f), new Vector2(420f, 34f), "COIN-SHOP", 24, FontStyle.Bold, new Color(1f, 0.84f, 0.28f), TextAnchor.MiddleLeft);
             GameObject balPill = CreateRoundedBox("CoinStoreBalPill", card.transform, new Vector2(236f, 236f), new Vector2(230f, 32f), new Color(0.96f, 0.72f, 0.16f, 0.20f), ProceduralAssetFactory.UiRoundedPillSprite);
@@ -2482,12 +2488,41 @@ namespace CircleRoyale
             GameObject statBg = CreateRoundedBox("CoinStoreStatBg", card.transform, new Vector2(0f, -172f), new Vector2(704f, 34f), new Color(0.05f, 0.06f, 0.09f, 0.92f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.10f);
             _coinStoreStatusText = CreateText("CoinStoreStatTxt", statBg.transform, Vector2.zero, new Vector2(686f, 28f), "", 12, FontStyle.Bold, new Color(0.76f, 0.88f, 0.96f), TextAnchor.MiddleCenter);
 
-            CreateButton("CoinStoreRestoreBtn", card.transform, new Vector2(-150f, -224f), new Vector2(236f, 40f), "Käufe wiederherstellen", 13, new Color(0.22f, 0.34f, 0.50f), Color.white, () =>
+            var restoreBtn = CreateButton("CoinStoreRestoreBtn", card.transform, new Vector2(-150f, -226f), new Vector2(256f, 42f), "Zahlung prüfen / Restore", 13, new Color(0.22f, 0.34f, 0.50f), Color.white, () =>
             {
                 CoinStoreIAPManager.EnsureInstance().RestorePurchases();
                 RefreshCoinStorePanel();
             });
-            CreateButton("CloseCoinStoreBtn", card.transform, new Vector2(150f, -224f), new Vector2(236f, 40f), "Schließen", 14, new Color(0.30f, 0.34f, 0.42f), Color.white, CloseCoinStorePanel);
+            _coinStoreRestoreBtnText = restoreBtn.GetComponentInChildren<Text>();
+            CreateButton("CloseCoinStoreBtn", card.transform, new Vector2(150f, -226f), new Vector2(236f, 42f), "Schließen", 14, new Color(0.30f, 0.34f, 0.42f), Color.white, CloseCoinStorePanel);
+
+            // Optional Tebex SDK In-Game QR Checkout Overlay
+            _coinStoreQrBox = CreateRoundedBox("CoinStoreQrOverlay", card.transform, Vector2.zero, new Vector2(360f, 354f), new Color(0.06f, 0.08f, 0.12f, 0.98f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.34f, addShadow: true);
+            CreateText("CoinStoreQrTitle", _coinStoreQrBox.transform, new Vector2(0f, 144f), new Vector2(320f, 28f), "TEBEX QR-CHECKOUT", 16, FontStyle.Bold, new Color(1f, 0.84f, 0.28f), TextAnchor.MiddleCenter);
+            GameObject qrFrame = CreateRoundedBox("CoinStoreQrFrame", _coinStoreQrBox.transform, new Vector2(0f, 26f), new Vector2(188f, 188f), Color.white, ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.10f);
+            GameObject qrRawObj = new GameObject("CoinStoreQrRaw");
+            qrRawObj.transform.SetParent(qrFrame.transform, false);
+            var qrRt = qrRawObj.AddComponent<RectTransform>();
+            qrRt.anchorMin = new Vector2(0.5f, 0.5f);
+            qrRt.anchorMax = new Vector2(0.5f, 0.5f);
+            qrRt.pivot = new Vector2(0.5f, 0.5f);
+            qrRt.anchoredPosition = Vector2.zero;
+            qrRt.sizeDelta = new Vector2(170f, 170f);
+            _coinStoreQrImg = qrRawObj.AddComponent<RawImage>();
+            _coinStoreQrImg.raycastTarget = false;
+            _coinStoreQrInfoText = CreateText("CoinStoreQrInfo", _coinStoreQrBox.transform, new Vector2(0f, -84f), new Vector2(320f, 34f), "QR-Code mit Handy scannen oder im Browser zahlen", 11, FontStyle.Bold, new Color(0.84f, 0.92f, 0.98f), TextAnchor.MiddleCenter);
+
+            CreateButton("CoinStoreQrBrowserBtn", _coinStoreQrBox.transform, new Vector2(-78f, -132f), new Vector2(146f, 34f), "Im Browser öffnen", 11, new Color(0.18f, 0.56f, 0.38f), Color.white, () =>
+            {
+                var iap = CoinStoreIAPManager.EnsureInstance();
+                if (CoinStoreIAPManager.IsValidHttpUrl(iap.ActiveCheckoutUrl))
+                    Application.OpenURL(iap.ActiveCheckoutUrl);
+            });
+            CreateButton("CoinStoreQrCloseBtn", _coinStoreQrBox.transform, new Vector2(78f, -132f), new Vector2(146f, 34f), "QR schließen", 11, new Color(0.32f, 0.36f, 0.44f), Color.white, () =>
+            {
+                CoinStoreIAPManager.EnsureInstance().ClearActiveCheckoutQr();
+            });
+            _coinStoreQrBox.SetActive(false);
 
             _coinStorePanel.SetActive(false);
         }
@@ -2512,6 +2547,10 @@ namespace CircleRoyale
 
         private void CloseCoinStorePanel()
         {
+            if (CoinStoreIAPManager.Instance != null)
+                CoinStoreIAPManager.Instance.ClearActiveCheckoutQr();
+            if (_coinStoreQrBox != null)
+                _coinStoreQrBox.SetActive(false);
             if (_coinStorePanel != null && _coinStorePanel.activeSelf)
                 _coinStorePanel.SetActive(false);
         }
@@ -2524,6 +2563,12 @@ namespace CircleRoyale
                 _coinStoreCoinsText.text = $"COINS: {CosmeticShopSystem.Data.coins:N0}";
             if (_coinStoreProviderText != null)
                 _coinStoreProviderText.text = iap.GetProviderBannerText();
+            if (_coinStoreRestoreBtnText != null)
+            {
+                _coinStoreRestoreBtnText.text = iap.UseNativeStoreIap
+                    ? Loc.T("Käufe wiederherstellen", "Restore Purchases")
+                    : Loc.T("Zahlung prüfen / Restore", "Verify Payment / Restore");
+            }
             if (_coinStoreStatusText != null)
             {
                 _coinStoreStatusText.text = string.IsNullOrEmpty(iap.LastStatusMessage)
@@ -2551,6 +2596,22 @@ namespace CircleRoyale
             }
         }
 
+        private void OnCoinStoreQrChanged(Texture2D qrTex, string checkoutUrl, int coins)
+        {
+            if (_coinStoreQrBox == null) return;
+            bool show = qrTex != null;
+            if (_coinStoreQrImg != null)
+                _coinStoreQrImg.texture = qrTex;
+            if (_coinStoreQrInfoText != null && show)
+            {
+                _coinStoreQrInfoText.text = Loc.T(
+                    $"{coins:N0} Coins • QR-Code mit Handy scannen oder im Browser zahlen",
+                    $"{coins:N0} Coins • Scan QR code with phone or pay in browser");
+            }
+            _coinStoreQrBox.SetActive(show);
+            if (show) _coinStoreQrBox.transform.SetAsLastSibling();
+        }
+
         private void OnCoinStoreStatusChanged(string msg, bool isError)
         {
             RefreshCoinStorePanel();
@@ -2558,6 +2619,8 @@ namespace CircleRoyale
 
         private void OnCoinStorePurchaseSucceeded(int coins, string productId)
         {
+            if (_coinStoreQrBox != null)
+                _coinStoreQrBox.SetActive(false);
             RefreshLeftShopPanel();
             RefreshCoinStorePanel();
         }

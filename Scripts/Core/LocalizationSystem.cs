@@ -455,6 +455,11 @@ namespace CircleRoyale
             { "COIN-SHOP", "COIN STORE" },
             { "+ Coins", "+ Coins" },
             { "Käufe wiederherstellen", "Restore Purchases" },
+            { "Zahlung prüfen / Restore", "Verify Payment / Restore" },
+            { "TEBEX QR-CHECKOUT", "TEBEX QR CHECKOUT" },
+            { "QR-Code mit Handy scannen oder im Browser zahlen", "Scan QR code with phone or pay in browser" },
+            { "Im Browser öffnen", "Open in Browser" },
+            { "QR schließen", "Close QR" },
 
             // Options, Keybinds, Pause, Item Setup, Quests
             { "OPTIONEN", "OPTIONS" },
