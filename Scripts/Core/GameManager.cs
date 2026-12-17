@@ -75,8 +75,8 @@ namespace CircleRoyale
             {
                 MatchModeType.EndlessRoyale => "Endlos-Royale",
                 MatchModeType.FfaEndless => "FFA Endlos",
-                MatchModeType.Ffa200 => "FFA 200 Kills",
-                MatchModeType.Ffa400 => "FFA 400 Kills",
+                MatchModeType.Ffa100 => "FFA 100 Kills",
+                MatchModeType.Ffa300 => "FFA 300 Kills",
                 MatchModeType.GunGame => "Gungame",
                 MatchModeType.Tdm2 => "TDM (2 Teams)",
                 MatchModeType.Tdm4 => "TDM (4 Teams)",
@@ -453,12 +453,12 @@ namespace CircleRoyale
             TdmTeamCount = clampedTdm;
             SelectedTdmTeamCount = IsDominationMode ? 0 : clampedTdm;
             IsGunGameMode = resolved == MatchModeType.GunGame;
-            IsFfaMode = resolved == MatchModeType.FfaEndless || resolved == MatchModeType.Ffa200 || resolved == MatchModeType.Ffa400 || IsGunGameMode;
+            IsFfaMode = resolved == MatchModeType.FfaEndless || resolved == MatchModeType.Ffa100 || resolved == MatchModeType.Ffa300 || IsGunGameMode;
             SelectedFfaMode = IsFfaMode;
             FfaKillTarget = resolved switch
             {
-                MatchModeType.Ffa200 => 200,
-                MatchModeType.Ffa400 => 400,
+                MatchModeType.Ffa100 => 100,
+                MatchModeType.Ffa300 => 300,
                 MatchModeType.GunGame => GunGameLadder.Length,
                 _ => 0
             };
@@ -535,12 +535,12 @@ namespace CircleRoyale
             TdmTeamCount = clampedTdm;
             SelectedTdmTeamCount = IsDominationMode ? 0 : clampedTdm;
             IsGunGameMode = resolved == MatchModeType.GunGame;
-            IsFfaMode = resolved == MatchModeType.FfaEndless || resolved == MatchModeType.Ffa200 || resolved == MatchModeType.Ffa400 || IsGunGameMode;
+            IsFfaMode = resolved == MatchModeType.FfaEndless || resolved == MatchModeType.Ffa100 || resolved == MatchModeType.Ffa300 || IsGunGameMode;
             SelectedFfaMode = IsFfaMode;
             FfaKillTarget = resolved switch
             {
-                MatchModeType.Ffa200 => 200,
-                MatchModeType.Ffa400 => 400,
+                MatchModeType.Ffa100 => 100,
+                MatchModeType.Ffa300 => 300,
                 MatchModeType.GunGame => GunGameLadder.Length,
                 _ => 0
             };

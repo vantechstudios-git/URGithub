@@ -126,8 +126,8 @@ namespace CircleRoyale
             {
                 MatchModeType.EndlessRoyale => "Endlos-Royale",
                 MatchModeType.FfaEndless => "FFA Endlos",
-                MatchModeType.Ffa200 => "FFA 200 Kills",
-                MatchModeType.Ffa400 => "FFA 400 Kills",
+                MatchModeType.Ffa100 => "FFA 100 Kills",
+                MatchModeType.Ffa300 => "FFA 300 Kills",
                 MatchModeType.GunGame => "Gungame",
                 MatchModeType.Tdm2 => "TDM (2 Teams)",
                 MatchModeType.Tdm4 => "TDM (4 Teams)",
@@ -142,7 +142,7 @@ namespace CircleRoyale
             HostedMatchMode = resolved;
             HostedIsDomination = resolved == MatchModeType.Domination;
             HostedTdmTeams = HostedIsDomination ? 2 : (resolved == MatchModeType.Tdm2 ? 2 : (resolved == MatchModeType.Tdm4 ? 4 : 0));
-            HostedIsFfa = resolved == MatchModeType.FfaEndless || resolved == MatchModeType.Ffa200 || resolved == MatchModeType.Ffa400 || resolved == MatchModeType.GunGame;
+            HostedIsFfa = resolved == MatchModeType.FfaEndless || resolved == MatchModeType.Ffa100 || resolved == MatchModeType.Ffa300 || resolved == MatchModeType.GunGame;
             HostedTeamMode = (HostedIsFfa || HostedTdmTeams > 0 || resolved == MatchModeType.EndlessRoyale) ? TeamMode.Solo : mode;
             _hostedModeName = FormatHostedModeLabel(resolved, HostedTeamMode);
         }
@@ -654,7 +654,7 @@ namespace CircleRoyale
             SyncedMatchMode = resolved;
             SyncedIsDomination = resolved == MatchModeType.Domination;
             SyncedTdmTeams = SyncedIsDomination ? 2 : (resolved == MatchModeType.Tdm2 ? 2 : (resolved == MatchModeType.Tdm4 ? 4 : 0));
-            SyncedIsFfa = resolved == MatchModeType.FfaEndless || resolved == MatchModeType.Ffa200 || resolved == MatchModeType.Ffa400 || resolved == MatchModeType.GunGame;
+            SyncedIsFfa = resolved == MatchModeType.FfaEndless || resolved == MatchModeType.Ffa100 || resolved == MatchModeType.Ffa300 || resolved == MatchModeType.GunGame;
             SyncedTeamMode = (SyncedIsFfa || SyncedTdmTeams > 0 || resolved == MatchModeType.EndlessRoyale) ? TeamMode.Solo : hostTeamMode;
             if (memberNames != null && memberNames.Length > 0)
             {

@@ -913,12 +913,12 @@ namespace CircleRoyale
             int baseEarned = 0;
             int winBonusBase = 0;
 
-            if (matchMode == MatchModeType.GunGame || matchMode == MatchModeType.Ffa200 || matchMode == MatchModeType.Ffa400)
+            if (matchMode == MatchModeType.GunGame || matchMode == MatchModeType.Ffa100 || matchMode == MatchModeType.Ffa300)
             {
-                int matchPlayedCoins = (matchMode == MatchModeType.Ffa400 ? 50 : (matchMode == MatchModeType.Ffa200 ? 30 : 20)) + rankedFlatBonus;
+                int matchPlayedCoins = (matchMode == MatchModeType.Ffa300 ? 45 : (matchMode == MatchModeType.Ffa100 ? 25 : 20)) + rankedFlatBonus;
                 if (victory)
                 {
-                    int targetWinCoins = matchMode == MatchModeType.Ffa400 ? 400 : (matchMode == MatchModeType.Ffa200 ? 200 : 120);
+                    int targetWinCoins = matchMode == MatchModeType.Ffa300 ? 300 : (matchMode == MatchModeType.Ffa100 ? 100 : 120);
                     winBonusBase = targetWinCoins + rankedFlatBonus + rankedWinExtra;
                 }
                 baseEarned = matchPlayedCoins + winBonusBase;

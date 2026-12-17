@@ -176,6 +176,7 @@ namespace CircleRoyale
         private Image _crateReopenBtnImg;
         private Transform _crateConfettiRoot;
         private Coroutine _crateSpinCoroutine;
+        private bool _crateSpinInProgress;
         private bool _crateSkipRequested;
         private int _crateLastOpenedIdx;
         private CrateRollResult _crateLastResult;
@@ -189,6 +190,32 @@ namespace CircleRoyale
             public float life;
         }
         private readonly List<CrateConfettiItem> _crateConfetti = new List<CrateConfettiItem>();
+
+        // Real-Money Coin Store Modal (Unity IAP)
+        private GameObject _coinStorePanel;
+        private Text _coinStoreCoinsText;
+        private Text _coinStoreProviderText;
+        private Text _coinStoreStatusText;
+        private Text[] _coinStoreTitleTexts;
+        private Text[] _coinStoreBonusTexts;
+        private Text[] _coinStorePriceTexts;
+        private Text[] _coinStoreBadgeTexts;
+        private GameObject[] _coinStoreBadgeObjs;
+
+        // Full-Game Auto-Localization
+        private Text _guideBodyText;
+        private Text _mainOptLangLbl;
+        private struct LocCacheEntry
+        {
+            public string raw;
+            public string translated;
+        }
+        private readonly Dictionary<Text, LocCacheEntry> _uiLocCache = new Dictionary<Text, LocCacheEntry>(256);
+        private readonly Dictionary<TextMesh, LocCacheEntry> _worldLocCache = new Dictionary<TextMesh, LocCacheEntry>(64);
+        private readonly List<Text> _uiLocTextBuf = new List<Text>(256);
+        private readonly List<Text> _deadUiLocKeys = new List<Text>(32);
+        private float _worldLocScanTimer;
+        private bool _lastLocEnglish;
 
         // HUD Controls
         private Image _hpFill;
@@ -450,9 +477,16 @@ namespace CircleRoyale
         public void Initialize()
         {
             _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            _lastLocEnglish = Loc.IsEnglish;
             EnsureEventSystem();
+            var iap = CoinStoreIAPManager.EnsureInstance();
+            iap.OnStatusChanged += OnCoinStoreStatusChanged;
+            iap.OnPurchaseSucceeded += OnCoinStorePurchaseSucceeded;
+            Loc.OnLanguageChanged += OnLanguageChanged;
+
             BuildCanvas();
             BuildLobbyScreen();
+            BuildCoinStorePanel();
             BuildHud();
             BuildInventoryPanel();
             BuildGlobalMapAndPause();
@@ -461,6 +495,16 @@ namespace CircleRoyale
             BuildFocusRingOverlay();
 
             ShowLobby();
+        }
+
+        private void OnDestroy()
+        {
+            Loc.OnLanguageChanged -= OnLanguageChanged;
+            if (CoinStoreIAPManager.Instance != null)
+            {
+                CoinStoreIAPManager.Instance.OnStatusChanged -= OnCoinStoreStatusChanged;
+                CoinStoreIAPManager.Instance.OnPurchaseSucceeded -= OnCoinStorePurchaseSucceeded;
+            }
         }
 
         private void EnsureEventSystem()
@@ -580,7 +624,7 @@ namespace CircleRoyale
 
             // Mode Selector (3 rows x 4 buttons)
             // Row 1: Solo / Duo / Trio / Squad
-            // Row 2: FFA Endlos / FFA 200 / FFA 400 / Gungame
+            // Row 2: FFA Endlos / FFA 100 / FFA 300 / Gungame
             // Row 3: TDM (2er) / TDM (4er) / Zonen (A/B/C) / Endlos-Royale
             CreateText("TeamLbl", card.transform, new Vector2(-115, -34), new Vector2(230, 22), "Spielmodus:", 15, FontStyle.Bold, new Color(0.82f, 0.86f, 0.92f), TextAnchor.MiddleLeft);
             string[] brLabels = { "Solo (1er)", "Duo (2er)", "Trio (3er)", "Squad (4er)" };
@@ -598,8 +642,8 @@ namespace CircleRoyale
                 _teamBtnImgs[i] = tBtn.GetComponent<Image>();
             }
 
-            string[] ffaLabels = { "FFA Endlos", "FFA 200", "FFA 400", "Gungame" };
-            MatchModeType[] ffaModes = { MatchModeType.FfaEndless, MatchModeType.Ffa200, MatchModeType.Ffa400, MatchModeType.GunGame };
+            string[] ffaLabels = { "FFA Endlos", "FFA 100", "FFA 300", "Gungame" };
+            MatchModeType[] ffaModes = { MatchModeType.FfaEndless, MatchModeType.Ffa100, MatchModeType.Ffa300, MatchModeType.GunGame };
             for (int j = 0; j < 4; j++)
             {
                 MatchModeType targetMode = ffaModes[j];
@@ -803,43 +847,10 @@ namespace CircleRoyale
             _guideScrollRect.verticalScrollbar = gScrollbar;
             _guideScrollRect.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.Permanent;
 
-            string info =
-                "<b><color=#5CE1FF>TASTATUR & MAUS</color></b>\n" +
-                "• <b>WASD / Pfeile:</b> Bewegen  |  <b>Shift:</b> Sprint  |  <b>Leertaste:</b> Dash\n" +
-                "• <b>Maus:</b> Zielen & Schießen  |  <b>R:</b> Nachladen  |  <b>G:</b> Ablegen\n" +
-                "• <b>E:</b> Kisten, Türen, Werkbank, Loot & Revive  |  <b>Q / MMB:</b> Ping\n" +
-                "• <b>1-5 / Mausrad:</b> Slots  |  <b>TAB / I:</b> Inventar  |  <b>M:</b> Karte  |  <b>F:</b> Killstreak\n\n" +
-                "<b><color=#FFD15C>CONTROLLER-STEUERUNG (Automatisch)</color></b>\n" +
-                "• <b>Linker Stick:</b> Bewegen  |  <b>L3 (drücken):</b> Sprint  |  <b>A:</b> Dash\n" +
-                "• <b>Rechter Stick:</b> Zielen (inkl. Aim-Assist)  |  <b>LT:</b> Präzision  |  <b>RT:</b> Schießen\n" +
-                "• <b>B:</b> Aufheben / Kisten / Türen / Werkbank / Revive / Zurück  |  <b>X:</b> Nachladen\n" +
-                "• <b>Y:</b> Inventar  |  <b>LB / RB:</b> Waffen-Slots  |  <b>D-Pad ↓:</b> Waffe ablegen\n" +
-                "• <b>D-Pad ↑:</b> Ping  |  <b>D-Pad ← / Select:</b> Karte  |  <b>D-Pad →:</b> Killstreak  |  <b>Start:</b> Pause & Sens\n\n" +
-                "<b><color=#FFD15C>SPIELMODI & BIOME</color></b>\n" +
-                "• <b>Battle Royale (Solo / Duo / Trio / Squad):</b> 72 Spieler, Sturm ab 30s, " +
-                "Augments, 20s-Zone-Kills & Squad-Respawn solange ein Teammate lebt.\n" +
-                "• <b>Endlos-Royale:</b> Battle Royale in Dauerschleife nach Sieg oder Niederlage – deine gesammelten Augments bleiben rundenübergreifend erhalten!\n" +
-                "• <b>FFA (Endlos / 200 / 400):</b> Alle gegen alle mit Sofort-Respawn (ohne oder mit Kill-Ziel).\n" +
-                "• <b>Gungame:</b> Alle Spieler starten schwach und steigen mit jedem Kill 18 Waffenstufen auf – der Kill auf der letzten Stufe gewinnt!\n" +
-                "• <b>TDM (2er / 4er):</b> Team-Deathmatch bis <b>140 Kills</b>.\n" +
-                "• <b>Zonenkontrolle (A / B / C):</b> Drei Kontrollpunkte einnehmen, Ziel: <b>200 Punkte</b>.\n" +
-                "• <b>Untergrund-Biome:</b> 10 Biome insgesamt (4–5 aktiv pro Runde). Biomeffekte wie Eis-Slide oder Wasser gelten nur draußen – nicht auf Gebäudeböden.\n\n" +
-                "<b><color=#FF6B8B>KILLSTREAKS (TDM & ZONEN)</color></b>\n" +
-                "• <b>3:</b> UAV  |  <b>5:</b> Care-Package  |  <b>7:</b> Luftschlag  |  <b>9:</b> Overdrive  |  <b>12:</b> Orbital-Schlag\n\n" +
-                "<b><color=#7CF59A>WAFFEN, WERKBÄNKE, LEVEL & COINS</color></b>\n" +
-                "• <b>Seltenheiten:</b> Grau < Blau < Grün < Gelb < Rot < Lila < Schwarz-Weiß < Relikt.\n" +
-                "• <b>Werkbänke (Cyan auf der Karte):</b> Werte deine ausgerüstete Waffe mit <b>Coins</b> um +1 Stufe bis <b>Schwarz-Weiß</b> auf (im Schießstand kostenlos).\n" +
-                "• <b>Reliktwaffen:</b> 11 einzigartige Artefakte (nur Relikt-Seltenheit, 1x pro Runde, %‑Energie bis 0%).\n" +
-                "• <b>Arena-Loot:</b> In TDM, Zonen (ABC) & FFA wechseln Boden-Waffen/Items alle 60s.\n" +
-                "• <b>Item-Setup:</b> Waffen & Seltenheiten lassen sich in der Lobby an/ausschalten.\n" +
-                "• <b>Level & Quests:</b> 5 tägliche & 3 wöchentliche Quests sowie Match-Aktionen geben <b>XP</b> — jedes Level-Up belohnt dich mit <b>Coins</b>!\n" +
-                "• <b>Coins:</b> Battle Royale <b>2x Coins</b> • TDM/Zonen/FFA/Gungame <b>+15% Coins</b> • " +
-                "Assists 50% (90s bis weggehealt) • Match +15 • Sieg +45 (Basis).";
-
-            Text guideBodyTxt = CreateText("GuideBody", gContentGo.transform, Vector2.zero, new Vector2(652f, 800f), info, 13, FontStyle.Normal, new Color(0.87f, 0.90f, 0.95f), TextAnchor.UpperLeft);
-            guideBodyTxt.horizontalOverflow = HorizontalWrapMode.Wrap;
-            guideBodyTxt.verticalOverflow = VerticalWrapMode.Overflow;
-            guideBodyTxt.lineSpacing = 1.15f;
+            _guideBodyText = CreateText("GuideBody", gContentGo.transform, Vector2.zero, new Vector2(652f, 800f), Loc.GetGuideText(), 13, FontStyle.Normal, new Color(0.87f, 0.90f, 0.95f), TextAnchor.UpperLeft);
+            _guideBodyText.horizontalOverflow = HorizontalWrapMode.Wrap;
+            _guideBodyText.verticalOverflow = VerticalWrapMode.Overflow;
+            _guideBodyText.lineSpacing = 1.15f;
 
             CreateButton("CloseGuide", _guidePanel.transform, new Vector2(0, -262), new Vector2(220, 42), "Schließen", 16, new Color(0.30f, 0.34f, 0.40f), Color.white, () => _guidePanel.SetActive(false));
             _guidePanel.SetActive(false);
@@ -864,8 +875,8 @@ namespace CircleRoyale
             _selectedDominationMode = _selectedMatchMode == MatchModeType.Domination;
             _selectedTdmTeams = _selectedDominationMode ? 2 : (_selectedMatchMode == MatchModeType.Tdm2 ? 2 : (_selectedMatchMode == MatchModeType.Tdm4 ? 4 : 0));
             _selectedFfaMode = _selectedMatchMode == MatchModeType.FfaEndless
-                || _selectedMatchMode == MatchModeType.Ffa200
-                || _selectedMatchMode == MatchModeType.Ffa400
+                || _selectedMatchMode == MatchModeType.Ffa100
+                || _selectedMatchMode == MatchModeType.Ffa300
                 || _selectedMatchMode == MatchModeType.GunGame;
         }
 
@@ -895,9 +906,9 @@ namespace CircleRoyale
             if (_teamBtnImgs[4] != null)
                 _teamBtnImgs[4].color = _selectedMatchMode == MatchModeType.FfaEndless ? new Color(0.90f, 0.50f, 0.16f) : new Color(0.22f, 0.25f, 0.30f);
             if (_teamBtnImgs[5] != null)
-                _teamBtnImgs[5].color = _selectedMatchMode == MatchModeType.Ffa200 ? new Color(0.94f, 0.42f, 0.20f) : new Color(0.22f, 0.25f, 0.30f);
+                _teamBtnImgs[5].color = _selectedMatchMode == MatchModeType.Ffa100 ? new Color(0.94f, 0.42f, 0.20f) : new Color(0.22f, 0.25f, 0.30f);
             if (_teamBtnImgs[6] != null)
-                _teamBtnImgs[6].color = _selectedMatchMode == MatchModeType.Ffa400 ? new Color(0.88f, 0.30f, 0.24f) : new Color(0.22f, 0.25f, 0.30f);
+                _teamBtnImgs[6].color = _selectedMatchMode == MatchModeType.Ffa300 ? new Color(0.88f, 0.30f, 0.24f) : new Color(0.22f, 0.25f, 0.30f);
             if (_teamBtnImgs[7] != null)
                 _teamBtnImgs[7].color = _selectedMatchMode == MatchModeType.GunGame ? new Color(0.94f, 0.72f, 0.18f) : new Color(0.22f, 0.25f, 0.30f);
             if (_teamBtnImgs[8] != null)
@@ -934,8 +945,9 @@ namespace CircleRoyale
             _leftShopPanelRt = leftPanel.GetComponent<RectTransform>();
             DecorateMineshaftBox(leftPanel.transform, new Vector2(326f, 528f), includeLanterns: false);
 
-            GameObject coinPill = CreateRoundedBox("CoinPill", leftPanel.transform, new Vector2(0f, 236f), new Vector2(228f, 24f), new Color(0.96f, 0.72f, 0.16f, 0.18f), ProceduralAssetFactory.UiRoundedPillSprite);
-            _shopCoinsText = CreateText("CoinsTxt", coinPill.transform, Vector2.zero, new Vector2(216f, 22f), "COINS: 0", 13, FontStyle.Bold, new Color(1f, 0.84f, 0.28f), TextAnchor.MiddleCenter);
+            GameObject coinPill = CreateRoundedBox("CoinPill", leftPanel.transform, new Vector2(-46f, 236f), new Vector2(188f, 24f), new Color(0.96f, 0.72f, 0.16f, 0.18f), ProceduralAssetFactory.UiRoundedPillSprite);
+            _shopCoinsText = CreateText("CoinsTxt", coinPill.transform, Vector2.zero, new Vector2(176f, 22f), "COINS: 0", 13, FontStyle.Bold, new Color(1f, 0.84f, 0.28f), TextAnchor.MiddleCenter);
+            CreateButton("OpenCoinStoreBtn", leftPanel.transform, new Vector2(96f, 236f), new Vector2(88f, 24f), "+ Coins", 11, new Color(0.92f, 0.66f, 0.14f), new Color(0.08f, 0.09f, 0.12f), OpenCoinStorePanel);
 
             var tabShopBtn = CreateButton("LeftTabShopBtn", leftPanel.transform, new Vector2(-98f, 198f), new Vector2(93f, 34f), "Shop", 13, new Color(0.28f, 0.56f, 0.86f), Color.white, () => SwitchLeftTab(0));
             var tabCratesBtn = CreateButton("LeftTabCratesBtn", leftPanel.transform, new Vector2(0f, 198f), new Vector2(93f, 34f), "Kisten", 13, new Color(0.20f, 0.23f, 0.29f), Color.white, () => SwitchLeftTab(1));
@@ -1026,7 +1038,7 @@ namespace CircleRoyale
             GameObject loadoutBox = CreateRoundedBox("LoadoutSummaryBg", _leftShopTabContent.transform, new Vector2(0f, -118f), new Vector2(274f, 68f), new Color(0.05f, 0.06f, 0.09f, 0.88f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.06f);
             _shopLoadoutSummaryText = CreateText("LoadoutSumTxt", loadoutBox.transform, Vector2.zero, new Vector2(260f, 60f), "", 10, FontStyle.Normal, new Color(0.78f, 0.84f, 0.90f), TextAnchor.MiddleCenter);
 
-            CreateText("CoinInfo", _leftShopTabContent.transform, new Vector2(0f, -180f), new Vector2(274f, 38f), "BR: 2x Coins (Sieg +90) • GunGame Sieg +120\nFFA 200/400 Sieg +200/+400 • Kills je nach Bots", 10, FontStyle.Normal, new Color(0.62f, 0.68f, 0.76f), TextAnchor.MiddleCenter);
+            CreateText("CoinInfo", _leftShopTabContent.transform, new Vector2(0f, -180f), new Vector2(274f, 38f), "BR: 2x Coins (Sieg +90) • GunGame Sieg +120\nFFA 100/300 Sieg +100/+300 • Kills je nach Bots", 10, FontStyle.Normal, new Color(0.62f, 0.68f, 0.76f), TextAnchor.MiddleCenter);
 
             // ---------------------------------------------------------------
             // TAB 1: KISTEN & GAMBLING
@@ -1379,7 +1391,7 @@ namespace CircleRoyale
 
         private void LaunchCrateOpening(int crateIdx)
         {
-            if (_crateSpinCoroutine != null) return;
+            if (_crateSpinInProgress) return;
             if (crateIdx < 0 || crateIdx >= CosmeticShopSystem.Crates.Length) return;
             var cr = CosmeticShopSystem.Crates[crateIdx];
 
@@ -1390,13 +1402,22 @@ namespace CircleRoyale
                     _crateResultText.text = $"Zu wenig Coins für {cr.name} ({cr.price})!";
                     _crateResultText.color = new Color(1f, 0.42f, 0.38f);
                 }
+                if (_crateModalOverlay != null && _crateModalOverlay.activeSelf && _crateModalSubText != null)
+                    _crateModalSubText.text = $"Zu wenig Coins für {cr.name} ({cr.price} Coins)!";
                 SoundLibrary.PlayUi("empty_click", 0.55f, 0.04f);
                 RefreshLeftShopPanel();
                 return;
             }
 
+            if (_crateSpinCoroutine != null)
+            {
+                StopCoroutine(_crateSpinCoroutine);
+                _crateSpinCoroutine = null;
+            }
+
             _crateLastOpenedIdx = crateIdx;
             _crateLastResult = res;
+            _lastCrateRevealState = false;
 
             string catLbl = CosmeticShopSystem.GetCategoryDisplayName(res.category);
             if (_crateResultText != null)
@@ -1420,6 +1441,7 @@ namespace CircleRoyale
 
             _crateModalOverlay.SetActive(true);
             _crateModalOverlay.transform.SetAsLastSibling();
+            _crateSpinInProgress = true;
             _crateSpinCoroutine = StartCoroutine(AnimateCrateSpinCoroutine(crateIdx, res));
         }
 
@@ -1530,7 +1552,7 @@ namespace CircleRoyale
 
             var reopenBtn = CreateButton("CrateReopenBtn", cardObj.transform, new Vector2(226f, -188f), new Vector2(224f, 42f), "Nochmal öffnen", 13, new Color(0.62f, 0.36f, 0.84f), Color.white, () =>
             {
-                if (_crateSpinCoroutine != null) return;
+                if (_crateSpinInProgress) return;
                 int reopenIdx = _crateLastOpenedIdx;
                 if (reopenIdx >= 0 && reopenIdx < CosmeticShopSystem.Crates.Length &&
                     CosmeticShopSystem.Data.coins >= CosmeticShopSystem.Crates[reopenIdx].price)
@@ -1539,6 +1561,8 @@ namespace CircleRoyale
                 }
                 else
                 {
+                    if (_crateModalSubText != null && reopenIdx >= 0 && reopenIdx < CosmeticShopSystem.Crates.Length)
+                        _crateModalSubText.text = $"Nicht genug Coins ({CosmeticShopSystem.Data.coins} / {CosmeticShopSystem.Crates[reopenIdx].price})!";
                     SoundLibrary.PlayUi("empty_click", 0.48f, 0.04f);
                 }
             }, playClickSfx: false);
@@ -1844,6 +1868,7 @@ namespace CircleRoyale
             _crateReelStrip.anchoredPosition = new Vector2(exactCenterX, 0f);
 
             // Celebration Reveal!
+            _crateSpinInProgress = false;
             _crateSkipBtnObj.SetActive(false);
             _crateCelebrateBox.SetActive(true);
             ApplyWinShowcaseVisuals(res);
@@ -1932,11 +1957,13 @@ namespace CircleRoyale
                 yield return null;
             }
 
+            _crateSpinInProgress = false;
             _crateSpinCoroutine = null;
         }
 
         private void HideCrateModal()
         {
+            _crateSpinInProgress = false;
             if (_crateSpinCoroutine != null)
             {
                 StopCoroutine(_crateSpinCoroutine);
@@ -2302,13 +2329,13 @@ namespace CircleRoyale
 
         private void BuildMainOptionsPanel()
         {
-            _mainOptionsPanel = CreateRoundedBox("MainOptionsPanel", _lobbyPanel.transform, Vector2.zero, new Vector2(440f, 434f), new Color(0.08f, 0.09f, 0.13f, 0.98f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.18f, addShadow: true);
-            DecorateMineshaftBox(_mainOptionsPanel.transform, new Vector2(440f, 434f), includeLanterns: false);
-            CreateText("MainOptTitle", _mainOptionsPanel.transform, new Vector2(0f, 182f), new Vector2(390f, 34f), "OPTIONEN", 22, FontStyle.Bold, new Color(0.44f, 0.88f, 1f), TextAnchor.MiddleCenter);
+            _mainOptionsPanel = CreateRoundedBox("MainOptionsPanel", _lobbyPanel.transform, Vector2.zero, new Vector2(440f, 482f), new Color(0.08f, 0.09f, 0.13f, 0.98f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.18f, addShadow: true);
+            DecorateMineshaftBox(_mainOptionsPanel.transform, new Vector2(440f, 482f), includeLanterns: false);
+            CreateText("MainOptTitle", _mainOptionsPanel.transform, new Vector2(0f, 206f), new Vector2(390f, 34f), "OPTIONEN", 22, FontStyle.Bold, new Color(0.44f, 0.88f, 1f), TextAnchor.MiddleCenter);
 
             float savedVol = PlayerPrefs.GetFloat("CR_Volume", 1f);
-            _mainOptVolLbl = CreateText("MainVolLbl", _mainOptionsPanel.transform, new Vector2(0f, 130f), new Vector2(340f, 24f), $"Lautstärke: {Mathf.RoundToInt(savedVol * 100f)}%", 14, FontStyle.Bold, new Color(0.88f, 0.92f, 0.96f), TextAnchor.MiddleCenter);
-            CreateButton("MainVolDown", _mainOptionsPanel.transform, new Vector2(-102f, 96f), new Vector2(96f, 32f), "- 15%", 13, new Color(0.22f, 0.26f, 0.34f), Color.white, () =>
+            _mainOptVolLbl = CreateText("MainVolLbl", _mainOptionsPanel.transform, new Vector2(0f, 154f), new Vector2(340f, 24f), $"Lautstärke: {Mathf.RoundToInt(savedVol * 100f)}%", 14, FontStyle.Bold, new Color(0.88f, 0.92f, 0.96f), TextAnchor.MiddleCenter);
+            CreateButton("MainVolDown", _mainOptionsPanel.transform, new Vector2(-102f, 120f), new Vector2(96f, 32f), "- 15%", 13, new Color(0.22f, 0.26f, 0.34f), Color.white, () =>
             {
                 float v = Mathf.Clamp01(AudioListener.volume - 0.15f);
                 AudioListener.volume = v;
@@ -2316,7 +2343,7 @@ namespace CircleRoyale
                 PlayerPrefs.Save();
                 RefreshOptionsValueLabels();
             });
-            CreateButton("MainVolUp", _mainOptionsPanel.transform, new Vector2(102f, 96f), new Vector2(96f, 32f), "+ 15%", 13, new Color(0.22f, 0.26f, 0.34f), Color.white, () =>
+            CreateButton("MainVolUp", _mainOptionsPanel.transform, new Vector2(102f, 120f), new Vector2(96f, 32f), "+ 15%", 13, new Color(0.22f, 0.26f, 0.34f), Color.white, () =>
             {
                 float v = Mathf.Clamp01(AudioListener.volume + 0.15f);
                 AudioListener.volume = v;
@@ -2325,7 +2352,7 @@ namespace CircleRoyale
                 RefreshOptionsValueLabels();
             });
 
-            GameObject sensBox = CreateRoundedBox("MainSensBox", _mainOptionsPanel.transform, new Vector2(0f, 24f), new Vector2(364f, 78f), new Color(0.05f, 0.07f, 0.11f, 0.94f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.10f);
+            GameObject sensBox = CreateRoundedBox("MainSensBox", _mainOptionsPanel.transform, new Vector2(0f, 48f), new Vector2(364f, 78f), new Color(0.05f, 0.07f, 0.11f, 0.94f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.10f);
             float savedSens = InputAdapter.ControllerSensitivity;
             _mainOptCtrlSensLbl = CreateText("MainSensLbl", sensBox.transform, new Vector2(0f, 20f), new Vector2(330f, 22f), $"Controller-Sens: {Mathf.RoundToInt(savedSens * 100f)}%", 13, FontStyle.Bold, new Color(0.46f, 0.90f, 1f), TextAnchor.MiddleCenter);
             CreateButton("MainSensDown", sensBox.transform, new Vector2(-138f, -12f), new Vector2(46f, 24f), "-10%", 11, new Color(0.22f, 0.26f, 0.34f), Color.white, () => StepControllerSens(-0.10f));
@@ -2337,7 +2364,7 @@ namespace CircleRoyale
             });
             CreateButton("MainSensUp", sensBox.transform, new Vector2(138f, -12f), new Vector2(46f, 24f), "+10%", 11, new Color(0.22f, 0.26f, 0.34f), Color.white, () => StepControllerSens(0.10f));
 
-            var fpsBtn = CreateButton("MainFpsToggle", _mainOptionsPanel.transform, new Vector2(0f, -46f), new Vector2(304f, 36f), _showFps ? "FPS-Anzeige: AN" : "FPS-Anzeige: AUS", 13, new Color(0.20f, 0.24f, 0.32f), Color.white, () =>
+            var fpsBtn = CreateButton("MainFpsToggle", _mainOptionsPanel.transform, new Vector2(0f, -20f), new Vector2(304f, 34f), _showFps ? "FPS-Anzeige: AN" : "FPS-Anzeige: AUS", 13, new Color(0.20f, 0.24f, 0.32f), Color.white, () =>
             {
                 _showFps = !_showFps;
                 PlayerPrefs.SetInt("CR_ShowFps", _showFps ? 1 : 0);
@@ -2347,12 +2374,19 @@ namespace CircleRoyale
             });
             _mainOptFpsLbl = fpsBtn.GetComponentInChildren<Text>();
 
-            CreateButton("MainKeybindsBtn", _mainOptionsPanel.transform, new Vector2(0f, -100f), new Vector2(304f, 44f), "Tastenbelegung (Tastatur & Controller)", 13, new Color(0.22f, 0.48f, 0.78f), Color.white, () =>
+            var langBtn = CreateButton("MainLangToggle", _mainOptionsPanel.transform, new Vector2(0f, -64f), new Vector2(304f, 34f), Loc.GetLanguageButtonLabel(), 13, new Color(0.20f, 0.32f, 0.44f), Color.white, () =>
+            {
+                Loc.CycleLanguage();
+                RefreshOptionsValueLabels();
+            });
+            _mainOptLangLbl = langBtn.GetComponentInChildren<Text>();
+
+            CreateButton("MainKeybindsBtn", _mainOptionsPanel.transform, new Vector2(0f, -118f), new Vector2(304f, 42f), "Tastenbelegung (Tastatur & Controller)", 13, new Color(0.22f, 0.48f, 0.78f), Color.white, () =>
             {
                 OpenKeybindPanel(InputAdapter.IsUsingController);
             });
 
-            CreateButton("CloseMainOptionsBtn", _mainOptionsPanel.transform, new Vector2(0f, -166f), new Vector2(210f, 40f), "Schließen", 15, new Color(0.30f, 0.34f, 0.42f), Color.white, () => _mainOptionsPanel.SetActive(false));
+            CreateButton("CloseMainOptionsBtn", _mainOptionsPanel.transform, new Vector2(0f, -186f), new Vector2(210f, 40f), "Schließen", 15, new Color(0.30f, 0.34f, 0.42f), Color.white, () => _mainOptionsPanel.SetActive(false));
             _mainOptionsPanel.SetActive(false);
         }
 
@@ -2362,6 +2396,7 @@ namespace CircleRoyale
             if (_lobbyBrowserPanel != null) _lobbyBrowserPanel.SetActive(false);
             if (_itemCustomPanel != null) _itemCustomPanel.SetActive(false);
             if (_questsPanel != null) _questsPanel.SetActive(false);
+            CloseCoinStorePanel();
             CloseKeybindPanel();
             RefreshOptionsValueLabels();
             if (_mainOptionsPanel != null)
@@ -2377,6 +2412,7 @@ namespace CircleRoyale
             if (_mainOptVolLbl != null) _mainOptVolLbl.text = $"Lautstärke: {volPct}%";
             if (_pauseVolLbl != null) _pauseVolLbl.text = $"Lautstärke: {volPct}%";
             if (_mainOptFpsLbl != null) _mainOptFpsLbl.text = _showFps ? "FPS-Anzeige: AN" : "FPS-Anzeige: AUS";
+            if (_mainOptLangLbl != null) _mainOptLangLbl.text = Loc.GetLanguageButtonLabel();
 
             float s = InputAdapter.ControllerSensitivity;
             if (_mainOptCtrlSensLbl != null)
@@ -2387,6 +2423,157 @@ namespace CircleRoyale
                 _mainOptCtrlSensSlider.SetValueWithoutNotify(s);
                 _syncingMainOptSlider = false;
             }
+        }
+
+        // =====================================================================
+        // REAL-MONEY COIN STORE MODAL (UNITY IAP)
+        // =====================================================================
+        private void BuildCoinStorePanel()
+        {
+            _coinStorePanel = CreatePanel("CoinStoreOverlay", _canvas.transform, Vector2.zero, Vector2.one, new Color(0.01f, 0.02f, 0.05f, 0.78f));
+            GameObject card = CreateRoundedBox("CoinStoreCard", _coinStorePanel.transform, Vector2.zero, new Vector2(780f, 548f), new Color(0.08f, 0.09f, 0.13f, 0.98f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.22f, addShadow: true);
+            DecorateMineshaftBox(card.transform, new Vector2(780f, 548f), includeLanterns: false);
+
+            CreateText("CoinStoreTitle", card.transform, new Vector2(-120f, 236f), new Vector2(420f, 34f), "COIN-SHOP", 24, FontStyle.Bold, new Color(1f, 0.84f, 0.28f), TextAnchor.MiddleLeft);
+            GameObject balPill = CreateRoundedBox("CoinStoreBalPill", card.transform, new Vector2(236f, 236f), new Vector2(230f, 32f), new Color(0.96f, 0.72f, 0.16f, 0.20f), ProceduralAssetFactory.UiRoundedPillSprite);
+            _coinStoreCoinsText = CreateText("CoinStoreBalTxt", balPill.transform, Vector2.zero, new Vector2(216f, 28f), "COINS: 0", 15, FontStyle.Bold, new Color(1f, 0.88f, 0.34f), TextAnchor.MiddleCenter);
+
+            _coinStoreProviderText = CreateText("CoinStoreProvider", card.transform, new Vector2(0f, 200f), new Vector2(720f, 22f), "", 11, FontStyle.Bold, new Color(0.56f, 0.86f, 0.98f), TextAnchor.MiddleCenter);
+
+            var packs = CoinStoreIAPManager.Packs;
+            _coinStoreTitleTexts = new Text[packs.Length];
+            _coinStoreBonusTexts = new Text[packs.Length];
+            _coinStorePriceTexts = new Text[packs.Length];
+            _coinStoreBadgeTexts = new Text[packs.Length];
+            _coinStoreBadgeObjs = new GameObject[packs.Length];
+
+            for (int i = 0; i < packs.Length; i++)
+            {
+                int idx = i;
+                var p = packs[i];
+                int col = i % 3;
+                int row = i / 3;
+                float cx = (col - 1) * 238f;
+                float cy = row == 0 ? 96f : -66f;
+
+                Color tileBg = Color.Lerp(new Color(0.10f, 0.12f, 0.17f, 0.96f), p.accentColor, 0.12f);
+                GameObject tile = CreateRoundedBox($"CoinPackTile_{i}", card.transform, new Vector2(cx, cy), new Vector2(222f, 146f), tileBg, ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.20f);
+                var topAccent = CreateBox("PackTopBar", tile.transform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -2f), new Vector2(204f, 4f), p.accentColor).GetComponent<Image>();
+                topAccent.raycastTarget = false;
+
+                GameObject badgeObj = CreateRoundedBox("PackBadge", tile.transform, new Vector2(0f, 64f), new Vector2(116f, 20f), p.accentColor, ProceduralAssetFactory.UiRoundedPillSprite);
+                badgeObj.GetComponent<Image>().raycastTarget = false;
+                _coinStoreBadgeObjs[i] = badgeObj;
+                _coinStoreBadgeTexts[i] = CreateText("PackBadgeTxt", badgeObj.transform, Vector2.zero, new Vector2(110f, 18f), "", 9, FontStyle.Bold, new Color(0.06f, 0.07f, 0.10f), TextAnchor.MiddleCenter);
+
+                _coinStoreTitleTexts[i] = CreateText("PackTitle", tile.transform, new Vector2(0f, 40f), new Vector2(204f, 22f), p.titleDe, 13, FontStyle.Bold, new Color(0.90f, 0.94f, 0.98f), TextAnchor.MiddleCenter);
+                CreateText("PackCoins", tile.transform, new Vector2(0f, 10f), new Vector2(204f, 34f), $"{p.coins:N0} COINS", 20, FontStyle.Bold, new Color(1f, 0.86f, 0.28f), TextAnchor.MiddleCenter);
+                _coinStoreBonusTexts[i] = CreateText("PackBonus", tile.transform, new Vector2(0f, -16f), new Vector2(204f, 18f), p.bonusDe, 11, FontStyle.Bold, p.accentColor, TextAnchor.MiddleCenter);
+
+                var buyBtn = CreateButton($"CoinPackBuyBtn_{i}", tile.transform, new Vector2(0f, -48f), new Vector2(184f, 34f), p.fallbackPriceEur, 14, new Color(0.18f, 0.62f, 0.40f), Color.white, () =>
+                {
+                    CoinStoreIAPManager.EnsureInstance().BuyPack(idx);
+                    RefreshCoinStorePanel();
+                    RefreshLeftShopPanel();
+                }, playClickSfx: false);
+                _coinStorePriceTexts[i] = buyBtn.GetComponentInChildren<Text>();
+            }
+
+            GameObject statBg = CreateRoundedBox("CoinStoreStatBg", card.transform, new Vector2(0f, -172f), new Vector2(704f, 34f), new Color(0.05f, 0.06f, 0.09f, 0.92f), ProceduralAssetFactory.UiRoundedCardSprite, borderAlpha: 0.10f);
+            _coinStoreStatusText = CreateText("CoinStoreStatTxt", statBg.transform, Vector2.zero, new Vector2(686f, 28f), "", 12, FontStyle.Bold, new Color(0.76f, 0.88f, 0.96f), TextAnchor.MiddleCenter);
+
+            CreateButton("CoinStoreRestoreBtn", card.transform, new Vector2(-150f, -224f), new Vector2(236f, 40f), "Käufe wiederherstellen", 13, new Color(0.22f, 0.34f, 0.50f), Color.white, () =>
+            {
+                CoinStoreIAPManager.EnsureInstance().RestorePurchases();
+                RefreshCoinStorePanel();
+            });
+            CreateButton("CloseCoinStoreBtn", card.transform, new Vector2(150f, -224f), new Vector2(236f, 40f), "Schließen", 14, new Color(0.30f, 0.34f, 0.42f), Color.white, CloseCoinStorePanel);
+
+            _coinStorePanel.SetActive(false);
+        }
+
+        private void OpenCoinStorePanel()
+        {
+            if (_guidePanel != null) _guidePanel.SetActive(false);
+            if (_lobbyBrowserPanel != null) _lobbyBrowserPanel.SetActive(false);
+            if (_itemCustomPanel != null) _itemCustomPanel.SetActive(false);
+            if (_questsPanel != null) _questsPanel.SetActive(false);
+            if (_mainOptionsPanel != null) _mainOptionsPanel.SetActive(false);
+            CloseKeybindPanel();
+            var iap = CoinStoreIAPManager.EnsureInstance();
+            if (!iap.IsStoreInitialized) iap.InitializeStore();
+            RefreshCoinStorePanel();
+            if (_coinStorePanel != null)
+            {
+                _coinStorePanel.transform.SetAsLastSibling();
+                _coinStorePanel.SetActive(true);
+            }
+        }
+
+        private void CloseCoinStorePanel()
+        {
+            if (_coinStorePanel != null && _coinStorePanel.activeSelf)
+                _coinStorePanel.SetActive(false);
+        }
+
+        private void RefreshCoinStorePanel()
+        {
+            if (_coinStorePanel == null) return;
+            var iap = CoinStoreIAPManager.EnsureInstance();
+            if (_coinStoreCoinsText != null)
+                _coinStoreCoinsText.text = $"COINS: {CosmeticShopSystem.Data.coins:N0}";
+            if (_coinStoreProviderText != null)
+                _coinStoreProviderText.text = iap.GetProviderBannerText();
+            if (_coinStoreStatusText != null)
+            {
+                _coinStoreStatusText.text = string.IsNullOrEmpty(iap.LastStatusMessage)
+                    ? Loc.T("Wähle ein Coin-Paket – sofortige Gutschrift nach Zahlung.", "Pick a Coin Pack — instant credit upon payment.")
+                    : iap.LastStatusMessage;
+                _coinStoreStatusText.color = iap.LastStatusIsError ? new Color(1f, 0.44f, 0.38f) : new Color(0.46f, 0.94f, 0.68f);
+            }
+
+            var packs = CoinStoreIAPManager.Packs;
+            for (int i = 0; i < packs.Length; i++)
+            {
+                var p = packs[i];
+                if (_coinStoreTitleTexts != null && i < _coinStoreTitleTexts.Length && _coinStoreTitleTexts[i] != null)
+                    _coinStoreTitleTexts[i].text = Loc.IsGerman ? p.titleDe : p.titleEn;
+                if (_coinStoreBonusTexts != null && i < _coinStoreBonusTexts.Length && _coinStoreBonusTexts[i] != null)
+                    _coinStoreBonusTexts[i].text = Loc.IsGerman ? p.bonusDe : p.bonusEn;
+                if (_coinStorePriceTexts != null && i < _coinStorePriceTexts.Length && _coinStorePriceTexts[i] != null)
+                    _coinStorePriceTexts[i].text = iap.GetLocalizedPrice(i);
+                string badge = Loc.IsGerman ? p.badgeDe : p.badgeEn;
+                bool hasBadge = !string.IsNullOrEmpty(badge);
+                if (_coinStoreBadgeObjs != null && i < _coinStoreBadgeObjs.Length && _coinStoreBadgeObjs[i] != null)
+                    _coinStoreBadgeObjs[i].SetActive(hasBadge);
+                if (hasBadge && _coinStoreBadgeTexts != null && i < _coinStoreBadgeTexts.Length && _coinStoreBadgeTexts[i] != null)
+                    _coinStoreBadgeTexts[i].text = badge;
+            }
+        }
+
+        private void OnCoinStoreStatusChanged(string msg, bool isError)
+        {
+            RefreshCoinStorePanel();
+        }
+
+        private void OnCoinStorePurchaseSucceeded(int coins, string productId)
+        {
+            RefreshLeftShopPanel();
+            RefreshCoinStorePanel();
+        }
+
+        private void OnLanguageChanged()
+        {
+            if (_guideBodyText != null)
+                _guideBodyText.text = Loc.GetGuideText();
+            RefreshOptionsValueLabels();
+            RefreshCoinStorePanel();
+            RefreshLeftShopPanel();
+            RefreshDifficultyButtons();
+            RefreshRankedPanel();
+            RefreshCareerStats();
+            RefreshLobbyProgressionStrip();
+            ApplyFullGameLocalizationPass(forceWorldScan: true);
         }
 
         private void BuildKeybindPanel()
@@ -3663,6 +3850,7 @@ namespace CircleRoyale
             if (_itemCustomPanel != null) _itemCustomPanel.SetActive(false);
             if (_questsPanel != null) _questsPanel.SetActive(false);
             if (_mainOptionsPanel != null) _mainOptionsPanel.SetActive(false);
+            CloseCoinStorePanel();
             CloseKeybindPanel();
             if (_shootingRangeBar != null) _shootingRangeBar.SetActive(false);
             if (_spectatorBannerObj != null) _spectatorBannerObj.SetActive(false);
@@ -6195,6 +6383,7 @@ namespace CircleRoyale
         private GameObject GetActiveMenuRoot()
         {
             if (_crateModalOverlay != null && _crateModalOverlay.activeSelf) return _crateModalOverlay;
+            if (_coinStorePanel != null && _coinStorePanel.activeSelf) return _coinStorePanel;
             if (_keybindPanel != null && _keybindPanel.activeSelf) return _keybindPanel;
             if (_mainOptionsPanel != null && _mainOptionsPanel.activeSelf) return _mainOptionsPanel;
             if (_questsPanel != null && _questsPanel.activeSelf) return _questsPanel;
@@ -6232,6 +6421,8 @@ namespace CircleRoyale
             if (root == null) return null;
             if (root == _lobbyPanel)
                 return FindSelectableByName(root, "PlayBtn") ?? FindFirstNavigable(root);
+            if (root == _coinStorePanel)
+                return FindSelectableByName(root, "CoinPackBuyBtn_2") ?? FindSelectableByName(root, "CoinPackBuyBtn_0") ?? FindFirstNavigable(root);
             if (root == _crateModalOverlay)
             {
                 if (_crateSkipBtnObj != null && _crateSkipBtnObj.activeSelf)
@@ -6436,7 +6627,7 @@ namespace CircleRoyale
                     (_lastActiveMenuRoot == _guidePanel || _lastActiveMenuRoot == _lobbyBrowserPanel ||
                      _lastActiveMenuRoot == _itemCustomPanel || _lastActiveMenuRoot == _questsPanel ||
                      _lastActiveMenuRoot == _mainOptionsPanel || _lastActiveMenuRoot == _keybindPanel ||
-                     _lastActiveMenuRoot == _crateModalOverlay);
+                     _lastActiveMenuRoot == _crateModalOverlay || _lastActiveMenuRoot == _coinStorePanel);
 
                 _lastActiveMenuRoot = activeRoot;
                 _lastCrateRevealState = false;
@@ -6465,7 +6656,8 @@ namespace CircleRoyale
                     _uiFocusRingObj.SetActive(false);
                 if (InputAdapter.GetCancelDown())
                 {
-                    if (activeRoot == _keybindPanel) CloseKeybindPanel();
+                    if (activeRoot == _coinStorePanel) CloseCoinStorePanel();
+                    else if (activeRoot == _keybindPanel) CloseKeybindPanel();
                     else if (activeRoot == _mainOptionsPanel) _mainOptionsPanel.SetActive(false);
                     else if (activeRoot == _questsPanel) _questsPanel.SetActive(false);
                     else if (activeRoot == _guidePanel) _guidePanel.SetActive(false);
@@ -6616,6 +6808,11 @@ namespace CircleRoyale
                         SoundLibrary.PlayUi("crate_tick", 0.18f, 0.02f);
                     }
                 }
+                else if (activeRoot == _coinStorePanel)
+                {
+                    CloseCoinStorePanel();
+                    SoundLibrary.PlayUi("crate_tick", 0.18f, 0.02f);
+                }
                 else if (activeRoot == _keybindPanel)
                 {
                     CloseKeybindPanel();
@@ -6649,6 +6846,101 @@ namespace CircleRoyale
             }
 
             UpdateFocusRingVisual();
+        }
+
+        private void LateUpdate()
+        {
+            ApplyFullGameLocalizationPass(forceWorldScan: false);
+        }
+
+        private void ApplyFullGameLocalizationPass(bool forceWorldScan)
+        {
+            bool wantEn = Loc.IsEnglish;
+            bool modeChanged = wantEn != _lastLocEnglish;
+            _lastLocEnglish = wantEn;
+
+            if (_canvas != null && (wantEn || modeChanged))
+            {
+                _uiLocTextBuf.Clear();
+                _canvas.GetComponentsInChildren(modeChanged, _uiLocTextBuf);
+                for (int i = 0; i < _uiLocTextBuf.Count; i++)
+                {
+                    var txt = _uiLocTextBuf[i];
+                    if (txt == null) continue;
+                    if (txt == _guideBodyText) continue;
+
+                    // Never alter user-editable InputField text (player name / join codes)
+                    var parentInput = txt.GetComponentInParent<InputField>();
+                    if (parentInput != null && parentInput.textComponent == txt)
+                        continue;
+
+                    string cur = txt.text;
+                    if (string.IsNullOrEmpty(cur)) continue;
+
+                    if (wantEn)
+                    {
+                        if (_uiLocCache.TryGetValue(txt, out var entry) && entry.translated == cur)
+                            continue;
+                        string tr = Loc.Tr(cur);
+                        _uiLocCache[txt] = new LocCacheEntry { raw = cur, translated = tr };
+                        if (tr != cur)
+                            txt.text = tr;
+                    }
+                    else if (_uiLocCache.TryGetValue(txt, out var entry))
+                    {
+                        if (cur == entry.translated && !string.IsNullOrEmpty(entry.raw) && entry.raw != cur)
+                            txt.text = entry.raw;
+                    }
+                }
+                if (!wantEn && modeChanged)
+                {
+                    _uiLocCache.Clear();
+                }
+                else if (_uiLocCache.Count > 512)
+                {
+                    _deadUiLocKeys.Clear();
+                    foreach (var kv in _uiLocCache)
+                    {
+                        if (kv.Key == null) _deadUiLocKeys.Add(kv.Key);
+                    }
+                    for (int i = 0; i < _deadUiLocKeys.Count; i++)
+                        _uiLocCache.Remove(_deadUiLocKeys[i]);
+                }
+            }
+
+            _worldLocScanTimer -= Time.unscaledDeltaTime;
+            if (forceWorldScan || modeChanged || (wantEn && _worldLocScanTimer <= 0f))
+            {
+                _worldLocScanTimer = 0.25f;
+                var worldTexts = FindObjectsByType<TextMesh>(FindObjectsSortMode.None);
+                for (int i = 0; i < worldTexts.Length; i++)
+                {
+                    var tm = worldTexts[i];
+                    if (tm == null) continue;
+                    // Skip floating teammate/character name tags
+                    if (tm.GetComponentInParent<CharacterEntity>() != null) continue;
+
+                    string cur = tm.text;
+                    if (string.IsNullOrEmpty(cur)) continue;
+
+                    if (wantEn)
+                    {
+                        if (_worldLocCache.TryGetValue(tm, out var entry) && entry.translated == cur)
+                            continue;
+                        string tr = Loc.Tr(cur);
+                        _worldLocCache[tm] = new LocCacheEntry { raw = cur, translated = tr };
+                        if (tr != cur)
+                            tm.text = tr;
+                    }
+                    else if (_worldLocCache.TryGetValue(tm, out var entry))
+                    {
+                        if (cur == entry.translated && !string.IsNullOrEmpty(entry.raw) && entry.raw != cur)
+                            tm.text = entry.raw;
+                    }
+                }
+                if (!wantEn && modeChanged)
+                    _worldLocCache.Clear();
+            }
         }
 
         private void UpdateFocusRingVisual()
