@@ -7,7 +7,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using UnityEngine;
 using UnityEngine.Networking;
-#if UNITY_IAP_ENABLED
+#if UNITY_IAP_5_ENABLED
 using UnityEngine.Purchasing;
 #endif
 
@@ -201,7 +201,7 @@ namespace CircleRoyale
         private static extern void TebexOpenPopupCheckout(string ident, string fallbackUrl, string gameObjectName);
 #endif
 
-#if UNITY_IAP_ENABLED
+#if UNITY_IAP_5_ENABLED
         private StoreController _storeController;
         private readonly Dictionary<string, Product> _fetchedProducts = new Dictionary<string, Product>();
         private bool _iapEventsSubscribed;
@@ -295,9 +295,9 @@ namespace CircleRoyale
         {
             get
             {
-#if UNITY_IAP_ENABLED && (UNITY_ANDROID || UNITY_IOS || UNITY_WSA)
+#if UNITY_IAP_5_ENABLED && (UNITY_ANDROID || UNITY_IOS || UNITY_WSA)
                 return true;
-#elif UNITY_IAP_ENABLED && (UNITY_STANDALONE_OSX || UNITY_STANDALONE_WIN)
+#elif UNITY_IAP_5_ENABLED && (UNITY_STANDALONE_OSX || UNITY_STANDALONE_WIN)
                 return _config != null && _config.useNativeStoreOnDesktop;
 #else
                 return false;
@@ -361,7 +361,7 @@ namespace CircleRoyale
 
         private void OnDestroy()
         {
-#if UNITY_IAP_ENABLED
+#if UNITY_IAP_5_ENABLED
             UnsubscribeIap5Events();
 #endif
             if (Instance == this)
@@ -461,7 +461,7 @@ namespace CircleRoyale
         {
             if (UseNativeStoreIap)
             {
-#if UNITY_IAP_ENABLED
+#if UNITY_IAP_5_ENABLED
                 if (IsStoreInitialized || _isConnectingIap) return;
                 _ = InitializeIap5Async();
 #endif
@@ -499,7 +499,7 @@ namespace CircleRoyale
         {
             if (packIndex < 0 || packIndex >= Packs.Length) return "";
             var pack = Packs[packIndex];
-#if UNITY_IAP_ENABLED
+#if UNITY_IAP_5_ENABLED
             if (UseNativeStoreIap && IsStoreInitialized && _fetchedProducts.TryGetValue(pack.productId, out var prod))
             {
                 if (prod != null && prod.metadata != null && !string.IsNullOrEmpty(prod.metadata.localizedPriceString))
@@ -561,7 +561,7 @@ namespace CircleRoyale
 
             if (UseNativeStoreIap)
             {
-#if UNITY_IAP_ENABLED
+#if UNITY_IAP_5_ENABLED
                 if (IsPurchasing)
                 {
                     SetStatus(Loc.T("Kauf läuft bereits...", "Purchase already in progress..."), false);
@@ -631,7 +631,7 @@ namespace CircleRoyale
         {
             if (UseNativeStoreIap)
             {
-#if UNITY_IAP_ENABLED
+#if UNITY_IAP_5_ENABLED
                 if (!IsStoreInitialized || _storeController == null)
                 {
                     SetStatus(Loc.T("Store nicht verbunden.", "Store not connected."), true);
@@ -943,43 +943,53 @@ namespace CircleRoyale
                 for (int a = 0; a < assemblies.Length; a++)
                 {
                     string asmName = assemblies[a].GetName().Name ?? "";
-                    if (!asmName.Contains("Tebex", StringComparison.OrdinalIgnoreCase)) continue;
+                    bool isTebexAsm = asmName.IndexOf("Tebex", StringComparison.OrdinalIgnoreCase) >= 0;
+                    if (!isTebexAsm && asmName != "Assembly-CSharp") continue;
 
                     Type[] types;
                     try { types = assemblies[a].GetTypes(); } catch { continue; }
                     for (int t = 0; t < types.Length; t++)
                     {
                         var tp = types[t];
-                        if (tp.Name == "QrCode") qrCodeType = tp;
-                        else if (tp.Name == "Utilities") utilsType = tp;
+                        if (tp.Name == "QrCode")
+                        {
+                            var enc = tp.GetMethod("Encode", BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(string) }, null)
+                                ?? tp.GetMethod("EncodeText", BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(string) }, null);
+                            if (enc != null)
+                            {
+                                qrCodeType = tp;
+                                _qrEncodeMethod = enc;
+                            }
+                        }
+                        else if (tp.Name == "Utilities")
+                        {
+                            var methods = tp.GetMethods(BindingFlags.Public | BindingFlags.Static);
+                            for (int m = 0; m < methods.Length; m++)
+                            {
+                                if (methods[m].Name != "QrToTexture") continue;
+                                var ps = methods[m].GetParameters();
+                                if (ps.Length == 3 && ps[1].ParameterType == typeof(int) && ps[2].ParameterType == typeof(int))
+                                {
+                                    utilsType = tp;
+                                    _qrToTextureMethod = methods[m];
+                                    _qrToTextureArgCount = 3;
+                                    break;
+                                }
+                                if (ps.Length == 1 && _qrToTextureMethod == null)
+                                {
+                                    utilsType = tp;
+                                    _qrToTextureMethod = methods[m];
+                                    _qrToTextureArgCount = 1;
+                                }
+                            }
+                        }
                     }
                 }
 
-                if (qrCodeType != null)
+                if (qrCodeType == null || utilsType == null)
                 {
-                    _qrEncodeMethod = qrCodeType.GetMethod("Encode", BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(string) }, null)
-                        ?? qrCodeType.GetMethod("EncodeText", BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(string) }, null);
-                }
-
-                if (utilsType != null && _qrEncodeMethod != null)
-                {
-                    var methods = utilsType.GetMethods(BindingFlags.Public | BindingFlags.Static);
-                    for (int m = 0; m < methods.Length; m++)
-                    {
-                        if (methods[m].Name != "QrToTexture") continue;
-                        var ps = methods[m].GetParameters();
-                        if (ps.Length == 3 && ps[1].ParameterType == typeof(int) && ps[2].ParameterType == typeof(int))
-                        {
-                            _qrToTextureMethod = methods[m];
-                            _qrToTextureArgCount = 3;
-                            break;
-                        }
-                        if (ps.Length == 1)
-                        {
-                            _qrToTextureMethod = methods[m];
-                            _qrToTextureArgCount = 1;
-                        }
-                    }
+                    _qrEncodeMethod = null;
+                    _qrToTextureMethod = null;
                 }
             }
             catch
@@ -1033,7 +1043,7 @@ namespace CircleRoyale
             return false;
         }
 
-#if UNITY_IAP_ENABLED
+#if UNITY_IAP_5_ENABLED
         private async System.Threading.Tasks.Task InitializeIap5Async()
         {
             _isConnectingIap = true;
