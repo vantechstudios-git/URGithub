@@ -76,40 +76,40 @@ namespace CircleRoyale
         {
             new CoinPackDefinition
             {
-                productId = "com.simpleroyale.coins.500",
+                productId = "com.simpleroyale.coins.1200",
                 titleDe = "Starter-Beutel",
                 titleEn = "Starter Pouch",
-                coins = 500,
+                coins = 1200,
                 bonusDe = "Sofort-Guthaben",
                 bonusEn = "Instant Balance",
                 badgeDe = "",
                 badgeEn = "",
-                fallbackPriceEur = "0,99 €",
-                fallbackPriceUsd = "$0.99",
+                fallbackPriceEur = "1,49 €",
+                fallbackPriceUsd = "$1.49",
                 accentColor = new Color(0.42f, 0.78f, 0.96f)
             },
             new CoinPackDefinition
             {
-                productId = "com.simpleroyale.coins.1400",
+                productId = "com.simpleroyale.coins.2800",
                 titleDe = "Kupfer-Kiste",
                 titleEn = "Copper Crate",
-                coins = 1400,
-                bonusDe = "+12% Bonus-Coins",
-                bonusEn = "+12% Bonus Coins",
+                coins = 2800,
+                bonusDe = "+16% Bonus-Coins",
+                bonusEn = "+16% Bonus Coins",
                 badgeDe = "",
                 badgeEn = "",
-                fallbackPriceEur = "2,49 €",
-                fallbackPriceUsd = "$2.49",
+                fallbackPriceEur = "2,99 €",
+                fallbackPriceUsd = "$2.99",
                 accentColor = new Color(0.32f, 0.86f, 0.56f)
             },
             new CoinPackDefinition
             {
-                productId = "com.simpleroyale.coins.3200",
+                productId = "com.simpleroyale.coins.5200",
                 titleDe = "Silber-Tresor",
                 titleEn = "Silver Vault",
-                coins = 3200,
-                bonusDe = "+28% Bonus-Coins",
-                bonusEn = "+28% Bonus Coins",
+                coins = 5200,
+                bonusDe = "+29% Bonus-Coins",
+                bonusEn = "+29% Bonus Coins",
                 badgeDe = "BELIEBT",
                 badgeEn = "POPULAR",
                 fallbackPriceEur = "4,99 €",
@@ -118,12 +118,12 @@ namespace CircleRoyale
             },
             new CoinPackDefinition
             {
-                productId = "com.simpleroyale.coins.7500",
+                productId = "com.simpleroyale.coins.12000",
                 titleDe = "Gold-Schatz",
                 titleEn = "Gold Hoard",
-                coins = 7500,
-                bonusDe = "+50% Bonus-Coins",
-                bonusEn = "+50% Bonus Coins",
+                coins = 12000,
+                bonusDe = "+49% Bonus-Coins",
+                bonusEn = "+49% Bonus Coins",
                 badgeDe = "",
                 badgeEn = "",
                 fallbackPriceEur = "9,99 €",
@@ -132,12 +132,12 @@ namespace CircleRoyale
             },
             new CoinPackDefinition
             {
-                productId = "com.simpleroyale.coins.18000",
+                productId = "com.simpleroyale.coins.28000",
                 titleDe = "Kristall-Depot",
                 titleEn = "Crystal Depot",
-                coins = 18000,
-                bonusDe = "+80% Bonus-Coins",
-                bonusEn = "+80% Bonus Coins",
+                coins = 28000,
+                bonusDe = "+74% Bonus-Coins",
+                bonusEn = "+74% Bonus Coins",
                 badgeDe = "BESTER WERT",
                 badgeEn = "BEST VALUE",
                 fallbackPriceEur = "19,99 €",
@@ -146,16 +146,16 @@ namespace CircleRoyale
             },
             new CoinPackDefinition
             {
-                productId = "com.simpleroyale.coins.50000",
+                productId = "com.simpleroyale.coins.65000",
                 titleDe = "Relikt-Tresor",
                 titleEn = "Relic Vault",
-                coins = 50000,
-                bonusDe = "+100% Bonus-Coins",
-                bonusEn = "+100% Bonus Coins",
+                coins = 65000,
+                bonusDe = "+102% Bonus-Coins",
+                bonusEn = "+102% Bonus Coins",
                 badgeDe = "MEGA",
                 badgeEn = "MEGA",
-                fallbackPriceEur = "49,99 €",
-                fallbackPriceUsd = "$49.99",
+                fallbackPriceEur = "39,99 €",
+                fallbackPriceUsd = "$39.99",
                 accentColor = new Color(0.98f, 0.34f, 0.44f)
             }
         };
